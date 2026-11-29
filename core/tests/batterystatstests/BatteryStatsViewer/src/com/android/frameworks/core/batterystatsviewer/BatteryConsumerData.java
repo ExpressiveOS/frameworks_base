@@ -66,6 +66,9 @@ public class BatteryConsumerData {
 
     public BatteryConsumerData(Context context,
             BatteryUsageStats batteryUsageStats, String batteryConsumerId) {
+        if (batteryUsageStats == null || batteryConsumerId == null) {
+            return;
+        }
         switch (getConsumerType(batteryConsumerId)) {
             case UID_BATTERY_CONSUMER:
                 populateForUidBatteryConsumer(context, batteryUsageStats, batteryConsumerId);
@@ -86,8 +89,11 @@ public class BatteryConsumerData {
             return;
         }
 
-        mBatteryConsumerInfo = BatteryConsumerInfoHelper.makeBatteryConsumerInfo(
-                batteryUsageStats, batteryConsumerId, context.getPackageManager());
+        mBatteryConsumerInfo = (requestedBatteryConsumer instanceof UidBatteryConsumer)
+                ? BatteryConsumerInfoHelper.makeBatteryConsumerInfo(
+                        (UidBatteryConsumer) requestedBatteryConsumer, context.getPackageManager())
+                : BatteryConsumerInfoHelper.makeBatteryConsumerInfo(
+                        batteryUsageStats, batteryConsumerId, context.getPackageManager());
 
         double[] totalPowerByComponentMah = new double[BatteryConsumer.POWER_COMPONENT_COUNT];
         long[] totalDurationByComponentMs = new long[BatteryConsumer.POWER_COMPONENT_COUNT];
@@ -98,16 +104,18 @@ public class BatteryConsumerData {
         computeTotalPowerForCustomComponent(batteryUsageStats, totalCustomPowerByComponentMah);
         computeTotalDuration(batteryUsageStats, totalDurationByComponentMs);
 
+        BatteryConsumer allAppsConsumer = batteryUsageStats.getAggregateBatteryConsumer(
+                BatteryUsageStats.AGGREGATE_BATTERY_CONSUMER_SCOPE_ALL_APPS);
         Entry totalsEntry = addEntry("Consumed", EntryType.UID,
                 requestedBatteryConsumer.getConsumedPower(),
-                batteryUsageStats.getAggregateBatteryConsumer(
-                                BatteryUsageStats.AGGREGATE_BATTERY_CONSUMER_SCOPE_ALL_APPS)
-                        .getConsumedPower());
+                allAppsConsumer != null ? allAppsConsumer.getConsumedPower() : 0);
         addSlices(totalsEntry, requestedBatteryConsumer, BatteryConsumer.POWER_COMPONENT_BASE);
-        for (Slice slice : totalsEntry.slices) {
-            slice.powerMah = requestedBatteryConsumer.getConsumedPower(
-                    new BatteryConsumer.Dimensions(BatteryConsumer.POWER_COMPONENT_ANY,
-                            slice.processState, slice.screenState, slice.powerState));
+        if (totalsEntry.slices != null) {
+            for (Slice slice : totalsEntry.slices) {
+                slice.powerMah = requestedBatteryConsumer.getConsumedPower(
+                        new BatteryConsumer.Dimensions(BatteryConsumer.POWER_COMPONENT_ANY,
+                                slice.processState, slice.screenState, slice.powerState));
+            }
         }
 
         for (int component = 0; component < BatteryConsumer.POWER_COMPONENT_COUNT; component++) {
@@ -134,8 +142,6 @@ public class BatteryConsumerData {
             }
         }
 
-        mBatteryConsumerInfo = BatteryConsumerInfoHelper.makeBatteryConsumerInfo(batteryUsageStats,
-                batteryConsumerId, context.getPackageManager());
     }
 
     private void addSlices(Entry entry, BatteryConsumer batteryConsumer, int component) {
@@ -185,6 +191,10 @@ public class BatteryConsumerData {
         BatteryConsumer appsBatteryConsumer =
                 batteryUsageStats.getAggregateBatteryConsumer(
                         BatteryUsageStats.AGGREGATE_BATTERY_CONSUMER_SCOPE_ALL_APPS);
+        if (deviceBatteryConsumer == null || appsBatteryConsumer == null) {
+            mBatteryConsumerInfo = null;
+            return;
+        }
 
         addEntry("Consumed", EntryType.DEVICE_TOTAL_POWER,
                 deviceBatteryConsumer.getConsumedPower(),
@@ -259,6 +269,9 @@ public class BatteryConsumerData {
         final BatteryConsumer consumer =
                 batteryUsageStats.getAggregateBatteryConsumer(
                         BatteryUsageStats.AGGREGATE_BATTERY_CONSUMER_SCOPE_DEVICE);
+        if (consumer == null) {
+            return;
+        }
         for (int component = 0; component < BatteryConsumer.POWER_COMPONENT_COUNT; component++) {
             powerByComponentMah[component] += consumer.getConsumedPower(component);
         }
@@ -269,6 +282,9 @@ public class BatteryConsumerData {
         final BatteryConsumer consumer =
                 batteryUsageStats.getAggregateBatteryConsumer(
                         BatteryUsageStats.AGGREGATE_BATTERY_CONSUMER_SCOPE_DEVICE);
+        if (consumer == null) {
+            return;
+        }
         final int customComponentCount = consumer.getCustomPowerComponentCount();
         for (int component = 0;
                 component < Math.min(customComponentCount, powerByComponentMah.length);
@@ -307,7 +323,8 @@ public class BatteryConsumerData {
     }
 
     public static ConsumerType getConsumerType(String batteryConsumerId) {
-        if (batteryConsumerId.startsWith(UID_BATTERY_CONSUMER_ID_PREFIX)) {
+        if (batteryConsumerId != null
+                && batteryConsumerId.startsWith(UID_BATTERY_CONSUMER_ID_PREFIX)) {
             return ConsumerType.UID_BATTERY_CONSUMER;
         }
         return ConsumerType.DEVICE_POWER_COMPONENT;

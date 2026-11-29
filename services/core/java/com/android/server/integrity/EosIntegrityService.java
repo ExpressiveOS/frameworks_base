@@ -455,7 +455,9 @@ public final class EosIntegrityService extends SystemService {
             final String prevXml = readUtf8Quietly(KEYBOX_FILE);
             changed = prevXml == null || !sha256Hex(prevXml.getBytes(StandardCharsets.UTF_8))
                     .equals(sha256Hex(rawXml.getBytes(StandardCharsets.UTF_8)));
-            writeAtomic0600Locked(KEYBOX_FILE, rawXml.getBytes(StandardCharsets.UTF_8));
+            if (!writeAtomic0600Locked(KEYBOX_FILE, rawXml.getBytes(StandardCharsets.UTF_8))) {
+                return new ActionOutcome(false, "WRITE_FAILED", "Failed to persist keybox file");
+            }
             final JSONObject st = readStateLocked();
             final long now = System.currentTimeMillis();
             putQuietly(st, "source", SOURCE_USER);
@@ -467,8 +469,8 @@ public final class EosIntegrityService extends SystemService {
             }
             putQuietly(st, "leaf_expiry_ms", vr.leafExpiryMs);
             writeStateLocked(st);
-            scrubLegacyKeyboxSettingLocked();
         }
+        scrubLegacyKeyboxSettingLocked();
         if (changed) {
             notifySpoofSubsystem(/* pifChanged= */ false, /* restartGms= */ true);
         }
@@ -522,8 +524,9 @@ public final class EosIntegrityService extends SystemService {
             final String existing = readUtf8Quietly(KEYBOX_FILE);
             changed = existing == null || !sha256Hex(existing.getBytes(StandardCharsets.UTF_8))
                     .equals(sha256Hex(candidate.getBytes(StandardCharsets.UTF_8)));
-            if (changed) {
-                writeAtomic0600Locked(KEYBOX_FILE, candidate.getBytes(StandardCharsets.UTF_8));
+            if (changed && !writeAtomic0600Locked(
+                    KEYBOX_FILE, candidate.getBytes(StandardCharsets.UTF_8))) {
+                return new ActionOutcome(false, "WRITE_FAILED", "Failed to persist official keybox");
             }
             final long now = System.currentTimeMillis();
             putQuietly(st, "source", SOURCE_OFFICIAL);
@@ -535,8 +538,8 @@ public final class EosIntegrityService extends SystemService {
             }
             putQuietly(st, "leaf_expiry_ms", vr.leafExpiryMs);
             writeStateLocked(st);
-            scrubLegacyKeyboxSettingLocked();
         }
+        scrubLegacyKeyboxSettingLocked();
         if (changed) {
             notifySpoofSubsystem(/* pifChanged= */ false, /* restartGms= */ true);
             return new ActionOutcome(true, "UPDATED", "");
@@ -607,11 +610,17 @@ public final class EosIntegrityService extends SystemService {
             return new ActionOutcome(false, "INVALID_TARGETS", "Target list failed validation");
         }
         boolean changed;
+        final String mergedMirror;
         synchronized (mLock) {
             ensureStorageDirectoryLocked();
-            writeAtomic0600Locked(TARGETS_USER_FILE, normalized.getBytes(StandardCharsets.UTF_8));
-            changed = rebuildMergedTargetsLocked(/* syncSettingsMirror= */ true);
+            if (!writeAtomic0600Locked(
+                    TARGETS_USER_FILE, normalized.getBytes(StandardCharsets.UTF_8))) {
+                return new ActionOutcome(false, "WRITE_FAILED", "Failed to persist targets");
+            }
+            changed = rebuildMergedTargetsLocked(/* syncSettingsMirror= */ false);
+            mergedMirror = nonNull(readUtf8Quietly(TARGET_MERGED_FILE)).trim();
         }
+        syncTargetsMirrorOffLock(mergedMirror);
         if (changed) {
             notifySpoofSubsystem(/* pifChanged= */ false, /* restartGms= */ false);
         }
@@ -680,20 +689,26 @@ public final class EosIntegrityService extends SystemService {
         }
         final boolean changed = !newFp.equals(oldFp) || existingRaw == null || existingRaw.trim().isEmpty();
 
+        boolean shouldWritePatch = false;
+        if (chosenPatch != null && PLAIN_DATE_PATTERN.matcher(chosenPatch).matches()) {
+            final String curPatch = Settings.Secure.getStringForUser(
+                    resolver, Settings.Secure.SPOOF_TRICKYSTORE_PATCH, UserHandle.USER_SYSTEM);
+            shouldWritePatch = curPatch == null || curPatch.trim().isEmpty()
+                    || PLAIN_DATE_PATTERN.matcher(curPatch.trim()).matches();
+        }
         synchronized (mLock) {
             ensureStorageDirectoryLocked();
-            writeAtomic0600Locked(PIF_FILE, formatted.getBytes(StandardCharsets.UTF_8));
-            if (chosenPatch != null && PLAIN_DATE_PATTERN.matcher(chosenPatch).matches()) {
-                final String curPatch = Settings.Secure.getStringForUser(
-                        resolver, Settings.Secure.SPOOF_TRICKYSTORE_PATCH, UserHandle.USER_SYSTEM);
-                if (curPatch == null || curPatch.trim().isEmpty()
-                        || PLAIN_DATE_PATTERN.matcher(curPatch.trim()).matches()) {
-                    writeAtomic0600Locked(PATCH_FILE, chosenPatch.getBytes(StandardCharsets.UTF_8));
-                    Settings.Secure.putStringForUser(
-                            resolver, Settings.Secure.SPOOF_TRICKYSTORE_PATCH,
-                            chosenPatch, UserHandle.USER_SYSTEM);
-                }
+            if (!writeAtomic0600Locked(PIF_FILE, formatted.getBytes(StandardCharsets.UTF_8))) {
+                return new ActionOutcome(false, "WRITE_FAILED", "Failed to persist PIF config");
             }
+            if (shouldWritePatch) {
+                writeAtomic0600Locked(PATCH_FILE, chosenPatch.getBytes(StandardCharsets.UTF_8));
+            }
+        }
+        if (shouldWritePatch) {
+            Settings.Secure.putStringForUser(
+                    resolver, Settings.Secure.SPOOF_TRICKYSTORE_PATCH,
+                    chosenPatch, UserHandle.USER_SYSTEM);
         }
         if (changed) {
             Settings.Secure.putStringForUser(
@@ -704,14 +719,17 @@ public final class EosIntegrityService extends SystemService {
     }
 
     private ActionOutcome resetDefaultsImpl() {
+        final String mergedMirror;
         synchronized (mLock) {
             ensureStorageDirectoryLocked();
             PIF_FILE.delete();
             PATCH_FILE.delete();
             TARGETS_USER_FILE.delete();
             // Keep user-imported keybox per spec; rebuild merged targets from remote > auto.
-            rebuildMergedTargetsLocked(/* syncSettingsMirror= */ true);
+            rebuildMergedTargetsLocked(/* syncSettingsMirror= */ false);
+            mergedMirror = nonNull(readUtf8Quietly(TARGET_MERGED_FILE)).trim();
         }
+        syncTargetsMirrorOffLock(mergedMirror);
         final ContentResolver resolver = mContext.getContentResolver();
         Settings.Secure.putLongForUser(
                 resolver, LAST_AUTO_FETCH_KEY, 0L, UserHandle.USER_SYSTEM);
@@ -1423,6 +1441,18 @@ public final class EosIntegrityService extends SystemService {
         scrubLegacyKeyboxSettingLocked();
     }
 
+    private void syncTargetsMirrorOffLock(String mergedTargets) {
+        try {
+            Settings.Secure.putStringForUser(
+                    mContext.getContentResolver(),
+                    Settings.Secure.SPOOF_TRICKYSTORE_TARGET,
+                    mergedTargets,
+                    UserHandle.USER_SYSTEM);
+        } catch (Exception e) {
+            Slog.w(TAG, "Failed syncing merged targets mirror", e);
+        }
+    }
+
     private void scrubLegacyKeyboxSettingLocked() {
         try {
             Settings.Secure.putStringForUser(
@@ -1463,9 +1493,9 @@ public final class EosIntegrityService extends SystemService {
         writeAtomic0600Locked(STATE_FILE, state.toString().getBytes(StandardCharsets.UTF_8));
     }
 
-    private static void writeAtomic0600Locked(File target, byte[] bytes) {
+    private static boolean writeAtomic0600Locked(File target, byte[] bytes) {
         final File dir = target.getParentFile();
-        if (dir == null) return;
+        if (dir == null) return false;
         final File tmp = new File(dir, target.getName() + ".tmp");
         FileDescriptor fd = null;
         try {
@@ -1485,7 +1515,7 @@ public final class EosIntegrityService extends SystemService {
         } catch (Exception e) {
             Slog.e(TAG, "Failed writing " + tmp, e);
             tmp.delete();
-            return;
+            return false;
         } finally {
             if (fd != null) {
                 try {
@@ -1499,7 +1529,7 @@ public final class EosIntegrityService extends SystemService {
         } catch (ErrnoException e) {
             Slog.e(TAG, "Failed atomic rename " + tmp + " -> " + target, e);
             tmp.delete();
-            return;
+            return false;
         }
         if (dir.isDirectory()) {
             FileDescriptor dirFd = null;
@@ -1517,6 +1547,7 @@ public final class EosIntegrityService extends SystemService {
                 }
             }
         }
+        return true;
     }
 
     private static void notifySpoofSubsystem(boolean pifChanged, boolean restartGms) {

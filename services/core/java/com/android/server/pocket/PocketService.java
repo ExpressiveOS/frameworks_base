@@ -127,34 +127,39 @@ public class PocketService extends SystemService implements IBinder.DeathRecipie
      */
     private static final float POCKET_LIGHT_MAX_THRESHOLD = 3.0f;
 
-    private final ArrayList<IPocketCallback> mCallbacks= new ArrayList<>();
+    private static final long WAKE_CHECK_TIMEOUT_MS = 3000L;
+    private static final long EXTERNAL_LISTEN_TIMEOUT_MS = 5000L;
+
+    private final ArrayList<IPocketCallback> mCallbacks = new ArrayList<>();
+    private final android.util.ArrayMap<IBinder, IBinder.DeathRecipient> mCallbackDeaths =
+            new android.util.ArrayMap<>();
 
     private Context mContext;
-    private boolean mEnabled;
-    private boolean mSystemReady;
-    private boolean mSystemBooted;
-    private boolean mInteractive;
+    private volatile boolean mEnabled;
+    private volatile boolean mSystemReady;
+    private volatile boolean mSystemBooted;
+    private volatile boolean mInteractive;
     private boolean mPending;
     private PocketHandler mHandler;
     private PocketObserver mObserver;
     private SensorManager mSensorManager;
 
     // proximity
-    private int mProximityState = PROXIMITY_UNKNOWN;
+    private volatile int mProximityState = PROXIMITY_UNKNOWN;
     private int mLastProximityState = PROXIMITY_UNKNOWN;
     private float mProximityMaxRange;
     private boolean mProximityRegistered;
     private Sensor mProximitySensor;
 
     // light
-    private int mLightState = LIGHT_UNKNOWN;
+    private volatile int mLightState = LIGHT_UNKNOWN;
     private int mLastLightState = LIGHT_UNKNOWN;
     private float mLightMaxRange;
     private boolean mLightRegistered;
     private Sensor mLightSensor;
 
     // vendor sensor
-    private int mVendorSensorState = VENDOR_SENSOR_UNKNOWN;
+    private volatile int mVendorSensorState = VENDOR_SENSOR_UNKNOWN;
     private int mLastVendorSensorState = VENDOR_SENSOR_UNKNOWN;
     private String mVendorPocketSensor;
     private float mVendorPocketSensorValue;
@@ -162,7 +167,7 @@ public class PocketService extends SystemService implements IBinder.DeathRecipie
     private Sensor mVendorSensor;
 
     // Custom methods
-    private boolean mPocketLockVisible;
+    private volatile boolean mPocketLockVisible;
     private boolean mSupportedByDevice;
 
     public PocketService(Context context) {
@@ -218,7 +223,7 @@ public class PocketService extends SystemService implements IBinder.DeathRecipie
         public void register() {
             if (!mRegistered) {
                 mContext.getContentResolver().registerContentObserver(
-                        System.getUriFor(POCKET_JUDGE), true, this);
+                        System.getUriFor(POCKET_JUDGE), true, this, UserHandle.USER_ALL);
                 mRegistered = true;
             }
         }
@@ -340,8 +345,20 @@ public class PocketService extends SystemService implements IBinder.DeathRecipie
 
     private final class PocketServiceWrapper extends IPocketService.Stub {
 
+        private void enforcePocketControlPermission(String method) {
+            if (mContext.checkCallingOrSelfPermission(Manifest.permission.DEVICE_POWER)
+                            != PackageManager.PERMISSION_GRANTED
+                    && mContext.checkCallingOrSelfPermission(
+                            Manifest.permission.STATUS_BAR_SERVICE)
+                            != PackageManager.PERMISSION_GRANTED) {
+                throw new SecurityException(method + " requires DEVICE_POWER or STATUS_BAR_SERVICE");
+            }
+        }
+
         @Override // Binder call
         public void addCallback(final IPocketCallback callback) {
+            enforcePocketControlPermission("addCallback");
+            if (callback == null) return;
             final Message msg = new Message();
             msg.what = PocketHandler.MSG_ADD_CALLBACK;
             msg.obj = callback;
@@ -350,6 +367,8 @@ public class PocketService extends SystemService implements IBinder.DeathRecipie
 
         @Override // Binder call
         public void removeCallback(final IPocketCallback callback) {
+            enforcePocketControlPermission("removeCallback");
+            if (callback == null) return;
             final Message msg = new Message();
             msg.what = PocketHandler.MSG_REMOVE_CALLBACK;
             msg.obj = callback;
@@ -358,6 +377,7 @@ public class PocketService extends SystemService implements IBinder.DeathRecipie
 
         @Override // Binder call
         public void onInteractiveChanged(final boolean interactive) {
+            enforcePocketControlPermission("onInteractiveChanged");
             final Message msg = new Message();
             msg.what = PocketHandler.MSG_INTERACTIVE_CHANGED;
             msg.arg1 = interactive ? 1 : 0;
@@ -366,6 +386,7 @@ public class PocketService extends SystemService implements IBinder.DeathRecipie
 
         @Override // Binder call
         public void setListeningExternal(final boolean listen) {
+            enforcePocketControlPermission("setListeningExternal");
             final Message msg = new Message();
             msg.what = PocketHandler.MSG_SET_LISTEN_EXTERNAL;
             msg.arg1 = listen ? 1 : 0;
@@ -387,6 +408,7 @@ public class PocketService extends SystemService implements IBinder.DeathRecipie
 
         @Override // Binder call
         public void setPocketLockVisible(final boolean visible) {
+            enforcePocketControlPermission("setPocketLockVisible");
             final Message msg = new Message();
             msg.what = PocketHandler.MSG_SET_POCKET_LOCK_VISIBLE;
             msg.arg1 = visible ? 1 : 0;
@@ -493,19 +515,19 @@ public class PocketService extends SystemService implements IBinder.DeathRecipie
     }
 
     private void update() {
-        if (!mSupportedByDevice){
+        if (!mSupportedByDevice) {
             return;
         }
-        if (!mEnabled || mInteractive) {
-            if (mEnabled && isDeviceInPocket()) {
-                // if device is judged to be in pocket while switching
-                // to interactive state, we need to keep monitoring.
-                return;
-            }
+        if (!mEnabled || !mInteractive) {
+            // Never hold proximity/light sensors active continuously during screen-off / Doze (CP-P1-12).
+            mHandler.removeMessages(PocketHandler.MSG_UNREGISTER_TIMEOUT);
             unregisterSensorListeners();
         } else {
-            mHandler.removeMessages(PocketHandler.MSG_UNREGISTER_TIMEOUT);
+            // Check pocket state transiently on screen-on / wake transition with a bounded timeout.
             registerSensorListeners();
+            mHandler.removeMessages(PocketHandler.MSG_UNREGISTER_TIMEOUT);
+            mHandler.sendEmptyMessageDelayed(
+                    PocketHandler.MSG_UNREGISTER_TIMEOUT, WAKE_CHECK_TIMEOUT_MS);
         }
     }
 
@@ -707,31 +729,63 @@ public class PocketService extends SystemService implements IBinder.DeathRecipie
 
     private void handleSetListeningExternal(boolean listen) {
         if (listen) {
-            // should prevent external processes to register while interactive,
-            // while they are allowed to stop listening in any case as for example
-            // coming pocket lock will need to.
-            if (!mInteractive) {
+            if (mEnabled) {
                 registerSensorListeners();
+                mHandler.removeMessages(PocketHandler.MSG_UNREGISTER_TIMEOUT);
+                mHandler.sendEmptyMessageDelayed(
+                        PocketHandler.MSG_UNREGISTER_TIMEOUT, EXTERNAL_LISTEN_TIMEOUT_MS);
             }
         } else {
-            mHandler.removeCallbacksAndMessages(null);
+            mHandler.removeMessages(PocketHandler.MSG_UNREGISTER_TIMEOUT);
             unregisterSensorListeners();
         }
         dispatchCallbacks();
     }
 
     private void handleAddCallback(IPocketCallback callback) {
+        if (callback == null) return;
+        final IBinder binder = callback.asBinder();
         synchronized (mCallbacks) {
-            if (!mCallbacks.contains(callback)) {
+            if (mCallbackDeaths.containsKey(binder)) {
+                return;
+            }
+            IBinder.DeathRecipient dr = () -> {
+                synchronized (mCallbacks) {
+                    mCallbackDeaths.remove(binder);
+                    for (int i = mCallbacks.size() - 1; i >= 0; i--) {
+                        IPocketCallback cb = mCallbacks.get(i);
+                        if (cb == null || cb.asBinder() == binder) {
+                            mCallbacks.remove(i);
+                        }
+                    }
+                }
+            };
+            try {
+                binder.linkToDeath(dr, 0);
+                mCallbackDeaths.put(binder, dr);
                 mCallbacks.add(callback);
+            } catch (RemoteException e) {
+                Slog.w(TAG, "Client callback already dead", e);
             }
         }
     }
 
     private void handleRemoveCallback(IPocketCallback callback) {
+        if (callback == null) return;
+        final IBinder binder = callback.asBinder();
         synchronized (mCallbacks) {
-            if (mCallbacks.contains(callback)) {
-                mCallbacks.remove(callback);
+            IBinder.DeathRecipient dr = mCallbackDeaths.remove(binder);
+            if (dr != null) {
+                try {
+                    binder.unlinkToDeath(dr, 0);
+                } catch (java.util.NoSuchElementException ignored) {
+                }
+            }
+            for (int i = mCallbacks.size() - 1; i >= 0; i--) {
+                IPocketCallback cb = mCallbacks.get(i);
+                if (cb == null || cb.asBinder() == binder) {
+                    mCallbacks.remove(i);
+                }
             }
         }
     }

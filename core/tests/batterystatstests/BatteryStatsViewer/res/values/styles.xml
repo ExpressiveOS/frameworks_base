@@ -31,17 +31,17 @@
     </style>
 
     <style name="TableCell.Start" parent="TableCell">
-        <item name="android:background">@drawable/border_ltr</item>
+        <item name="android:background">@drawable/table_cell_border_start</item>
     </style>
 
     <style name="TableCell.Inner" parent="TableCell">
-        <item name="android:background">@drawable/border_tr</item>
+        <item name="android:background">@drawable/table_cell_border_inner</item>
         <item name="android:layout_width">0dp</item>
         <item name="android:layout_weight">1</item>
     </style>
 
     <style name="TableCell.End" parent="TableCell">
-        <item name="android:background">@drawable/border_tr</item>
+        <item name="android:background">@drawable/table_cell_border_inner</item>
         <item name="android:layout_width">0dp</item>
         <item name="android:layout_weight">1</item>
     </style>

@@ -48,6 +48,7 @@ public class AiSealSystemService extends SystemService {
     private static final String TAG = "AiSealSystemService";
     private static final String AISEAL_PRIVATE_FOLDER = "AiSeal";
     private static final String KEK_FILENAME = "kek";
+    private static final int MAX_CONNECT_RETRIES = 5;
 
     private final Context mContext;
 
@@ -56,6 +57,9 @@ public class AiSealSystemService extends SystemService {
 
     @GuardedBy("sLock")
     private IAiSealInternalService mAiSealInternalService;
+
+    @GuardedBy("sLock")
+    private int mConnectRetries = 0;
 
     @GuardedBy("sLock")
     private final Set<Integer> mUnlockedUsers = new ArraySet<>();
@@ -113,7 +117,10 @@ public class AiSealSystemService extends SystemService {
                             @Override
                             public void binderDied() {
                                 Slog.wtf(TAG, "AiSeal died; reconnecting");
-                                connectAiSealInternalService();
+                                synchronized (sLock) {
+                                    mConnectRetries = 0;
+                                    connectAiSealInternalServiceLocked();
+                                }
                             }
                         },
                         0);
@@ -124,17 +131,26 @@ public class AiSealSystemService extends SystemService {
 
         if (binder != null) {
             mAiSealInternalService = IAiSealInternalService.Stub.asInterface(binder);
-        } else {
-            Slog.d(TAG, "AiSeal internal service not yet available; trying again");
+            mConnectRetries = 0;
         }
 
         if (mAiSealInternalService == null) {
-            BackgroundThread.getHandler()
-                    .postDelayed(
-                            () -> {
-                                connectAiSealInternalService();
-                            },
-                            DateUtils.SECOND_IN_MILLIS);
+            if (mConnectRetries < MAX_CONNECT_RETRIES) {
+                long backoffMs = DateUtils.SECOND_IN_MILLIS << mConnectRetries;
+                mConnectRetries++;
+                Slog.d(TAG, "AiSeal internal service not yet available; retrying in "
+                        + backoffMs + "ms (attempt " + mConnectRetries + "/"
+                        + MAX_CONNECT_RETRIES + ")");
+                BackgroundThread.getHandler()
+                        .postDelayed(
+                                () -> {
+                                    connectAiSealInternalService();
+                                },
+                                backoffMs);
+            } else {
+                Slog.w(TAG, "AiSeal internal service unavailable after "
+                        + MAX_CONNECT_RETRIES + " retries; giving up");
+            }
         } else {
             onAiSealInternalServiceConnectedLocked();
         }
@@ -219,6 +235,10 @@ public class AiSealSystemService extends SystemService {
         Objects.requireNonNull(userHandle);
         try {
             synchronized (sLock) {
+                if (mAiSealInternalService == null) {
+                    Slog.w(TAG, "AiSeal not connected; skipping user removal for " + userHandle);
+                    return;
+                }
                 mAiSealInternalService.onUserRemoved(userHandle.getIdentifier());
             }
         } catch (Exception e) {

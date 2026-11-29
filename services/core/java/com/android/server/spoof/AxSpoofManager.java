@@ -115,15 +115,14 @@ public class AxSpoofManager implements IAxSpoofManager {
     private static final String VENDING_PACKAGE = "com.android.vending";
     private static final String[] GMS_FAMILY = {
             VENDING_PACKAGE,
-            "com.google.android.gms.unstable",
             "com.google.android.gms",
-            "com.google.android.gms.persistent",
             "com.google.android.rkpdapp",
             "com.google.android.gsf",
             "com.google.android.contactkeys",
             "com.google.android.safetycore",
             "com.google.android.googlequicksearchbox",
     };
+    private static final Object sStageLock = new Object();
 
     // Staging props for bionic's custom_rom_hide_get_prop_override(), which serves
     // them in place of the matching read-only props (ro.product.*, the *.build.id,
@@ -252,32 +251,21 @@ public class AxSpoofManager implements IAxSpoofManager {
             registerSettingsWatcher();
         }
 
-        mPackageAddedReceiver = new BroadcastReceiver() {
-            @Override
-            public void onReceive(Context ctx, Intent intent) {
-                // An update also broadcasts PACKAGE_ADDED; only new installs get targeted,
-                // so an app the user removed from the list isn't re-added on every update.
-                if (intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return;
-                Uri data = intent.getData();
-                String pkg = data != null ? data.getSchemeSpecificPart() : null;
-                if (pkg != null) {
-                    mHandler.post(() -> onPackageAdded(pkg));
-                }
-            }
-        };
-        IntentFilter filter = new IntentFilter(Intent.ACTION_PACKAGE_ADDED);
-        filter.addDataScheme("package");
-        mContext.registerReceiverAsUser(mPackageAddedReceiver, UserHandle.ALL, filter, null, mHandler);
-
+        // Do not auto-add arbitrary newly installed third-party packages to
+        // SPOOF_TRICKYSTORE_TARGET; users or default target seeding explicitly
+        // control TrickyStore targets (CP-P0-01).
         if (mActivated) scheduleFirstRefresh();
 
         mReady = true;
         Log.i(TAG, "AxSpoofManager ready");
     }
 
+    private final Runnable mScheduledRefreshRunnable = this::performScheduledRefresh;
+
     private void scheduleFirstRefresh() {
         registerNetworkCallback();
-        mHandler.postDelayed(this::performScheduledRefresh,
+        mHandler.removeCallbacks(mScheduledRefreshRunnable);
+        mHandler.postDelayed(mScheduledRefreshRunnable,
                 isBootstrapPending() ? BOOTSTRAP_INITIAL_DELAY_MS : REFRESH_INTERVAL_MS);
     }
 
@@ -491,17 +479,19 @@ public class AxSpoofManager implements IAxSpoofManager {
      * prop when it is non-empty, so an empty value restores the real identity.
      */
     private void clearPifPropOverrides() {
-        for (String name : PIF_PRODUCT_PROP_NAMES) {
-            setStagedProp(PIF_PRODUCT_PROP_PREFIX + name, null);
+        synchronized (sStageLock) {
+            for (String name : PIF_PRODUCT_PROP_NAMES) {
+                setStagedProp(PIF_PRODUCT_PROP_PREFIX + name, null);
+            }
+            setStagedProp(PIF_BUILD_ID_PROP, null);
+            setStagedProp(PIF_SECURITY_PATCH_PROP, null);
+            setStagedProp(PIF_API_LEVEL_PROP, null);
+            setStagedProp(PIF_BUILD_TYPE_PROP, null);
+            setStagedProp(PIF_BUILD_TAGS_PROP, null);
+            setStagedProp(PIF_BUILD_DESCRIPTION_PROP, null);
+            setStagedProp(PIF_BUILD_FLAVOR_PROP, null);
+            stageCustomProps(null);
         }
-        setStagedProp(PIF_BUILD_ID_PROP, null);
-        setStagedProp(PIF_SECURITY_PATCH_PROP, null);
-        setStagedProp(PIF_API_LEVEL_PROP, null);
-        setStagedProp(PIF_BUILD_TYPE_PROP, null);
-        setStagedProp(PIF_BUILD_TAGS_PROP, null);
-        setStagedProp(PIF_BUILD_DESCRIPTION_PROP, null);
-        setStagedProp(PIF_BUILD_FLAVOR_PROP, null);
-        stageCustomProps(null);
     }
 
     /**
@@ -535,27 +525,9 @@ public class AxSpoofManager implements IAxSpoofManager {
      * appended to as text either.
      */
     private void onPackageAdded(String pkg) {
-        if (!mActivated) return;
-        if (mResolver == null || TrickyStoreService.XPOSED_PACKAGES.contains(pkg)) return;
-
-        String current = Settings.Secure.getStringForUser(
-                mResolver, Settings.Secure.SPOOF_TRICKYSTORE_TARGET, UserHandle.USER_SYSTEM);
-        String existing = current != null ? current : "";
-        String trimmed = existing.trim();
-        if (trimmed.isEmpty() || trimmed.startsWith("[") || trimmed.startsWith("{")) return;
-
-        for (String raw : existing.split("\n")) {
-            String line = raw.trim();
-            String bare = line.endsWith("!") || line.endsWith("?") || line.endsWith("-")
-                    ? line.substring(0, line.length() - 1).trim() : line;
-            if (pkg.equals(bare)) return; // already targeted, in whatever mode
-        }
-
-        String updated = existing.endsWith("\n") ? existing + pkg : existing + "\n" + pkg;
-        Settings.Secure.putStringForUser(
-                mResolver, Settings.Secure.SPOOF_TRICKYSTORE_TARGET, updated, UserHandle.USER_SYSTEM);
-        EosIntegrityService.recordAutoTarget(pkg);
-        Log.i(TAG, "Auto-targeted newly installed package: " + pkg);
+        // Intentionally disabled (CP-P0-01): auto-appending newly installed third-party
+        // packages to SPOOF_TRICKYSTORE_TARGET exposed attestation keybox access to
+        // arbitrary untrusted apps. Targets are seeded explicitly or selected by the user.
     }
 
     /**
@@ -585,7 +557,8 @@ public class AxSpoofManager implements IAxSpoofManager {
                     Math.max(delay, mFailureBackoffMs * 2), FAILURE_BACKOFF_MAX_MS);
             delay = mFailureBackoffMs;
         }
-        mHandler.postDelayed(this::performScheduledRefresh, delay);
+        mHandler.removeCallbacks(mScheduledRefreshRunnable);
+        mHandler.postDelayed(mScheduledRefreshRunnable, delay);
     }
 
     /**
@@ -603,7 +576,8 @@ public class AxSpoofManager implements IAxSpoofManager {
 
         String keyboxSource = Settings.Secure.getStringForUser(
                 mResolver, KEYBOX_SOURCE_KEY, UserHandle.USER_SYSTEM);
-        boolean keyboxMissing = !EosIntegrityService.hasActiveKeybox()
+        boolean keyboxMissing = !OFFICIAL_KEYBOX_URL.isEmpty()
+                && !EosIntegrityService.hasActiveKeybox()
                 && isEmpty(Settings.Secure.getStringForUser(
                         mResolver, Settings.Secure.SPOOF_TRICKYSTORE_KEYBOX, UserHandle.USER_SYSTEM))
                 && !KEYBOX_SOURCE_USER.equals(keyboxSource)
@@ -925,6 +899,12 @@ public class AxSpoofManager implements IAxSpoofManager {
      * itself, so this is where the switch has to be honored.
      */
     private void stagePifPropOverrides(String config) {
+        synchronized (sStageLock) {
+            stagePifPropOverridesLocked(config);
+        }
+    }
+
+    private void stagePifPropOverridesLocked(String config) {
         if (!mPifEnabled) {
             clearPifPropOverrides();
             return;
@@ -993,6 +973,12 @@ public class AxSpoofManager implements IAxSpoofManager {
      * wildcard. The three wildcards handled above are skipped here.
      */
     private static void stageCustomProps(Map<String, String> fields) {
+        synchronized (sStageLock) {
+            stageCustomPropsLocked(fields);
+        }
+    }
+
+    private static void stageCustomPropsLocked(Map<String, String> fields) {
         final java.util.TreeMap<String, String> entries = new java.util.TreeMap<>();
         if (fields != null) {
             for (Map.Entry<String, String> e : fields.entrySet()) {

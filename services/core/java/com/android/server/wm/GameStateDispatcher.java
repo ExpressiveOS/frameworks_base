@@ -44,6 +44,7 @@ class GameStateDispatcher {
     private static final String EXTRA_PACKAGE_NAME = "package_name";
     private static final String KEY_GAMING_MODE_ACTIVE = "ax_gaming_mode_active";
     private static final String KEY_BYPASS_CHARGE_ENABLED = "bypass_charge_enabled";
+    private static final String KEY_SAVED_CHARGE_LIMIT = "ax_gaming_saved_charge_limit";
     private static final String KEY_POWER_MODE_PERF_BY_USER = "power_mode_perf_by_user";
     private static final String KEY_POWER_MODE_PERF = "persist.sys.power_mode_perf";
     private static final int DEFAULT_CHARGE_LIMIT = 100;
@@ -70,9 +71,21 @@ class GameStateDispatcher {
     void clearStaleGamingMode() {
         if (Settings.Secure.getIntForUser(mContext.getContentResolver(), KEY_GAMING_MODE_ACTIVE,
                 0, UserHandle.USER_CURRENT) != 0) {
-            Slog.i(TAG, "Clearing a gaming mode flag left from before boot");
+            Slog.i(TAG, "Clearing stale gaming mode, perf boost, and charge limit left from before boot");
             Settings.Secure.putIntForUser(mContext.getContentResolver(), KEY_GAMING_MODE_ACTIVE,
                     0, UserHandle.USER_CURRENT);
+            boostGame(false);
+            final int savedLimit = Settings.Secure.getIntForUser(
+                    mContext.getContentResolver(), KEY_SAVED_CHARGE_LIMIT, -1,
+                    UserHandle.USER_CURRENT);
+            if (savedLimit > 0) {
+                setSmartChargeLevel(savedLimit);
+                Settings.Secure.putIntForUser(mContext.getContentResolver(),
+                        KEY_SAVED_CHARGE_LIMIT, -1, UserHandle.USER_CURRENT);
+            } else if (bypassChargeEnabled()) {
+                setSmartChargeLevel(DEFAULT_CHARGE_LIMIT);
+            }
+            mBypassChargeActive = false;
         }
     }
 
@@ -130,7 +143,9 @@ class GameStateDispatcher {
                 return;
             }
             mChargeControlLimit = getChargingLimit();
-            setBypassActive(true);
+            Settings.Secure.putIntForUser(mContext.getContentResolver(), KEY_SAVED_CHARGE_LIMIT,
+                    mWasChargingControlEnabled ? mChargeControlLimit : DEFAULT_CHARGE_LIMIT,
+                    UserHandle.USER_CURRENT);
             setSmartChargeLevel(batteryLevel());
             mBypassChargeActive = true;
             return;
@@ -139,8 +154,9 @@ class GameStateDispatcher {
         if (!mBypassChargeActive) {
             return;
         }
-        setBypassActive(false);
-        setSmartChargeLevel(mChargeControlLimit);
+        setSmartChargeLevel(mWasChargingControlEnabled ? mChargeControlLimit : DEFAULT_CHARGE_LIMIT);
+        Settings.Secure.putIntForUser(mContext.getContentResolver(), KEY_SAVED_CHARGE_LIMIT,
+                -1, UserHandle.USER_CURRENT);
         mBypassChargeActive = false;
     }
 

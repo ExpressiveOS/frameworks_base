@@ -42,6 +42,7 @@ public class PocketLock {
 
     private boolean mAttached;
     private boolean mAnimating;
+    private boolean mShowing;
 
     /**
      * Creates pocket lock objects, inflate view and set layout parameters.
@@ -60,12 +61,20 @@ public class PocketLock {
         final Runnable r = new Runnable() {
             @Override
             public void run() {
-                if (mAttached) {
+                if (mShowing && mAttached && !mAnimating) {
                     return;
                 }
+                mShowing = true;
 
-                if (mAnimating) {
-                    mView.animate().cancel();
+                mView.animate().setListener(null).withStartAction(null).cancel();
+                mAnimating = false;
+
+                if (!mAttached) {
+                    mView.setAlpha(animate ? 0.0f : 1.0f);
+                    mView.setVisibility(View.VISIBLE);
+                    addView();
+                } else {
+                    mView.setVisibility(View.VISIBLE);
                 }
 
                 if (animate) {
@@ -80,27 +89,25 @@ public class PocketLock {
                         public void onAnimationEnd(Animator animator) {
                             mView.setLayerType(View.LAYER_TYPE_NONE, null);
                             mAnimating = false;
+                            if (!mShowing) {
+                                mView.setVisibility(View.GONE);
+                                removeView();
+                            }
                         }
 
                         @Override
                         public void onAnimationCancel(Animator animator) {
+                            mView.setLayerType(View.LAYER_TYPE_NONE, null);
+                            mAnimating = false;
                         }
 
                         @Override
                         public void onAnimationRepeat(Animator animator) {
                         }
-                    }).withStartAction(new Runnable() {
-                        @Override
-                        public void run() {
-                            mView.setAlpha(0.0f);
-                            mView.setVisibility(View.VISIBLE);
-                            addView();
-                        }
                     }).start();
                 } else {
-                    mView.setVisibility(View.VISIBLE);
                     mView.setAlpha(1.0f);
-                    addView();
+                    mView.setLayerType(View.LAYER_TYPE_NONE, null);
                 }
             }
         };
@@ -112,12 +119,15 @@ public class PocketLock {
         final Runnable r = new Runnable() {
             @Override
             public void run() {
-                if (!mAttached) {
-                    return;
-                }
+                mShowing = false;
 
-                if (mAnimating) {
-                    mView.animate().cancel();
+                mView.animate().setListener(null).withStartAction(null).cancel();
+                mAnimating = false;
+
+                if (!mAttached) {
+                    mView.setVisibility(View.GONE);
+                    mView.setAlpha(0.0f);
+                    return;
                 }
 
                 if (animate) {
@@ -130,14 +140,18 @@ public class PocketLock {
 
                         @Override
                         public void onAnimationEnd(Animator animator) {
-                            mView.setVisibility(View.GONE);
                             mView.setLayerType(View.LAYER_TYPE_NONE, null);
                             mAnimating = false;
-                            removeView();
+                            if (!mShowing) {
+                                mView.setVisibility(View.GONE);
+                                removeView();
+                            }
                         }
 
                         @Override
                         public void onAnimationCancel(Animator animator) {
+                            mView.setLayerType(View.LAYER_TYPE_NONE, null);
+                            mAnimating = false;
                         }
 
                         @Override
@@ -147,6 +161,7 @@ public class PocketLock {
                 } else {
                     mView.setVisibility(View.GONE);
                     mView.setAlpha(0.0f);
+                    mView.setLayerType(View.LAYER_TYPE_NONE, null);
                     removeView();
                 }
             }

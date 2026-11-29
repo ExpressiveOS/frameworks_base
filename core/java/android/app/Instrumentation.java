@@ -1364,8 +1364,10 @@ public class Instrumentation {
         Application app = getFactory(context.getPackageName())
                 .instantiateApplication(cl, className);
         app.attach(context);
-        PixelPropsUtils.setProps(context);
-        GamePropsSpoofService.getInstance().applyPerAppSpoofFromContext(context);
+        if (!android.os.Process.isIsolated()) {
+            PixelPropsUtils.setProps(context);
+            GamePropsSpoofService.getInstance().applyPerAppSpoofFromContext(context);
+        }
         return app;
     }
     
@@ -1384,8 +1386,10 @@ public class Instrumentation {
             ClassNotFoundException {
         Application app = (Application)clazz.newInstance();
         app.attach(context);
-        PixelPropsUtils.setProps(context);
-        GamePropsSpoofService.getInstance().applyPerAppSpoofFromContext(context);
+        if (!android.os.Process.isIsolated()) {
+            PixelPropsUtils.setProps(context);
+            GamePropsSpoofService.getInstance().applyPerAppSpoofFromContext(context);
+        }
         return app;
     }
 

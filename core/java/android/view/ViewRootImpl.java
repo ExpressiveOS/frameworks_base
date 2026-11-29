@@ -1860,13 +1860,9 @@ public final class ViewRootImpl implements ViewParent,
                                     + mWindow + " -- another window of type "
                                     + mWindowAttributes.type + " already exists");
                         case WindowManagerGlobal.ADD_PERMISSION_DENIED:
-                            if (com.android.internal.util.expressiveos.PixelPropsUtils.shouldBypassTaskPermission(Binder.getCallingUid())) {
-                                return;
-                            } else {
-                                throw new WindowManager.BadTokenException("Unable to add window "
-                                        + mWindow + " -- permission denied for window type "
-                                        + mWindowAttributes.type);
-                            }
+                            throw new WindowManager.BadTokenException("Unable to add window "
+                                    + mWindow + " -- permission denied for window type "
+                                    + mWindowAttributes.type);
                         case WindowManagerGlobal.ADD_INVALID_DISPLAY:
                             throw new WindowManager.InvalidDisplayException("Unable to add window "
                                     + mWindow + " -- the specified display can not be found");
@@ -8464,7 +8460,7 @@ public final class ViewRootImpl implements ViewParent,
         private int processPointerEvent(QueuedInputEvent q) {
             final MotionEvent event = (MotionEvent)q.mEvent;
 
-            if (event.getPointerCount() == 3 && isThreeFingersSwipeActive()) {
+            if (shouldCancelForThreeFingersSwipe(event)) {
                 event.setAction(MotionEvent.ACTION_CANCEL);
                 Log.d(mTag, "canceling motionEvent because of threeGesture detecting");
             }
@@ -14787,6 +14783,53 @@ public final class ViewRootImpl implements ViewParent,
         }
         sDebugWrongThreadInit = enabled;
         return true;
+    }
+
+    private boolean mThreeFingersSwipeChecked;
+    private boolean mThreeFingersSwipeCanceling;
+    private int mThreeFingersSwipeCheckCount;
+
+    private boolean isThreeFingersSwipeSettingEnabled() {
+        if (Process.isIsolated() || mContext == null) {
+            return false;
+        }
+        try {
+            return android.provider.Settings.System.getInt(
+                    mContext.getContentResolver(),
+                    android.provider.Settings.System.KEY_THREE_FINGERS_SWIPE_ACTION, 0) != 0;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private boolean shouldCancelForThreeFingersSwipe(MotionEvent event) {
+        final int pointerCount = event.getPointerCount();
+        final int actionMasked = event.getActionMasked();
+        if (pointerCount != 3 || actionMasked == MotionEvent.ACTION_DOWN
+                || actionMasked == MotionEvent.ACTION_UP
+                || actionMasked == MotionEvent.ACTION_CANCEL) {
+            mThreeFingersSwipeChecked = false;
+            mThreeFingersSwipeCanceling = false;
+            mThreeFingersSwipeCheckCount = 0;
+            return false;
+        }
+        if (!mThreeFingersSwipeCanceling && !mThreeFingersSwipeChecked) {
+            if (!isThreeFingersSwipeSettingEnabled()) {
+                mThreeFingersSwipeChecked = true;
+                return false;
+            }
+            if (isThreeFingersSwipeActive()) {
+                mThreeFingersSwipeCanceling = true;
+                mThreeFingersSwipeChecked = true;
+            } else {
+                mThreeFingersSwipeCheckCount++;
+                if (actionMasked != MotionEvent.ACTION_POINTER_DOWN
+                        || mThreeFingersSwipeCheckCount >= 2) {
+                    mThreeFingersSwipeChecked = true;
+                }
+            }
+        }
+        return mThreeFingersSwipeCanceling;
     }
 
     private boolean isThreeFingersSwipeActive() {

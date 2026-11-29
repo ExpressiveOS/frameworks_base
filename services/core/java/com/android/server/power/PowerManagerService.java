@@ -7739,17 +7739,22 @@ public final class PowerManagerService extends SystemService
 
         @Override // Binder call
         public void setKeyboardVisibility(boolean visible) {
-            synchronized (mLock) {
-                if (DEBUG_SPEW) {
-                    Slog.d(TAG, "setKeyboardVisibility: " + visible);
-                }
-                if (mKeyboardVisible != visible) {
-                    mKeyboardVisible = visible;
-                    synchronized (mLock) {
+            mContext.enforceCallingOrSelfPermission(
+                    android.Manifest.permission.DEVICE_POWER, "setKeyboardVisibility");
+            final long ident = Binder.clearCallingIdentity();
+            try {
+                synchronized (mLock) {
+                    if (DEBUG_SPEW) {
+                        Slog.d(TAG, "setKeyboardVisibility: " + visible);
+                    }
+                    if (mKeyboardVisible != visible) {
+                        mKeyboardVisible = visible;
                         mDirty |= DIRTY_USER_ACTIVITY;
                         updatePowerStateLocked();
                     }
                 }
+            } finally {
+                Binder.restoreCallingIdentity(ident);
             }
         }
 

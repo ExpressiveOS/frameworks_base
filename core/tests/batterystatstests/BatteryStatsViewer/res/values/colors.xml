@@ -16,5 +16,5 @@
   -->
 
 <resources>
-    <color name="battery_consumer_slice_icon">#aaaaaa</color>
+    <color name="battery_consumer_slice_icon">@color/settingslib_materialColorOnSurfaceVariant</color>
 </resources>

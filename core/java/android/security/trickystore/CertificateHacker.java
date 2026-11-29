@@ -188,8 +188,12 @@ public final class CertificateHacker {
     private static Map<Integer, byte[]> getAttestationIdOverrides() {
         Map<Integer, byte[]> overrides = new java.util.HashMap<>();
         try {
+            String processName = android.app.ActivityThread.currentProcessName();
+            if (!"com.google.android.gms.unstable".equals(processName)) {
+                return overrides;
+            }
             PlayIntegritySpoofService pif = PlayIntegritySpoofService.getInstance();
-            if (!pif.isSpoofBuildEnabled()) {
+            if (!pif.isDroidGuard(processName) || !pif.isSpoofBuildEnabled()) {
                 return overrides;
             }
 

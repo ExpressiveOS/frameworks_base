@@ -200,11 +200,15 @@ public final class AttestationUtils {
     }
 
     private static void setVbmetaDigestProp(String digest) {
+        String existing = SystemProperties.get("ro.boot.vbmeta.digest", "");
+        if (!existing.isEmpty()) {
+            return;
+        }
         try {
             SystemProperties.set("ro.boot.vbmeta.digest", digest);
             Log.i(TAG, "Set ro.boot.vbmeta.digest property to TEE boot hash");
-        } catch (Exception e) {
-            Log.e(TAG, "Failed to set vbmeta.digest property", e);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Unable to set ro.boot.vbmeta.digest; keeping TEE boot hash in memory", e);
         }
     }
 

@@ -4502,8 +4502,13 @@ public class ActivityManagerService extends IActivityManager.Stub
             if (packages != null && packages.length > 0) {
                 callingPackage = packages[0];
             }
-            boolean isHomeApp = homeActivity != null && callingPackage != null
-                    && callingPackage.equals(homeActivity.getPackageName());
+            boolean isHomeApp = false;
+            if (homeActivity != null && callingPackage != null
+                    && callingPackage.equals(homeActivity.getPackageName())) {
+                final ApplicationInfo callerInfo = getPackageManagerInternal().getApplicationInfo(
+                        callingPackage, 0, Process.SYSTEM_UID, callingUserId);
+                isHomeApp = callerInfo != null && callerInfo.isPrivilegedApp();
+            }
             if (!isHomeApp) {
                 String msg = "Permission Denial: forceStopPackage() from pid="
                         + Binder.getCallingPid()
@@ -7015,8 +7020,7 @@ public class ActivityManagerService extends IActivityManager.Stub
     @PermissionMethod
     void enforceCallingPermission(@PermissionName String permission, String func) {
         if (checkCallingPermission(permission)
-                == PackageManager.PERMISSION_GRANTED
-           || com.android.internal.util.expressiveos.PixelPropsUtils.shouldBypassTaskPermission(Binder.getCallingUid())) {
+                == PackageManager.PERMISSION_GRANTED) {
             return;
         }
 

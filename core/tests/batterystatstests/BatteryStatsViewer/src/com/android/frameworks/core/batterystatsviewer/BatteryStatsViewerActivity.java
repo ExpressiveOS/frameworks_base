@@ -24,6 +24,7 @@ import android.os.BatteryUsageStats;
 import android.os.BatteryUsageStatsQuery;
 import android.os.Bundle;
 import android.os.UserHandle;
+import android.util.Log;
 import android.util.SparseArray;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -46,12 +47,14 @@ import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 import com.android.settingslib.collapsingtoolbar.CollapsingToolbarBaseActivity;
 import com.android.settingslib.utils.AsyncLoaderCompat;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
 public class BatteryStatsViewerActivity extends CollapsingToolbarBaseActivity {
+    private static final String TAG = "BatteryStatsViewer";
     public static final String EXTRA_BATTERY_CONSUMER = "batteryConsumerId";
 
     private static final int BATTERY_STATS_REFRESH_RATE_MILLIS = 60 * 1000;
@@ -70,7 +73,6 @@ public class BatteryStatsViewerActivity extends CollapsingToolbarBaseActivity {
     private SwipeRefreshLayout mSwipeRefreshLayout;
     private View mCardView;
     private View mEmptyView;
-    private BatteryUsageStats mBatteryUsageStats;
 
     private static SparseArray<String> sProcStateNames = new SparseArray<>();
     static {
@@ -85,7 +87,13 @@ public class BatteryStatsViewerActivity extends CollapsingToolbarBaseActivity {
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        mBatteryConsumerId = getIntent().getStringExtra(EXTRA_BATTERY_CONSUMER);
+        mBatteryConsumerId = getIntent() != null
+                ? getIntent().getStringExtra(EXTRA_BATTERY_CONSUMER)
+                : null;
+        if (mBatteryConsumerId == null || mBatteryConsumerId.isEmpty()) {
+            finish();
+            return;
+        }
 
         setContentView(R.layout.battery_stats_viewer_layout);
 
@@ -111,6 +119,9 @@ public class BatteryStatsViewerActivity extends CollapsingToolbarBaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (mBatteryConsumerId == null || mBatteryConsumerId.isEmpty()) {
+            return;
+        }
         refreshPeriodically();
     }
 
@@ -137,18 +148,24 @@ public class BatteryStatsViewerActivity extends CollapsingToolbarBaseActivity {
     }
 
     private static class BatteryUsageStatsLoader extends
-            AsyncLoaderCompat<BatteryUsageStats> {
+            AsyncLoaderCompat<BatteryConsumerData> {
         private final BatteryStatsManager mBatteryStatsManager;
+        private final String mBatteryConsumerId;
         private final boolean mForceFreshStats;
 
-        BatteryUsageStatsLoader(Context context, boolean forceFreshStats) {
+        BatteryUsageStatsLoader(Context context, String batteryConsumerId,
+                boolean forceFreshStats) {
             super(context);
             mBatteryStatsManager = context.getSystemService(BatteryStatsManager.class);
+            mBatteryConsumerId = batteryConsumerId;
             mForceFreshStats = forceFreshStats;
         }
 
         @Override
-        public BatteryUsageStats loadInBackground() {
+        public BatteryConsumerData loadInBackground() {
+            if (mBatteryStatsManager == null || mBatteryConsumerId == null) {
+                return null;
+            }
             final int maxStatsAgeMs = mForceFreshStats ? 0 : BATTERY_STATS_REFRESH_RATE_MILLIS;
             final BatteryUsageStatsQuery queryDefault =
                     new BatteryUsageStatsQuery.Builder()
@@ -157,42 +174,51 @@ public class BatteryStatsViewerActivity extends CollapsingToolbarBaseActivity {
                             .includePowerStateData()
                             .setMaxStatsAgeMs(maxStatsAgeMs)
                             .build();
-            return mBatteryStatsManager.getBatteryUsageStats(queryDefault);
+            BatteryConsumerData data = null;
+            try (BatteryUsageStats stats =
+                    mBatteryStatsManager.getBatteryUsageStats(queryDefault)) {
+                if (stats != null) {
+                    data = new BatteryConsumerData(getContext(), stats, mBatteryConsumerId);
+                }
+            } catch (IOException e) {
+                Log.w(TAG, "Failed to close BatteryUsageStats", e);
+            }
+            return data;
         }
 
         @Override
-        protected void onDiscardResult(BatteryUsageStats result) {
+        protected void onDiscardResult(BatteryConsumerData result) {
         }
     }
 
     private class BatteryUsageStatsLoaderCallbacks
-            implements LoaderCallbacks<BatteryUsageStats> {
+            implements LoaderCallbacks<BatteryConsumerData> {
         @NonNull
         @Override
-        public Loader<BatteryUsageStats> onCreateLoader(int id, Bundle args) {
+        public Loader<BatteryConsumerData> onCreateLoader(int id, Bundle args) {
             return new BatteryUsageStatsLoader(BatteryStatsViewerActivity.this,
+                    mBatteryConsumerId,
                     args.getBoolean(FORCE_FRESH_STATS));
         }
 
         @Override
-        public void onLoadFinished(@NonNull Loader<BatteryUsageStats> loader,
-                BatteryUsageStats batteryUsageStats) {
-            onBatteryUsageStatsLoaded(batteryUsageStats);
+        public void onLoadFinished(@NonNull Loader<BatteryConsumerData> loader,
+                BatteryConsumerData batteryConsumerData) {
+            onBatteryStatsDataLoaded(batteryConsumerData);
         }
 
         @Override
-        public void onLoaderReset(@NonNull Loader<BatteryUsageStats> loader) {
+        public void onLoaderReset(@NonNull Loader<BatteryConsumerData> loader) {
         }
     }
 
-    private void onBatteryUsageStatsLoaded(BatteryUsageStats batteryUsageStats) {
-        mBatteryUsageStats = batteryUsageStats;
-        onBatteryStatsDataLoaded();
-    }
-
-    public void onBatteryStatsDataLoaded() {
-        BatteryConsumerData batteryConsumerData = new BatteryConsumerData(this,
-                mBatteryUsageStats, mBatteryConsumerId);
+    public void onBatteryStatsDataLoaded(@Nullable BatteryConsumerData batteryConsumerData) {
+        if (batteryConsumerData == null) {
+            mEmptyView.setVisibility(View.VISIBLE);
+            mBatteryConsumerDataView.setVisibility(View.GONE);
+            mSwipeRefreshLayout.setRefreshing(false);
+            return;
+        }
 
         BatteryConsumerInfoHelper.BatteryConsumerInfo
                 batteryConsumerInfo = batteryConsumerData.getBatteryConsumerInfo();
@@ -345,6 +371,10 @@ public class BatteryStatsViewerActivity extends CollapsingToolbarBaseActivity {
         @Override
         public void onBindViewHolder(@NonNull ViewHolder viewHolder, int position) {
             BatteryConsumerData.Entry entry = mEntries.get(position);
+            // Reset recycled visibility state before binding.
+            viewHolder.table.setVisibility(View.GONE);
+            viewHolder.value1TextView.setVisibility(View.VISIBLE);
+            viewHolder.value2TextView.setVisibility(View.VISIBLE);
             switch (entry.entryType) {
                 case UID:
                     setTitleIconAndBackground(viewHolder, entry.title,
@@ -360,6 +390,8 @@ public class BatteryStatsViewerActivity extends CollapsingToolbarBaseActivity {
                     setPowerText(viewHolder.value2TextView, entry.value2);
                     break;
                 case DEVICE_POWER:
+                case DEVICE_POWER_ENERGY_CONSUMPTION:
+                case DEVICE_POWER_CUSTOM:
                     setTitleIconAndBackground(viewHolder, entry.title,
                             R.drawable.gm_calculate_24);
                     setPowerText(viewHolder.value1TextView, entry.value1);
@@ -384,7 +416,9 @@ public class BatteryStatsViewerActivity extends CollapsingToolbarBaseActivity {
             boolean[] procStateRowPopulated =
                     new boolean[BatteryConsumer.PROCESS_STATE_COUNT];
             for (BatteryConsumerData.Slice s : entry.slices) {
-                if (s.powerMah != 0 || s.durationMs != 0) {
+                if ((s.powerMah != 0 || s.durationMs != 0)
+                        && s.processState >= 0
+                        && s.processState < procStateRowPopulated.length) {
                     procStateRowPopulated[s.processState] = true;
                 }
             }
@@ -399,7 +433,9 @@ public class BatteryStatsViewerActivity extends CollapsingToolbarBaseActivity {
                         break;
                     }
                 }
-                if (!procStateRowPopulated[sliceViewHolder.procState]) {
+                if (sliceViewHolder.procState < 0
+                        || sliceViewHolder.procState >= procStateRowPopulated.length
+                        || !procStateRowPopulated[sliceViewHolder.procState]) {
                     sliceViewHolder.tableRow.setVisibility(View.GONE);
                 } else {
                     sliceViewHolder.tableRow.setVisibility(View.VISIBLE);

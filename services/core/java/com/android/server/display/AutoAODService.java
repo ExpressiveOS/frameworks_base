@@ -140,11 +140,12 @@ public class AutoAODService extends SystemService {
         @Override
         public void onAlarm() {
             Slog.v(TAG, "onAlarm");
-            mHandler.post(() -> setAutoAODActive(mIsNextActivate));
+            final boolean activate = mIsNextActivate;
+            mHandler.post(() -> setAutoAODActive(activate));
             if (mMode == MODE_TIME || mMode >= MODE_MIXED_SUNSET)
                 mHandler.post(() -> maybeActivateTime(false));
             else
-                maybeActivateNight(false);
+                mHandler.post(() -> maybeActivateNight(false));
         }
 
         /**
@@ -234,7 +235,7 @@ public class AutoAODService extends SystemService {
         super(context);
         mContext = context;
         mAlarmManager = (AlarmManager) mContext.getSystemService(Context.ALARM_SERVICE);
-        mSettingsObserver = new SettingsObserver(null);
+        mSettingsObserver = new SettingsObserver(mHandler);
         mActive = Settings.Secure.getIntForUser(
                 mContext.getContentResolver(),
                 Settings.Secure.DOZE_ALWAYS_ON, 0,
@@ -245,7 +246,6 @@ public class AutoAODService extends SystemService {
     public void onStart() {
         Slog.v(TAG, "Starting " + TAG);
         publishLocalService(AutoAODService.class, this);
-        mSettingsObserver.observe();
     }
 
     @Override
@@ -263,6 +263,7 @@ public class AutoAODService extends SystemService {
                         UserHandle.USER_SYSTEM), PREF_DIR_NAME), PREF_FILE_NAME);
             mSharedPreferences = mContext.createDeviceProtectedStorageContext()
                     .getSharedPreferences(prefsFile, Context.MODE_PRIVATE);
+            mSettingsObserver.observe();
             mHandler.post(() -> initState(true));
         }
     }
@@ -323,7 +324,7 @@ public class AutoAODService extends SystemService {
      * @param boot true if triggered by boot
      */
     private void initState(boolean boot) {
-        if (boot && mSharedPreferences.contains(PREF_TIME_KEY)) {
+        if (boot && mSharedPreferences != null && mSharedPreferences.contains(PREF_TIME_KEY)) {
             final long prefTime = mSharedPreferences.getLong(PREF_TIME_KEY, 0);
             Calendar cal = Calendar.getInstance();
             cal.setTimeInMillis(prefTime);
@@ -341,7 +342,9 @@ public class AutoAODService extends SystemService {
         if (mTimeRegistered) setTimeReciever(false);
         if (mTwilightRegistered) setTwilightListener(false);
         // erase shared preferences
-        if (!boot) mSharedPreferences.edit().remove(PREF_TIME_KEY).apply();
+        if (!boot && mSharedPreferences != null) {
+            mSharedPreferences.edit().remove(PREF_TIME_KEY).apply();
+        }
         switch (mMode) {
             default:
             case MODE_DISABLED:
@@ -400,7 +403,8 @@ public class AutoAODService extends SystemService {
         mIsNextActivate = !mTwilightState.isNight();
         mAlarm.set(mIsNextActivate ? mTwilightState.sunsetTimeMillis()
                 : mTwilightState.sunriseTimeMillis());
-        if (setActive) mHandler.post(() -> setAutoAODActive(!mIsNextActivate));
+        final boolean shouldActivate = !mIsNextActivate;
+        if (setActive) mHandler.post(() -> setAutoAODActive(shouldActivate));
     }
 
     /**
@@ -422,16 +426,29 @@ public class AutoAODService extends SystemService {
         Calendar till = Calendar.getInstance();
         String value = Settings.Secure.getStringForUser(mContext.getContentResolver(),
                 Settings.Secure.DOZE_ALWAYS_ON_AUTO_TIME, UserHandle.USER_CURRENT);
-        if (value == null || value.equals("")) value = "20:00,07:00";
+        if (value == null || value.isEmpty()) value = "20:00,07:00";
         String[] times = value.split(",", 0);
+        if (times.length < 2) {
+            Slog.e(TAG, "Aborting maybeActivateTime(). Malformed schedule: " + value);
+            return;
+        }
         String[] sinceValues = times[0].split(":", 0);
         String[] tillValues = times[1].split(":", 0);
-        since.set(Calendar.HOUR_OF_DAY, Integer.parseInt(sinceValues[0]));
-        since.set(Calendar.MINUTE, Integer.parseInt(sinceValues[1]));
-        since.set(Calendar.SECOND, 0);
-        till.set(Calendar.HOUR_OF_DAY, Integer.parseInt(tillValues[0]));
-        till.set(Calendar.MINUTE, Integer.parseInt(tillValues[1]));
-        till.set(Calendar.SECOND, 0);
+        if (sinceValues.length < 2 || tillValues.length < 2) {
+            Slog.e(TAG, "Aborting maybeActivateTime(). Malformed time pair: " + value);
+            return;
+        }
+        try {
+            since.set(Calendar.HOUR_OF_DAY, Integer.parseInt(sinceValues[0].trim()));
+            since.set(Calendar.MINUTE, Integer.parseInt(sinceValues[1].trim()));
+            since.set(Calendar.SECOND, 0);
+            till.set(Calendar.HOUR_OF_DAY, Integer.parseInt(tillValues[0].trim()));
+            till.set(Calendar.MINUTE, Integer.parseInt(tillValues[1].trim()));
+            till.set(Calendar.SECOND, 0);
+        } catch (NumberFormatException e) {
+            Slog.e(TAG, "Aborting maybeActivateTime(). Invalid numeric schedule: " + value, e);
+            return;
+        }
 
         // handle mixed modes
         if (mMode >= MODE_MIXED_SUNSET) {
@@ -481,7 +498,9 @@ public class AutoAODService extends SystemService {
             mOverrideOnce = false;
             return;
         }
-        mSharedPreferences.edit().remove(PREF_TIME_KEY).apply();
+        if (mSharedPreferences != null) {
+            mSharedPreferences.edit().remove(PREF_TIME_KEY).apply();
+        }
 
         if (mActive == active) return;
         mActive = active;
@@ -491,19 +510,20 @@ public class AutoAODService extends SystemService {
                 Settings.Secure.DOZE_ALWAYS_ON, active ? 1 : 0,
                 UserHandle.USER_CURRENT);
 
-        // update the screen state
+        // update the screen state without forcibly turning the screen ON
         PowerManager powerManager = (PowerManager) mContext.getSystemService(Context.POWER_SERVICE);
-        if (powerManager.isInteractive()) return; // no need if the screen is already on
-        WakeLock wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, TAG);
-        wakeLock.acquire(WAKELOCK_TIMEOUT_MS);
+        if (powerManager == null || powerManager.isInteractive()) return;
         if (isDozeEnabled()) {
-            // trigger doze if it's enabled
-            final Intent intent = new Intent(PULSE_ACTION);
-            mContext.sendBroadcastAsUser(intent, UserHandle.CURRENT);
-        } else {
-            // turn the screen on if we have to
-            powerManager.wakeUp(SystemClock.uptimeMillis(),
-                    PowerManager.WAKE_REASON_APPLICATION, TAG);
+            WakeLock wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, TAG);
+            wakeLock.acquire(WAKELOCK_TIMEOUT_MS);
+            try {
+                final Intent intent = new Intent(PULSE_ACTION);
+                mContext.sendBroadcastAsUser(intent, UserHandle.CURRENT);
+            } finally {
+                if (wakeLock.isHeld()) {
+                    wakeLock.release();
+                }
+            }
         }
     }
 

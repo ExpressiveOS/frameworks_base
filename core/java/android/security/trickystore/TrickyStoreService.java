@@ -102,6 +102,13 @@ public class TrickyStoreService {
     private volatile long mLastPatchRefreshElapsedMs = 0L;
     private static final long REVOCATION_CHECK_COOLDOWN_MS = 24 * 60 * 60 * 1000L;
     private static final long CACHE_TRUST_WINDOW_MS = 7L * 24 * 60 * 60 * 1000L;
+    private static final int REVOCATION_CONNECT_TIMEOUT_MS = 5_000;
+    private static final int REVOCATION_READ_TIMEOUT_MS = 5_000;
+    private static final int MAX_REVOCATION_RESPONSE_BYTES = 2 * 1024 * 1024;
+    private static final java.util.regex.Pattern CERT_PEM_PATTERN = java.util.regex.Pattern.compile(
+            "-----BEGIN CERTIFICATE-----([\\s\\S]+?)-----END CERTIFICATE-----");
+    private final java.util.concurrent.atomic.AtomicBoolean mRevocationCheckInFlight =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
     private volatile String mCachedRevokedSerial = null;
     private volatile long mCachedRevokedAtMs = 0L;
     private volatile PatchConfig mPatchConfig =
@@ -139,24 +146,7 @@ public class TrickyStoreService {
             "com.android.imsstack",
             "com.google.android.safetycore",
             "com.google.android.apps.walletnfcrel",
-            "com.google.android.apps.nbu.paisa.user",
-            // Cert generation
-            "com.revolut.revolut!",
-            // Key attestation checkers, leaf hack
-            "io.github.qwq233.keyattestation?",
-            "io.github.vvb2060.keyattestation?",
-            "io.github.vvb2060.mahoshojo?",
-            "icu.nullptr.nativetest?",
-            "com.reveny.nativecheck?",
-            "com.zhenxi.hunter?",
-            "com.android.nativetest?",
-            "io.liankong.riskdetector?",
-            "luna.safe.luna?",
-            "com.eltavine.duckdetector?",
-            "com.rem01gaming.disclosure?",
-            "wu.keyChain.test?",
-            "com.kikyps.crackme?",
-            "com.chunqiunativecheck?"
+            "com.google.android.apps.nbu.paisa.user"
     );
     private volatile String mLastKeyboxFingerprint = null;
 
@@ -583,22 +573,24 @@ public class TrickyStoreService {
             Log.d(TAG, "Skipping revocation check — ran within 24h");
             return;
         }
-        new Thread(() -> {
+        if (!mRevocationCheckInFlight.compareAndSet(false, true)) {
+            return;
+        }
+        Thread worker = new Thread(() -> {
+            java.net.HttpURLConnection conn = null;
             try {
                 List<String> serials = extractCertSerials(xml);
                 if (serials.isEmpty()) return;
                 java.net.URL url = new java.net.URL(
                         "https://android.googleapis.com/attestation/status?encrypted=0");
-                java.net.HttpURLConnection conn =
-                        (java.net.HttpURLConnection) url.openConnection();
-                conn.setConnectTimeout(10_000);
-                conn.setReadTimeout(10_000);
+                conn = (java.net.HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(REVOCATION_CONNECT_TIMEOUT_MS);
+                conn.setReadTimeout(REVOCATION_READ_TIMEOUT_MS);
                 if (conn.getResponseCode() != java.net.HttpURLConnection.HTTP_OK) {
                     checkCachedRevocation(serials);
                     return;
                 }
-                String body = new String(
-                        conn.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                String body = readBoundedUtf8(conn.getInputStream(), MAX_REVOCATION_RESPONSE_BYTES);
                 org.json.JSONObject entries =
                         new org.json.JSONObject(body).optJSONObject("entries");
                 if (entries == null) return;
@@ -620,8 +612,38 @@ public class TrickyStoreService {
                 } catch (Exception inner) {
                     Log.w(TAG, "Offline revocation cache check also failed", inner);
                 }
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+                mRevocationCheckInFlight.set(false);
             }
-        }, "TrickyStore-RevocationCheck").start();
+        }, "TrickyStore-RevocationCheck");
+        worker.setDaemon(true);
+        try {
+            worker.start();
+        } catch (Throwable t) {
+            mRevocationCheckInFlight.set(false);
+            Log.w(TAG, "Failed to start revocation check thread", t);
+        }
+    }
+
+    private static String readBoundedUtf8(java.io.InputStream input, int maxBytes)
+            throws IOException {
+        try (java.io.InputStream in = input;
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int total = 0;
+            int read;
+            while ((read = in.read(buf)) != -1) {
+                total += read;
+                if (total > maxBytes) {
+                    throw new IOException("Revocation response exceeded " + maxBytes + " bytes");
+                }
+                out.write(buf, 0, read);
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        }
     }
 
     /**
@@ -654,9 +676,7 @@ public class TrickyStoreService {
 
     private List<String> extractCertSerials(String xml) {
         List<String> serials = new ArrayList<>();
-        java.util.regex.Pattern p = java.util.regex.Pattern.compile(
-                "-----BEGIN CERTIFICATE-----([\\s\\S]+?)-----END CERTIFICATE-----");
-        java.util.regex.Matcher m = p.matcher(xml);
+        java.util.regex.Matcher m = CERT_PEM_PATTERN.matcher(xml);
         java.security.cert.CertificateFactory factory;
         try {
             factory = java.security.cert.CertificateFactory.getInstance("X.509");

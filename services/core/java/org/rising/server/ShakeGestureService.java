@@ -15,10 +15,14 @@
  */
 package org.rising.server;
 
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.database.ContentObserver;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.UserHandle;
 import android.provider.Settings;
 
@@ -36,9 +40,23 @@ public final class ShakeGestureService {
     private final ShakeGesturesCallbacks mShakeCallbacks;
 
     private final SettingsObserver mSettingsObserver;
-    private boolean mShakeServiceEnabled = false;
+    private volatile boolean mShakeServiceEnabled = false;
+    private boolean mScreenReceiverRegistered = false;
 
-    private ShakeGestureUtils.OnShakeListener mShakeListener;
+    private final ShakeGestureUtils.OnShakeListener mShakeListener;
+
+    private final BroadcastReceiver mScreenStateReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (mShakeGestureUtils == null || intent == null) return;
+            final String action = intent.getAction();
+            if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                mShakeGestureUtils.setInteractive(false);
+            } else if (Intent.ACTION_SCREEN_ON.equals(action)) {
+                mShakeGestureUtils.setInteractive(true);
+            }
+        }
+    };
 
     public interface ShakeGesturesCallbacks {
         void onShake();
@@ -52,7 +70,7 @@ public final class ShakeGestureService {
                 mShakeCallbacks.onShake();
             }
         };
-        mSettingsObserver = new SettingsObserver(null);
+        mSettingsObserver = new SettingsObserver(new Handler(Looper.getMainLooper()));
     }
 
     public static synchronized ShakeGestureService getInstance(Context context, ShakeGesturesCallbacks callback) {
@@ -70,17 +88,26 @@ public final class ShakeGestureService {
         if (mShakeGestureUtils == null) {
             mShakeGestureUtils = new ShakeGestureUtils(mContext);
         }
+        PowerManager pm = mContext.getSystemService(PowerManager.class);
+        if (pm != null) {
+            mShakeGestureUtils.setInteractive(pm.isInteractive());
+        }
+        if (!mScreenReceiverRegistered) {
+            IntentFilter screenFilter = new IntentFilter();
+            screenFilter.addAction(Intent.ACTION_SCREEN_OFF);
+            screenFilter.addAction(Intent.ACTION_SCREEN_ON);
+            mContext.registerReceiver(mScreenStateReceiver, screenFilter,
+                    Context.RECEIVER_NOT_EXPORTED);
+            mScreenReceiverRegistered = true;
+        }
         updateSettings();
         mSettingsObserver.observe();
-        if (mShakeServiceEnabled) {
-            mShakeGestureUtils.registerListener(mShakeListener);
-        }
     }
 
-    private void updateSettings() {
+    private synchronized void updateSettings() {
         boolean wasShakeServiceEnabled = mShakeServiceEnabled;
-        mShakeServiceEnabled = Settings.System.getInt(mContext.getContentResolver(),
-                SHAKE_GESTURES_ENABLED, 0) == 1;
+        mShakeServiceEnabled = Settings.System.getIntForUser(mContext.getContentResolver(),
+                SHAKE_GESTURES_ENABLED, 0, UserHandle.USER_CURRENT) == 1;
         if (mShakeServiceEnabled && !wasShakeServiceEnabled) {
             mShakeGestureUtils.registerListener(mShakeListener);
         } else if (!mShakeServiceEnabled && wasShakeServiceEnabled) {

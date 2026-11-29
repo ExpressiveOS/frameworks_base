@@ -3154,7 +3154,8 @@ public final class SystemServer implements Dumpable {
 
         // AiSeal
         if (mPackageManager.hasSystemFeature(PackageManager.FEATURE_AISEAL)
-                && android.aiseal.Flags.aisealHostApis()) {
+                && android.aiseal.Flags.aisealHostApis()
+                && SystemProperties.getBoolean("service.aiseal.enable", false)) {
             t.traceBegin("StartAiSealSystemService");
             try {
                 mSystemServiceManager.startService(AiSealSystemService.class);

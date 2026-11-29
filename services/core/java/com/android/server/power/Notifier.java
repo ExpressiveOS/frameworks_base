@@ -1303,36 +1303,38 @@ public class Notifier {
 
         // vibrate & play sound on a background thread
         mBackgroundExecutor.execute(() -> {
-            // vibrate
-            final boolean vibrate = Settings.Secure.getIntForUser(mContext.getContentResolver(),
-                    Settings.Secure.CHARGING_VIBRATION_ENABLED, 1, userId) != 0;
-            if (vibrate) {
-                mVibrator.vibrate(Process.SYSTEM_UID, mContext.getOpPackageName(),
-                        CHARGING_VIBRATION_EFFECT, /* reason= */ "Charging started",
-                        HARDWARE_FEEDBACK_VIBRATION_ATTRIBUTES);
-            }
+            try {
+                // vibrate
+                final boolean vibrate = Settings.Secure.getIntForUser(mContext.getContentResolver(),
+                        Settings.Secure.CHARGING_VIBRATION_ENABLED, 1, userId) != 0;
+                if (vibrate) {
+                    mVibrator.vibrate(Process.SYSTEM_UID, mContext.getOpPackageName(),
+                            CHARGING_VIBRATION_EFFECT, /* reason= */ "Charging started",
+                            HARDWARE_FEEDBACK_VIBRATION_ATTRIBUTES);
+                }
 
-            // play sound
-            final String soundPath = Settings.Global.getString(mContext.getContentResolver(),
-                    wireless ? Settings.Global.WIRELESS_CHARGING_STARTED_SOUND
-                            : Settings.Global.CHARGING_STARTED_SOUND);
-            if ("silent".equals(soundPath)) {
+                // play sound
+                final String soundPath = Settings.Global.getString(mContext.getContentResolver(),
+                        wireless ? Settings.Global.WIRELESS_CHARGING_STARTED_SOUND
+                                : Settings.Global.CHARGING_STARTED_SOUND);
+                if (android.text.TextUtils.isEmpty(soundPath) || "silent".equals(soundPath)) {
+                    return;
+                }
+
+                Uri soundUri = Uri.parse(soundPath);
+                if (soundUri != null) {
+                    if (!soundUri.isAbsolute()) {
+                        soundUri = Uri.parse("file://" + soundPath);
+                    }
+                    final Ringtone sfx = RingtoneManager.getRingtone(mContext, soundUri);
+                    if (sfx != null) {
+                        sfx.setStreamType(AudioManager.STREAM_SYSTEM);
+                        sfx.play();
+                    }
+                }
+            } finally {
                 mIsPlayingChargingStartedFeedback.set(false);
-                return;
             }
-
-            Uri soundUri = Uri.parse(soundPath);
-            if (soundUri != null) {
-                if (!soundUri.isAbsolute()) {
-                    soundUri = Uri.parse("file://" + soundPath);
-                }
-                final Ringtone sfx = RingtoneManager.getRingtone(mContext, soundUri);
-                if (sfx != null) {
-                    sfx.setStreamType(AudioManager.STREAM_SYSTEM);
-                    sfx.play();
-                }
-            }
-            mIsPlayingChargingStartedFeedback.set(false);
         });
     }
 
