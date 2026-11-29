@@ -110,20 +110,28 @@ class ImsRepositoryImpl(
                     }.onFailure { close(it) }
                 }
                 override fun onUnavailable(reason: Int) {
-                    if (!registered) return
-                    runCatching<Unit> {
-                        imsMmTelManager.unregisterImsRegistrationCallback(registrationCallback)
-                        imsMmTelManager.unregisterMmTelCapabilityCallback(capabilityCallback)
+                    if (registered) {
+                        runCatching<Unit> {
+                            imsMmTelManager.unregisterImsRegistrationCallback(registrationCallback)
+                        }
+                        runCatching<Unit> {
+                            imsMmTelManager.unregisterMmTelCapabilityCallback(capabilityCallback)
+                        }
+                        registered = false
                     }
-                    registered = false
+                    trySend(CallbackEvent.OnImsUnavailable)
                 }
                 override fun onError() {
-                    if (!registered) return
-                    runCatching<Unit> {
-                        imsMmTelManager.unregisterImsRegistrationCallback(registrationCallback)
-                        imsMmTelManager.unregisterMmTelCapabilityCallback(capabilityCallback)
+                    if (registered) {
+                        runCatching<Unit> {
+                            imsMmTelManager.unregisterImsRegistrationCallback(registrationCallback)
+                        }
+                        runCatching<Unit> {
+                            imsMmTelManager.unregisterMmTelCapabilityCallback(capabilityCallback)
+                        }
+                        registered = false
                     }
-                    registered = false
+                    trySend(CallbackEvent.OnImsUnavailable)
                 }
             }
 
@@ -138,18 +146,29 @@ class ImsRepositoryImpl(
             awaitClose {
                 runCatching<Unit> {
                     imsMmTelManager.unregisterImsStateCallback(stateCallback)
+                }
+                runCatching<Unit> {
                     imsMmTelManager.unregisterImsRegistrationCallback(registrationCallback)
+                }
+                runCatching<Unit> {
                     imsMmTelManager.unregisterMmTelCapabilityCallback(capabilityCallback)
                 }
             }
         }
         imsEvents
-            .retryWhen { cause: Throwable, _: Long ->
-                // Retry the flow with 1 second delay
-                // only if service not available.
-                // This state is temporary and service may be available after sometime.
-                delay(1000)
-                cause is ImsException && cause.code == ImsException.CODE_ERROR_SERVICE_UNAVAILABLE
+            .retryWhen { cause: Throwable, attempt: Long ->
+                val isTemporaryUnavailable =
+                    cause is ImsException &&
+                        cause.code == ImsException.CODE_ERROR_SERVICE_UNAVAILABLE
+                if (isTemporaryUnavailable && attempt < MAX_RETRY_ATTEMPTS) {
+                    val backoffMs =
+                        (INITIAL_RETRY_DELAY_MS shl attempt.toInt().coerceAtMost(5))
+                            .coerceAtMost(MAX_RETRY_DELAY_MS)
+                    delay(backoffMs)
+                    true
+                } else {
+                    false
+                }
             }
             .catch { _: Throwable ->
                 // Nothing
@@ -184,6 +203,12 @@ class ImsRepositoryImpl(
             }
             .catch { emit(ImsStateModel()) /* on exception, just return default value */ }
             .stateIn(scope, SharingStarted.WhileSubscribed(), ImsStateModel())
+
+    private companion object {
+        const val MAX_RETRY_ATTEMPTS = 5L
+        const val INITIAL_RETRY_DELAY_MS = 1000L
+        const val MAX_RETRY_DELAY_MS = 30_000L
+    }
 
     private class NoOpImsRepository(override val subId: Int) : ImsRepository {
         override val imsState: StateFlow<ImsStateModel> =
@@ -232,6 +257,8 @@ sealed interface CallbackEvent {
     data class OnImsCapabilitiesStatusChanged(
         val capabilities: MmTelFeature.MmTelCapabilities
     ) : CallbackEvent
+
+    data object OnImsUnavailable : CallbackEvent
 }
 
 data class ImsCallbackState(
@@ -242,6 +269,7 @@ data class ImsCallbackState(
         return when (event) {
             is CallbackEvent.OnImsRegistrationChanged -> copy(onImsRegistrationChanged = event)
             is CallbackEvent.OnImsCapabilitiesStatusChanged -> copy(onImsCapabilitiesStatusChanged = event)
+            CallbackEvent.OnImsUnavailable -> ImsCallbackState()
         }
     }
 }

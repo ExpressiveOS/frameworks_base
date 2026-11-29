@@ -551,7 +551,14 @@ class ChargingAnimationView(context: Context) : FrameLayout(context) {
         post {
             visible = true
             fadeAnimator?.cancel()
-            
+            fadeAnimator = null
+
+            if (!ValueAnimator.areAnimatorsEnabled()) {
+                currentAlpha = 1f
+                alpha = 1f
+                return@post
+            }
+
             fadeAnimator = ValueAnimator.ofFloat(currentAlpha, 1f).apply {
                 duration = 300
                 addUpdateListener { animator ->
@@ -559,7 +566,14 @@ class ChargingAnimationView(context: Context) : FrameLayout(context) {
                     alpha = currentAlpha
                 }
                 addListener(object : AnimatorListenerAdapter() {
+                    private var cancelled = false
+
+                    override fun onAnimationCancel(animation: Animator) {
+                        cancelled = true
+                    }
+
                     override fun onAnimationEnd(animation: Animator) {
+                        if (cancelled) return
                         fadeAnimator = null
                         startAnimations()
                     }
@@ -572,8 +586,22 @@ class ChargingAnimationView(context: Context) : FrameLayout(context) {
     fun hide() {
         post {
             fadeAnimator?.cancel()
+            fadeAnimator = null
             stopAllAnimations()
-            
+
+            if (!visible && currentAlpha <= 0f) {
+                currentAlpha = 0f
+                alpha = 0f
+                return@post
+            }
+
+            if (!ValueAnimator.areAnimatorsEnabled()) {
+                currentAlpha = 0f
+                alpha = 0f
+                visible = false
+                return@post
+            }
+
             fadeAnimator = ValueAnimator.ofFloat(currentAlpha, 0f).apply {
                 duration = 300
                 addUpdateListener { animator ->
@@ -581,11 +609,16 @@ class ChargingAnimationView(context: Context) : FrameLayout(context) {
                     alpha = currentAlpha
                 }
                 addListener(object : AnimatorListenerAdapter() {
+                    private var cancelled = false
+
+                    override fun onAnimationCancel(animation: Animator) {
+                        cancelled = true
+                    }
+
                     override fun onAnimationEnd(animation: Animator) {
-                        post {
-                            visible = false
-                            fadeAnimator = null
-                        }
+                        if (cancelled) return
+                        visible = false
+                        fadeAnimator = null
                     }
                 })
                 start()
@@ -594,7 +627,7 @@ class ChargingAnimationView(context: Context) : FrameLayout(context) {
     }
 
     private fun startAnimations() {
-        if (!visible) return
+        if (!visible || !ValueAnimator.areAnimatorsEnabled()) return
 
         if (colorMode == COLOR_MODE_RAINBOW) {
             startRainbowAnimation()
@@ -991,6 +1024,8 @@ class ChargingAnimationView(context: Context) : FrameLayout(context) {
         super.onDetachedFromWindow()
         fadeAnimator?.cancel()
         fadeAnimator = null
+        visible = false
+        currentAlpha = 0f
         stopAllAnimations()
         bubbles.forEach { releaseBubble(it) }
         bubbles.clear()

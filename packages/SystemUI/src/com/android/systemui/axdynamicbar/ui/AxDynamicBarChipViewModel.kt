@@ -152,6 +152,13 @@ constructor(
                     }
                 }
         }
+        applicationScope.launch {
+            combine(isExpanded, isKeyguardExpanded) { sbExpanded, kgExpanded ->
+                sbExpanded || kgExpanded
+            }.distinctUntilChanged().collect { expanded ->
+                interactor.setIslandExpanded(expanded)
+            }
+        }
     }
 
     // Re-compute charging string whenever battery info changes

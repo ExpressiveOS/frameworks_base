@@ -17,6 +17,8 @@ package com.axion.applocker
 
 import android.app.AxSandboxManager
 import android.app.AxSandboxManager.AppLockState
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.os.UserHandle
 import android.util.Log
@@ -136,6 +138,18 @@ class AxAppLockerHelper @Inject constructor(
         sessionAuthCache.keys.removeAll { it.endsWith(":$packageName") }
     }
 
+    private val retryHandler = Handler(Looper.getMainLooper())
+    private var registerRetryAttempt = 0
+    private val retryRegisterRunnable = Runnable { registerListeners() }
+
+    private fun scheduleListenerRetry() {
+        if (listenersRegistered || registerRetryAttempt >= 6) return
+        val delayMs = (1000L shl registerRetryAttempt.coerceAtMost(5)).coerceAtMost(30_000L)
+        registerRetryAttempt++
+        retryHandler.removeCallbacks(retryRegisterRunnable)
+        retryHandler.postDelayed(retryRegisterRunnable, delayMs)
+    }
+
     private fun registerListeners() {
         if (listenersRegistered) return
         val manager = sandboxManager ?: return
@@ -143,8 +157,14 @@ class AxAppLockerHelper @Inject constructor(
             manager.registerAppLockStateListener(lockStateListener)
             manager.registerAppSessionListener(sessionListener)
             listenersRegistered = true
+            registerRetryAttempt = 0
+            retryHandler.removeCallbacks(retryRegisterRunnable)
+            // Clear any stale entries after reconnecting so fresh state is queried.
+            hasLockCache.clear()
+            sessionAuthCache.clear()
         } catch (e: RuntimeException) {
-            Log.w(TAG, "Failed to register listeners", e)
+            Log.w(TAG, "Failed to register listeners (attempt $registerRetryAttempt)", e)
+            scheduleListenerRetry()
         }
     }
 
@@ -153,24 +173,35 @@ class AxAppLockerHelper @Inject constructor(
         registerListeners()
     }
 
+    private fun queryStateOrNull(packageName: String, userId: Int): AppLockState? {
+        if (packageName.isBlank()) return AppLockState.NONE
+        val manager = sandboxManager ?: return null
+        if (!listenersRegistered) {
+            registerListeners()
+        }
+        return try {
+            manager.getAppLockState(packageName, userId)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "getState failed for $packageName (user=$userId)", e)
+            listenersRegistered = false
+            scheduleListenerRetry()
+            null
+        }
+    }
+
     fun getState(packageName: String): AppLockState = getState(packageName, UserHandle.USER_SYSTEM)
 
     fun getState(packageName: String, userId: Int): AppLockState {
-        if (packageName.isBlank()) return AppLockState.NONE
-        val manager = sandboxManager ?: return AppLockState.NONE
-        try {
-            return manager.getAppLockState(packageName, userId)
-        } catch (e: RuntimeException) {
-            Log.w(TAG, "getState failed", e)
-            return AppLockState.NONE
-        }
+        return queryStateOrNull(packageName, userId) ?: AppLockState.NONE
     }
 
     fun hasAppLock(packageName: String, userId: Int = UserHandle.USER_SYSTEM): Boolean {
         if (packageName.isBlank()) return false
         val userCache = hasLockCache.getOrPut(userId) { ConcurrentHashMap() }
         userCache[packageName]?.let { return it }
-        val hasLock = getState(packageName, userId).hasAppLock()
+        // Never cache transient Binder failures as false (prevents permanent fail-open leak).
+        val state = queryStateOrNull(packageName, userId) ?: return false
+        val hasLock = state.hasAppLock()
         userCache[packageName] = hasLock
         return hasLock
     }
@@ -181,7 +212,9 @@ class AxAppLockerHelper @Inject constructor(
         val key = sessionKey(userId, packageName)
         if (notifUnlocks.contains(key)) return false
         sessionAuthCache[key]?.let { return it }
-        val needsAuth = getState(packageName, userId).needsAuth()
+        // App is known-locked; fail closed (true) without caching on transient Binder error.
+        val state = queryStateOrNull(packageName, userId) ?: return true
+        val needsAuth = state.needsAuth()
         sessionAuthCache[key] = needsAuth
         return needsAuth
     }

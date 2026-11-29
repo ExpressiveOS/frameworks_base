@@ -139,7 +139,8 @@ public class Clock extends TextView implements
 
     private boolean mIsStatusBar;
     private boolean useStaticColor = false;
-    private int lastDynamicColor = -1;
+    private boolean hasDynamicColor = false;
+    private int lastDynamicColor = 0;
 
     private boolean mMaskTextMode = false;
     private final PorterDuffXfermode mDstOutXfermode = new PorterDuffXfermode(PorterDuff.Mode.DST_OUT);
@@ -401,6 +402,7 @@ public class Clock extends TextView implements
     public void onDarkChanged(ArrayList<Rect> areas, float darkIntensity, int tint) {
         mNonAdaptedColor = DarkIconDispatcher.getTint(areas, this, tint);
         lastDynamicColor = mNonAdaptedColor;
+        hasDynamicColor = true;
         if (useStaticColor) return;
         setTextColor(lastDynamicColor);
     }
@@ -410,13 +412,14 @@ public class Clock extends TextView implements
         final Context context = new ContextThemeWrapper(mContext,
                 lightTheme ? R.style.Theme_SystemUI_LightWallpaper : R.style.Theme_SystemUI);
         lastDynamicColor = Utils.getColorAttrDefaultColor(context, R.attr.wallpaperTextColor);
+        hasDynamicColor = true;
         if (useStaticColor) return;
         setTextColor(lastDynamicColor);
     }
 
     public void setStaticColor(boolean enable) {
         useStaticColor = enable;
-        if (!useStaticColor && lastDynamicColor != -1) {
+        if (!useStaticColor && hasDynamicColor) {
             setTextColor(lastDynamicColor);
         }
     }
@@ -499,8 +502,21 @@ public class Clock extends TextView implements
         }
     }
 
+    @Override
+    public void setVisibility(int visibility) {
+        int prevVisibility = getVisibility();
+        super.setVisibility(visibility);
+        if (prevVisibility != visibility) {
+            updateShowSeconds();
+            if (visibility == VISIBLE && mAttached) {
+                updateClock();
+            }
+        }
+    }
+
     private void updateShowSeconds() {
-        if (mShowSeconds) {
+        final boolean shouldTickSeconds = mShowSeconds && mAttached && getVisibility() == VISIBLE;
+        if (shouldTickSeconds) {
             // Wait until we have a display to start trying to show seconds.
             if (mSecondsHandler == null && getDisplay() != null) {
                 mSecondsHandler = new Handler(Looper.getMainLooper());
@@ -516,11 +532,15 @@ public class Clock extends TextView implements
             setFontFeatureSettings("tnum");
         } else {
             if (mSecondsHandler != null) {
-                mScreenReceiverRegistered = false;
-                mBroadcastDispatcher.unregisterReceiver(mScreenReceiver);
+                if (mScreenReceiverRegistered) {
+                    mScreenReceiverRegistered = false;
+                    mBroadcastDispatcher.unregisterReceiver(mScreenReceiver);
+                }
                 mSecondsHandler.removeCallbacks(mSecondTick);
                 mSecondsHandler = null;
-                updateClock();
+                if (mAttached && getVisibility() == VISIBLE) {
+                    updateClock();
+                }
             }
             setFontFeatureSettings("tnum");
         }
@@ -613,19 +633,18 @@ public class Clock extends TextView implements
         SpannableStringBuilder formatted = new SpannableStringBuilder(result);
 
         if (mClockDateDisplay != CLOCK_DATE_DISPLAY_NORMAL) {
-            if (dateString != null) {
-                int dateStringLen = dateString.length();
+            if (dateString != null && !dateResult.isEmpty()) {
+                int dateStringLen = dateResult.length();
                 int timeStringOffset = (mClockDatePosition == STYLE_DATE_RIGHT)
                         ? timeResult.length() + 1 : 0;
+                int start = Math.max(0, Math.min(timeStringOffset, formatted.length()));
+                int end = Math.max(start, Math.min(start + dateStringLen, formatted.length()));
                 if (mClockDateDisplay == CLOCK_DATE_DISPLAY_GONE) {
-                   formatted.delete(0, dateStringLen);
-                } else {
-                    if (mClockDateDisplay == CLOCK_DATE_DISPLAY_SMALL) {
-                        CharacterStyle style = new RelativeSizeSpan(0.7f);
-                        formatted.setSpan(style, timeStringOffset,
-                                timeStringOffset + dateStringLen,
-                                Spannable.SPAN_EXCLUSIVE_INCLUSIVE);
-                    }
+                    formatted.delete(0, Math.min(dateStringLen, formatted.length()));
+                } else if (mClockDateDisplay == CLOCK_DATE_DISPLAY_SMALL && end > start) {
+                    CharacterStyle style = new RelativeSizeSpan(0.7f);
+                    formatted.setSpan(style, start, end,
+                            Spannable.SPAN_EXCLUSIVE_INCLUSIVE);
                 }
             }
         }
@@ -702,7 +721,7 @@ public class Clock extends TextView implements
                     mSecondsHandler.removeCallbacks(mSecondTick);
                 }
             } else if (Intent.ACTION_SCREEN_ON.equals(action)) {
-                if (mSecondsHandler != null) {
+                if (mSecondsHandler != null && mAttached && getVisibility() == VISIBLE) {
                     mSecondsHandler.postAtTime(mSecondTick,
                             SystemClock.uptimeMillis() / 1000 * 1000 + 1000);
                 }
@@ -713,6 +732,9 @@ public class Clock extends TextView implements
     private final Runnable mSecondTick = new Runnable() {
         @Override
         public void run() {
+            if (!mShowSeconds || !mAttached || getVisibility() != VISIBLE || mSecondsHandler == null) {
+                return;
+            }
             if (mCalendar != null) {
                 updateClock();
             }

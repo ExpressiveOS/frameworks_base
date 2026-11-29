@@ -57,7 +57,7 @@ public class CompassTile extends QSTileImpl<BooleanState> implements SensorEvent
     public static final String TILE_SPEC = "compass";
 
     private final static float ALPHA = 0.97f;
-    private static final long MIN_UPDATE_INTERVAL_MS = 25L;
+    private static final long MIN_UPDATE_INTERVAL_MS = 50L;
     private static final float MIN_DEGREE_DELTA = 1.0f;
 
     private boolean mActive = false;
@@ -77,10 +77,7 @@ public class CompassTile extends QSTileImpl<BooleanState> implements SensorEvent
     private float mLastReportedDegree = Float.NaN;
 
     private Drawable mBaseCompassDrawable;
-    private final Bitmap[] mRotatedBitmaps = new Bitmap[2];
-    private final Canvas[] mRotatedCanvases = new Canvas[2];
-    private final BitmapDrawable[] mRotatedDrawables = new BitmapDrawable[2];
-    private int mBufferIndex = 0;
+    private int mCompassSize = 64;
 
     @Inject
     public CompassTile(QSHost host,
@@ -116,11 +113,6 @@ public class CompassTile extends QSTileImpl<BooleanState> implements SensorEvent
         setListeningSensors(false);
         mSensorManager = null;
         mBaseCompassDrawable = null;
-        for (int i = 0; i < mRotatedBitmaps.length; i++) {
-            mRotatedBitmaps[i] = null;
-            mRotatedCanvases[i] = null;
-            mRotatedDrawables[i] = null;
-        }
     }
 
     @Override
@@ -155,9 +147,9 @@ public class CompassTile extends QSTileImpl<BooleanState> implements SensorEvent
             mLastUpdateTimeMs = 0L;
             mLastReportedDegree = Float.NaN;
             mSensorManager.registerListener(
-                    this, mAccelerationSensor, SensorManager.SENSOR_DELAY_GAME);
+                    this, mAccelerationSensor, SensorManager.SENSOR_DELAY_UI, mHandler);
             mSensorManager.registerListener(
-                    this, mGeomagneticFieldSensor, SensorManager.SENSOR_DELAY_GAME);
+                    this, mGeomagneticFieldSensor, SensorManager.SENSOR_DELAY_UI, mHandler);
         } else {
             mSensorManager.unregisterListener(this);
         }
@@ -178,33 +170,25 @@ public class CompassTile extends QSTileImpl<BooleanState> implements SensorEvent
             int h = mBaseCompassDrawable.getIntrinsicHeight();
             if (w <= 0) w = 64;
             if (h <= 0) h = 64;
-            int size = Math.max(w, h);
-            int left = (size - w) / 2;
-            int top = (size - h) / 2;
+            mCompassSize = Math.max(w, h);
+            int left = (mCompassSize - w) / 2;
+            int top = (mCompassSize - h) / 2;
             mBaseCompassDrawable.setBounds(left, top, left + w, top + h);
-            for (int i = 0; i < mRotatedBitmaps.length; i++) {
-                mRotatedBitmaps[i] = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
-                mRotatedCanvases[i] = new Canvas(mRotatedBitmaps[i]);
-                mRotatedDrawables[i] = new BitmapDrawable(mContext.getResources(), mRotatedBitmaps[i]);
-            }
         }
 
-        final int idx = mBufferIndex;
-        mBufferIndex ^= 1;
-
-        final Canvas canvas = mRotatedCanvases[idx];
-        final Bitmap bitmap = mRotatedBitmaps[idx];
-        canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR);
+        final Bitmap bitmap = Bitmap.createBitmap(
+                mCompassSize, mCompassSize, Bitmap.Config.ARGB_8888);
+        final Canvas canvas = new Canvas(bitmap);
         canvas.save();
-        canvas.rotate(degrees, bitmap.getWidth() / 2f, bitmap.getHeight() / 2f);
+        canvas.rotate(degrees, mCompassSize / 2f, mCompassSize / 2f);
         mBaseCompassDrawable.draw(canvas);
         canvas.restore();
-        return mRotatedDrawables[idx];
+        return new BitmapDrawable(mContext.getResources(), bitmap);
     }
 
     @Override
     protected void handleUpdateState(BooleanState state, Object arg) {
-        final float degrees = arg == null ? 0f : (Float) arg;
+        final float degrees = arg instanceof Float ? (Float) arg : 0f;
 
         state.value = mActive;
 

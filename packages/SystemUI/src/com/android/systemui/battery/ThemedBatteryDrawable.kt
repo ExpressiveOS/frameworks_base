@@ -64,7 +64,9 @@ open class ThemedBatteryDrawable(private val context: Context, frameColor: Int) 
 
     private var invertFillIcon = false
 
-    private var colorLevels: IntArray
+    private lateinit var colorLevels: IntArray
+    private var lastUiMode: Int = context.resources.configuration.uiMode
+    internal var useSaveLayer: Boolean = true
 
     private var fillColor: Int = Color.WHITE
     private var backgroundColor: Int = Color.WHITE
@@ -89,6 +91,7 @@ open class ThemedBatteryDrawable(private val context: Context, frameColor: Int) 
 
     var charging = false
         set(value) {
+            if (field == value) return
             field = value
             levelColor = batteryColorForLevel(batteryLevel)
             postInvalidate()
@@ -96,6 +99,7 @@ open class ThemedBatteryDrawable(private val context: Context, frameColor: Int) 
 
     var powerSaveEnabled = false
         set(value) {
+            if (field == value) return
             field = value
             levelColor = batteryColorForLevel(batteryLevel)
             postInvalidate()
@@ -165,6 +169,7 @@ open class ThemedBatteryDrawable(private val context: Context, frameColor: Int) 
 
     var showPercent: Boolean = false
         set(value) {
+            if (field == value) return
             field = value
             postInvalidate()
         }
@@ -186,35 +191,45 @@ open class ThemedBatteryDrawable(private val context: Context, frameColor: Int) 
 
     init {
         val res = context.resources
-        width = res.getInteger(SysUiR.integer.config_batterymeterWidth).toFloat()
-        height = res.getInteger(SysUiR.integer.config_batterymeterHeight).toFloat()
+        val rawWidth = res.getInteger(SysUiR.integer.config_batterymeterWidth).toFloat()
+        val rawHeight = res.getInteger(SysUiR.integer.config_batterymeterHeight).toFloat()
+        width = if (rawWidth > 0f) rawWidth else DEFAULT_WIDTH
+        height = if (rawHeight > 0f) rawHeight else DEFAULT_HEIGHT
         horizontalFill = res.getBoolean(SysUiR.bool.config_batterymeterHorizontalFill)
 
         val density = res.displayMetrics.density
         intrinsicHeight = (height * density).toInt()
         intrinsicWidth = (width * density).toInt()
 
-        val levels = res.obtainTypedArray(R.array.batterymeter_color_levels)
-        val colors = res.obtainTypedArray(R.array.batterymeter_color_values)
-        val N = levels.length()
-        colorLevels = IntArray(2 * N)
-        for (i in 0 until N) {
-            colorLevels[2 * i] = levels.getInt(i, 0)
-            if (colors.getType(i) == TypedValue.TYPE_ATTRIBUTE) {
-                colorLevels[2 * i + 1] = Utils.getColorAttrDefaultColor(context,
-                        colors.getThemeAttributeId(i, 0))
-            } else {
-                colorLevels[2 * i + 1] = colors.getColor(i, 0)
-            }
-        }
-        levels.recycle()
-        colors.recycle()
-
+        loadColorLevels()
         loadPaths()
     }
 
+    private fun loadColorLevels() {
+        val res = context.resources
+        val levels = res.obtainTypedArray(R.array.batterymeter_color_levels)
+        val colors = res.obtainTypedArray(R.array.batterymeter_color_values)
+        try {
+            val count = min(levels.length(), colors.length())
+            colorLevels = IntArray(2 * count)
+            for (i in 0 until count) {
+                colorLevels[2 * i] = levels.getInt(i, 0)
+                if (colors.getType(i) == TypedValue.TYPE_ATTRIBUTE) {
+                    colorLevels[2 * i + 1] = Utils.getColorAttrDefaultColor(context,
+                            colors.getThemeAttributeId(i, 0))
+                } else {
+                    colorLevels[2 * i + 1] = colors.getColor(i, 0)
+                }
+            }
+        } finally {
+            levels.recycle()
+            colors.recycle()
+        }
+        errorPaint.color = Utils.getColorStateListDefaultColor(context, R.color.batterymeter_saver_color)
+    }
+
     override fun draw(c: Canvas) {
-        c.saveLayer(null, null)
+        val saveCount = if (useSaveLayer) c.saveLayer(null, null) else c.save()
         unifiedPath.reset()
         levelPath.reset()
         levelRect.set(fillRect)
@@ -336,7 +351,7 @@ open class ThemedBatteryDrawable(private val context: Context, frameColor: Int) 
             drawPercentGlyphs(c, knockout = true)
         }
 
-        c.restore()
+        c.restoreToCount(saveCount)
 
         if (wantsText && !isKnockoutText && textStyleMode != TEXT_STYLE_NONE) {
             drawPercentGlyphs(c, knockout = false)
@@ -494,13 +509,18 @@ open class ThemedBatteryDrawable(private val context: Context, frameColor: Int) 
     }
 
     public open fun setBatteryLevel(l: Int) {
-        invertFillIcon = when {
+        val newInvert = when {
             l >= HYSTERESIS_INVERT_HIGH -> true
             l <= HYSTERESIS_INVERT_LOW -> false
             else -> invertFillIcon
         }
+        val newLevelColor = batteryColorForLevel(l)
+        if (batteryLevel == l && invertFillIcon == newInvert && levelColor == newLevelColor) {
+            return
+        }
+        invertFillIcon = newInvert
         batteryLevel = l
-        levelColor = batteryColorForLevel(batteryLevel)
+        levelColor = newLevelColor
         invalidateSelf()
     }
 
@@ -523,7 +543,24 @@ open class ThemedBatteryDrawable(private val context: Context, frameColor: Int) 
     }
 
     fun setColors(fgColor: Int, bgColor: Int, singleToneColor: Int) {
-        fillColor = if (dualTone) fgColor else singleToneColor
+        val currentUiMode = context.resources.configuration.uiMode
+        var themeChanged = false
+        if (currentUiMode != lastUiMode) {
+            lastUiMode = currentUiMode
+            loadColorLevels()
+            themeChanged = true
+        }
+        val newFillColor = if (dualTone) fgColor else singleToneColor
+        if (!themeChanged && fillColor == newFillColor && backgroundColor == bgColor) {
+            val newLevelColor = batteryColorForLevel(batteryLevel)
+            if (levelColor == newLevelColor) {
+                return
+            }
+            levelColor = newLevelColor
+            invalidateSelf()
+            return
+        }
+        fillColor = newFillColor
 
         fillPaint.color = fillColor
         fillColorStrokePaint.color = fillColor
@@ -550,10 +587,12 @@ open class ThemedBatteryDrawable(private val context: Context, frameColor: Int) 
 
     private fun updateSize() {
         val b = bounds
+        val safeWidth = if (width > 0f) width else DEFAULT_WIDTH
+        val safeHeight = if (height > 0f) height else DEFAULT_HEIGHT
         if (b.isEmpty) {
             scaleMatrix.setScale(1f, 1f)
         } else {
-            scaleMatrix.setScale(b.right / width, b.bottom / height)
+            scaleMatrix.setScale(b.width() / safeWidth, b.height() / safeHeight)
         }
 
         perimeterPath.transform(scaleMatrix, scaledPerimeter)
@@ -565,42 +604,57 @@ open class ThemedBatteryDrawable(private val context: Context, frameColor: Int) 
         plusPath.transform(scaleMatrix, scaledPlus)
 
         val scaledStrokeWidth =
-                Math.max(b.right / width * PROTECTION_STROKE_WIDTH, PROTECTION_MIN_STROKE_WIDTH)
+                Math.max(b.width() / safeWidth * PROTECTION_STROKE_WIDTH, PROTECTION_MIN_STROKE_WIDTH)
 
         fillColorStrokePaint.strokeWidth = scaledStrokeWidth
         fillColorStrokeProtection.strokeWidth = scaledStrokeWidth
     }
 
+    private fun loadPathOrReset(target: Path, pathData: String?) {
+        val parsed = if (pathData.isNullOrEmpty()) null else try {
+            PathParser.createPathFromPathData(pathData)
+        } catch (_: RuntimeException) {
+            null
+        }
+        if (parsed != null) {
+            target.set(parsed)
+        } else {
+            target.reset()
+        }
+    }
+
     private fun loadPaths() {
         val pathString = context.resources.getString(
                 SysUiR.string.config_batterymeterPerimeterPath)
-        perimeterPath.set(PathParser.createPathFromPathData(pathString))
+        loadPathOrReset(perimeterPath, pathString)
         perimeterPath.computeBounds(RectF(), true)
 
         val errorPathString = context.resources.getString(
                 SysUiR.string.config_batterymeterErrorPerimeterPath)
-        errorPerimeterPath.set(PathParser.createPathFromPathData(errorPathString))
+        loadPathOrReset(errorPerimeterPath, errorPathString)
         errorPerimeterPath.computeBounds(RectF(), true)
 
         val fillMaskString = context.resources.getString(
                 SysUiR.string.config_batterymeterFillMask)
-        fillMask.set(PathParser.createPathFromPathData(fillMaskString))
+        loadPathOrReset(fillMask, fillMaskString)
         fillMask.computeBounds(fillRect, true)
 
         val boltPathString = context.resources.getString(
                 SysUiR.string.config_batterymeterBoltPath)
-        boltPath.set(PathParser.createPathFromPathData(boltPathString))
+        loadPathOrReset(boltPath, boltPathString)
 
         val plusPathString = context.resources.getString(
                 SysUiR.string.config_batterymeterPowersavePath)
-        plusPath.set(PathParser.createPathFromPathData(plusPathString))
+        loadPathOrReset(plusPath, plusPathString)
 
         dualTone = context.resources.getBoolean(
                 SysUiR.bool.config_batterymeterDualTone)
 
         val res = context.resources
-        width = res.getInteger(SysUiR.integer.config_batterymeterWidth).toFloat()
-        height = res.getInteger(SysUiR.integer.config_batterymeterHeight).toFloat()
+        val rawWidth = res.getInteger(SysUiR.integer.config_batterymeterWidth).toFloat()
+        val rawHeight = res.getInteger(SysUiR.integer.config_batterymeterHeight).toFloat()
+        width = if (rawWidth > 0f) rawWidth else DEFAULT_WIDTH
+        height = if (rawHeight > 0f) rawHeight else DEFAULT_HEIGHT
         horizontalFill = res.getBoolean(SysUiR.bool.config_batterymeterHorizontalFill)
         reverseFill = res.getBoolean(SysUiR.bool.config_batterymeterReverseFill)
         powerSaveDrawError = res.getBoolean(SysUiR.bool.config_batterymeterPowerSaveDrawError)

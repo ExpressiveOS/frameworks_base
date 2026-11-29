@@ -19,7 +19,6 @@ package com.android.systemui.statusbar.pipeline.battery.ui.composable
 import android.graphics.Rect
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -50,6 +49,7 @@ import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onLayoutRectChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -57,7 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastFirstOrNull
 import com.android.systemui.battery.ThemedBatteryBody
 import com.android.systemui.common.ui.compose.load
@@ -447,7 +447,12 @@ fun CircleBatteryBody(
     modifier: Modifier = Modifier,
     contentDescription: String = "",
 ) {
-    val colorError = MaterialTheme.colorScheme.error
+    val density = LocalDensity.current
+    val dashEffect = remember(density) {
+        with(density) {
+            PathEffect.dashPathEffect(floatArrayOf(1.5.dp.toPx(), 1.dp.toPx()), 0f)
+        }
+    }
     val textMeasurer = rememberTextMeasurer()
 
     Canvas(modifier = modifier, contentDescription = contentDescription) {
@@ -466,17 +471,9 @@ fun CircleBatteryBody(
         // Draw colored arc representing charge level
         if (level != null && level > 0) {
             drawArc(
-                if (attr is BatteryGlyph.Bolt || attr is BatteryGlyph.Defend) {
-                    BatteryColors.DarkTheme.Charging.fill
-                } else if (attr is BatteryGlyph.Plus) {
-                    BatteryColors.DarkTheme.PowerSave.fill
-                } else if (level <= 20) {
-                    colorError
-                } else {
-                    colors.attribution
-                },
+                colors.fill,
                 270f,
-                3.6f * level,
+                3.6f * level.coerceIn(0, 100),
                 useCenter = false,
                 topLeft = Offset(center.x - radius, center.y - radius),
                 size = Size(radius * 2, radius * 2),
@@ -485,7 +482,7 @@ fun CircleBatteryBody(
                         strokeWidth,
                         pathEffect =
                             if (iconStyle == BatteryRepository.ICON_STYLE_CIRCLE_DOTTED) {
-                                PathEffect.dashPathEffect(floatArrayOf(3f, 2f), 0f)
+                                dashEffect
                             } else {
                                 null
                             },
@@ -522,7 +519,7 @@ fun CircleBatteryBody(
                     style =
                         TextStyle(
                             color = colors.attribution,
-                            fontSize = 6.sp,
+                            fontSize = (size.height * 0.42f).toSp(),
                             fontWeight = FontWeight.Bold,
                         ),
                 )

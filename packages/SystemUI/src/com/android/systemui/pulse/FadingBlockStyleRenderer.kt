@@ -47,7 +47,6 @@ internal class FadingBlockStyleRenderer(
     override fun onSizeChanged(viewWidth: Int, viewHeight: Int) {
         if (viewWidth <= 0 || viewHeight <= 0) return
         if (viewWidth != lastW || viewHeight != lastH) {
-            bufferBitmap?.recycle()
             bufferBitmap = Bitmap.createBitmap(viewWidth, viewHeight, Bitmap.Config.ARGB_8888)
             bufferCanvas = Canvas(bufferBitmap!!)
             lastW = viewWidth
@@ -106,7 +105,6 @@ internal class FadingBlockStyleRenderer(
 
     override fun cleanup() {
         bufferCanvas = null
-        bufferBitmap?.recycle()
         bufferBitmap = null
         fftPoints = FloatArray(0)
     }

@@ -26,6 +26,7 @@ import static com.android.internal.accessibility.common.MagnificationConstants.S
 import static com.android.systemui.accessibility.AccessibilityLogger.MagnificationSettingsEvent;
 
 import android.annotation.IntDef;
+import android.annotation.Nullable;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -107,6 +108,8 @@ class WindowMagnificationSettings implements MagnificationGestureDetector.OnGest
     private LinearLayout mMagnifyTypingView;
     private MaterialSwitch mMagnifyTypingSwitch;
     private LinearLayout mSettingView;
+    @Nullable
+    private BackgroundBlurDrawable mBackgroundBlurDrawable;
     private LinearLayout mSizeView;
     private LinearLayout mSizeButtonView;
     private ImageButton mSmallButton;
@@ -371,8 +374,9 @@ class WindowMagnificationSettings implements MagnificationGestureDetector.OnGest
             return;
         }
 
-        // Unregister observer before removing view
+        // Unregister observer and release blur drawable before removing view
         unregisterBlurListener();
+        releaseBackgroundBlurDrawable();
         mSecureSettings.unregisterContentObserverSync(mMagnificationCapabilityObserver);
         mSecureSettings.unregisterContentObserverSync(mMagnifyTypingObserver);
         mSecureSettings.unregisterContentObserverSync(mMagnifyKeyboardObserver);
@@ -623,6 +627,7 @@ class WindowMagnificationSettings implements MagnificationGestureDetector.OnGest
             @Override
             public void onViewDetachedFromWindow(View v) {
                 unregisterBlurListener();
+                releaseBackgroundBlurDrawable();
             }
         });
         mSettingView.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -734,6 +739,15 @@ class WindowMagnificationSettings implements MagnificationGestureDetector.OnGest
         return CrossWindowBlurListeners.getInstance().isCrossWindowBlurEnabled();
     }
 
+    private void releaseBackgroundBlurDrawable() {
+        if (mBackgroundBlurDrawable != null) {
+            mBackgroundBlurDrawable.setBlurRadius(0);
+            mBackgroundBlurDrawable.setVisible(false, false);
+            mBackgroundBlurDrawable.setCallback(null);
+            mBackgroundBlurDrawable = null;
+        }
+    }
+
     private void applyPanelBackground() {
         if (mSettingView == null) {
             return;
@@ -750,11 +764,13 @@ class WindowMagnificationSettings implements MagnificationGestureDetector.OnGest
         surfaceShape.setCornerRadius(cornerRadiusPx);
         surfaceShape.setStroke(strokeWidthPx, outlineColor);
 
+        releaseBackgroundBlurDrawable();
         final ViewRootImpl vri = mSettingView.getViewRootImpl();
         if (vri != null && isFrostedBlurAllowed()) {
             try {
                 final BackgroundBlurDrawable blurDrawable = vri.createBackgroundBlurDrawable();
                 if (blurDrawable != null) {
+                    mBackgroundBlurDrawable = blurDrawable;
                     blurDrawable.setCornerRadius(cornerRadiusPx);
                     blurDrawable.setBlurRadius(mContext.getResources().getDimensionPixelSize(
                             R.dimen.volume_dialog_background_surface_blur_radius));
@@ -765,6 +781,7 @@ class WindowMagnificationSettings implements MagnificationGestureDetector.OnGest
                     return;
                 }
             } catch (RuntimeException ignored) {
+                releaseBackgroundBlurDrawable();
                 // Fall back to opaque tonal surface below.
             }
         }

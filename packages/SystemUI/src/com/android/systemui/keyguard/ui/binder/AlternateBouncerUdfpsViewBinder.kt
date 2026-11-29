@@ -18,32 +18,20 @@
 package com.android.systemui.keyguard.ui.binder
 
 import android.content.res.ColorStateList
-import android.provider.Settings
-import android.os.UserHandle
 import android.view.View
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.android.app.tracing.coroutines.launchTraced as launch
-import com.android.systemui.Dependency
+import com.android.internal.util.expressiveos.Utils
 import com.android.systemui.biometrics.UdfpsIconDrawable
 import com.android.systemui.keyguard.ui.view.DeviceEntryIconView
 import com.android.systemui.keyguard.ui.viewmodel.AlternateBouncerUdfpsIconViewModel
 import com.android.systemui.lifecycle.repeatWhenAttached
 import com.android.systemui.scene.shared.flag.SceneContainerFlag
-import com.android.systemui.tuner.TunerService
-import com.android.internal.util.expressiveos.Utils
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.combine
 
 object AlternateBouncerUdfpsViewBinder {
-
-    private final val UDFPS_ICON: String =
-            "system:" + Settings.System.UDFPS_ICON
 
     /** Updates UI for the UDFPS icon on the alternate bouncer. */
     @JvmStatic
@@ -53,23 +41,6 @@ object AlternateBouncerUdfpsViewBinder {
 
         val packageInstalled = Utils.isPackageInstalled(
             view.context, "org.expressiveos.udfps.icons"
-        )
-
-        val shouldUseCustomUdfpsIcon: StateFlow<Boolean> = callbackFlow {
-            val callback = object : TunerService.Tunable {
-                override fun onTuningChanged(key: String, newValue: String?) {
-                    if (key == UDFPS_ICON) {
-                        trySend(TunerService.parseIntegerSwitch(newValue, false)).isSuccess
-                    }
-                }
-            }
-            Dependency.get(TunerService::class.java).addTunable(callback, UDFPS_ICON)
-
-            awaitClose { Dependency.get(TunerService::class.java).removeTunable(callback) }
-        }.stateIn(
-            scope = applicationScope,
-            started = SharingStarted.Eagerly,
-            initialValue = false
         )
 
         view.repeatWhenAttached {
@@ -103,7 +74,7 @@ object AlternateBouncerUdfpsViewBinder {
                         /* merge */ false,
                     )
                     fgIconView.imageTintList = ColorStateList.valueOf(fgViewModel.tint)
-                    if (fgIconView.drawable.current !is UdfpsIconDrawable) {
+                    if (fgIconView.drawable?.current !is UdfpsIconDrawable) {
                         fgIconView.setPadding(
                             fgViewModel.padding,
                             fgViewModel.padding,
@@ -121,13 +92,18 @@ object AlternateBouncerUdfpsViewBinder {
         bgView.repeatWhenAttached {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch("$TAG#viewModel.bgColor") {
-                    if (!shouldUseCustomUdfpsIcon.value || !packageInstalled) {
+                    if (!packageInstalled) {
                         viewModel.bgColor.collect { color ->
                             bgView.imageTintList = ColorStateList.valueOf(color)
                         }
                     } else {
-                        viewModel.bgColor.collect { color ->
-                            bgView.imageTintList = null
+                        combine(
+                            viewModel.bgColor,
+                            CustomUdfpsIconRepository.shouldUseCustomUdfpsIcon(applicationScope),
+                            ::Pair,
+                        ).collect { (color, useCustom) ->
+                            bgView.imageTintList =
+                                if (!useCustom) ColorStateList.valueOf(color) else null
                         }
                     }
                 }

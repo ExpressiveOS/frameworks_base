@@ -42,35 +42,41 @@ class QuickLookClient @Inject constructor(
 
     interface Callback {
         fun onNowPlayingUpdate(nowPlayingText: String, tapAction: PendingIntent?) {}
+        fun onNowPlayingUpdate(title: String, artist: String?, tapAction: PendingIntent?) {
+            val combined = if (!artist.isNullOrBlank()) "$title - $artist" else title
+            onNowPlayingUpdate(combined, tapAction)
+        }
         fun onSportsUpdate(sports: List<SportsData>) {}
     }
 
     private val handler = Handler(Looper.getMainLooper())
     private var service: IAxQuickLookService? = null
+    private var shouldBeBound = false
     private var isBound = false
     private var rebindAttempts = 0
 
-    private var cachedNowPlaying: String = ""
+    private var cachedNowPlayingTitle: String = ""
+    private var cachedNowPlayingArtist: String? = null
     private var cachedNowPlayingAction: PendingIntent? = null
     private var cachedSports: List<SportsData> = emptyList()
 
     private val callbacks = WeakListenerManager<Callback>()
 
     private val quickLookCallback = object : IQuickLookCallback.Stub() {
-        override fun onTargetsUpdated(targets: MutableList<QuickLookTarget>) {
-            handler.post { processTargets(targets) }
+        override fun onTargetsUpdated(targets: MutableList<QuickLookTarget>?) {
+            val safeTargets = targets?.toList() ?: emptyList()
+            handler.post { processTargets(safeTargets) }
         }
     }
 
-    private val serviceConnection = object : ServiceConnection {
+    private val serviceConnection: ServiceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             service = IAxQuickLookService.Stub.asInterface(binder)
             rebindAttempts = 0
             try {
+                // registerCallback pushes current targets asynchronously; avoid duplicate
+                // synchronous getCurrentTargets() Binder IPC on the main thread.
                 service?.registerCallback(quickLookCallback)
-                service?.getCurrentTargets()?.let { targets ->
-                    handler.post { processTargets(targets) }
-                }
             } catch (e: RemoteException) {
                 Log.e(TAG, "Failed to register callback", e)
             }
@@ -78,12 +84,23 @@ class QuickLookClient @Inject constructor(
 
         override fun onServiceDisconnected(name: ComponentName?) {
             service = null
+            isBound = false
+            scheduleRebind()
+        }
+
+        override fun onBindingDied(name: ComponentName?) {
+            service = null
+            if (isBound) {
+                runCatching { context.unbindService(serviceConnection) }
+                isBound = false
+            }
             scheduleRebind()
         }
     }
 
     fun addCallback(callback: Callback) {
         callbacks.addListener(callback)
+        shouldBeBound = true
         if (!isBound) {
             bindService()
         }
@@ -98,8 +115,12 @@ class QuickLookClient @Inject constructor(
     }
 
     private fun deliverCachedData(callback: Callback) {
-        if (cachedNowPlaying.isNotEmpty()) {
-            callback.onNowPlayingUpdate(cachedNowPlaying, cachedNowPlayingAction)
+        if (cachedNowPlayingTitle.isNotEmpty()) {
+            callback.onNowPlayingUpdate(
+                cachedNowPlayingTitle,
+                cachedNowPlayingArtist,
+                cachedNowPlayingAction,
+            )
         }
         if (cachedSports.isNotEmpty()) {
             callback.onSportsUpdate(cachedSports)
@@ -107,6 +128,10 @@ class QuickLookClient @Inject constructor(
     }
 
     private fun processTargets(targets: List<QuickLookTarget>) {
+        if (callbacks.isEmpty()) {
+            unbindService()
+            return
+        }
         var hasNowPlaying = false
         val sportsTargets = mutableListOf<SportsData>()
 
@@ -116,22 +141,21 @@ class QuickLookClient @Inject constructor(
                     hasNowPlaying = true
                     val np = target.nowPlayingData ?: continue
                     val npAction = target.primaryAction?.pendingIntent
-                    if (np.title != cachedNowPlaying || npAction != cachedNowPlayingAction) {
-                        cachedNowPlaying = np.title
+                    if (np.title != cachedNowPlayingTitle ||
+                        np.artist != cachedNowPlayingArtist ||
+                        npAction != cachedNowPlayingAction
+                    ) {
+                        cachedNowPlayingTitle = np.title
+                        cachedNowPlayingArtist = np.artist
                         cachedNowPlayingAction = npAction
-                        callbacks.notify { it.onNowPlayingUpdate(np.title, npAction) }
+                        callbacks.notify {
+                            it.onNowPlayingUpdate(np.title, np.artist, npAction)
+                        }
                     }
                 }
                 QuickLookTarget.TYPE_SPORTS -> {
                     val s = target.sportsData ?: continue
                     sportsTargets.add(s)
-                    val sportTitle = when {
-                        s.score1.isNotEmpty() && s.score2.isNotEmpty() ->
-                            "${s.team1Name} ${s.score1} - ${s.score2} ${s.team2Name}"
-                        s.team1Name.isNotEmpty() && s.team2Name.isNotEmpty() ->
-                            "${s.team1Name} vs ${s.team2Name}"
-                        else -> target.title ?: ""
-                    }
                 }
             }
         }
@@ -141,15 +165,16 @@ class QuickLookClient @Inject constructor(
             callbacks.notify { it.onSportsUpdate(sportsTargets) }
         }
 
-        if (!hasNowPlaying && cachedNowPlaying.isNotEmpty()) {
-            cachedNowPlaying = ""
+        if (!hasNowPlaying && cachedNowPlayingTitle.isNotEmpty()) {
+            cachedNowPlayingTitle = ""
+            cachedNowPlayingArtist = null
             cachedNowPlayingAction = null
-            callbacks.notify { it.onNowPlayingUpdate("", null) }
+            callbacks.notify { it.onNowPlayingUpdate("", null, null) }
         }
     }
 
     private fun bindService() {
-        if (isBound) return
+        if (!shouldBeBound || isBound) return
         // Only bind a platform-signed AxQuickLook.
         if (context.packageManager.checkSignatures("android", SERVICE_PACKAGE) !=
                 PackageManager.SIGNATURE_MATCH) {
@@ -166,26 +191,30 @@ class QuickLookClient @Inject constructor(
     }
 
     private fun unbindService() {
-        if (!isBound) return
-        try {
-            service?.unregisterCallback(quickLookCallback)
-        } catch (e: RemoteException) {
-            Log.e(TAG, "Failed to unregister callback", e)
-        }
-        try {
-            context.unbindService(serviceConnection)
-        } catch (e: IllegalArgumentException) {
-            Log.w(TAG, "Service not registered", e)
+        shouldBeBound = false
+        handler.removeCallbacksAndMessages(null)
+        rebindAttempts = 0
+        if (isBound) {
+            try {
+                service?.unregisterCallback(quickLookCallback)
+            } catch (e: RemoteException) {
+                Log.e(TAG, "Failed to unregister callback", e)
+            }
+            try {
+                context.unbindService(serviceConnection)
+            } catch (e: IllegalArgumentException) {
+                Log.w(TAG, "Service not registered", e)
+            }
+            isBound = false
         }
         service = null
-        isBound = false
-        handler.removeCallbacksAndMessages(null)
     }
 
     private fun scheduleRebind() {
-        if (!isBound || callbacks.isEmpty()) return
+        if (!shouldBeBound || callbacks.isEmpty()) return
         rebindAttempts++
         val delay = (REBIND_DELAY_MS * rebindAttempts).coerceAtMost(MAX_REBIND_DELAY_MS)
+        handler.removeCallbacksAndMessages(null)
         handler.postDelayed({ bindService() }, delay)
     }
 

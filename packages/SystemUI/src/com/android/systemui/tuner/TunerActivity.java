@@ -22,6 +22,9 @@ import android.view.Window;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.graphics.Insets;
+import androidx.annotation.NonNull;
+import androidx.fragment.app.Fragment;
+import androidx.fragment.app.FragmentFactory;
 import androidx.fragment.app.FragmentTransaction;
 import androidx.preference.Preference;
 import androidx.preference.PreferenceFragmentCompat;
@@ -58,10 +61,20 @@ public class TunerActivity extends CollapsingToolbarBaseActivity implements
     }
 
     protected void onCreate(Bundle savedInstanceState) {
+        getSupportFragmentManager().setFragmentFactory(new FragmentFactory() {
+            @NonNull
+            @Override
+            public Fragment instantiate(@NonNull ClassLoader classLoader,
+                    @NonNull String className) {
+                if (DemoModeFragment.class.getName().equals(className)) {
+                    return new DemoModeFragment(mDemoModeController, mGlobalSettings);
+                }
+                return super.instantiate(classLoader, className);
+            }
+        });
+        DynamicColors.applyToActivityIfAvailable(this);
         super.onCreate(savedInstanceState);
         setContentView(R.layout.tuner_activity);
-
-        DynamicColors.applyToActivityIfAvailable(this);
 
         // Handle window insets for padding adjustments
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.content_frame),
@@ -108,18 +121,28 @@ public class TunerActivity extends CollapsingToolbarBaseActivity implements
 
     @Override
     public boolean onPreferenceStartFragment(PreferenceFragmentCompat caller, Preference pref) {
+        final String fragmentName = pref.getFragment();
+        if (fragmentName == null) {
+            return false;
+        }
         try {
-            Class<?> cls = Class.forName(pref.getFragment());
-            PreferenceFragmentCompat fragment = (PreferenceFragmentCompat) cls.newInstance();
+            Fragment raw = getSupportFragmentManager().getFragmentFactory()
+                    .instantiate(getClassLoader(), fragmentName);
+            if (!(raw instanceof PreferenceFragmentCompat)) {
+                Log.w("TunerActivity", "Fragment is not PreferenceFragmentCompat: " + fragmentName);
+                return false;
+            }
+            PreferenceFragmentCompat fragment = (PreferenceFragmentCompat) raw;
             final Bundle b = new Bundle(1);
             b.putString(PreferenceFragmentCompat.ARG_PREFERENCE_ROOT, pref.getKey());
             fragment.setArguments(b);
             FragmentTransaction transaction = getSupportFragmentManager().beginTransaction();
             setTitle(pref.getTitle());
             transaction.replace(R.id.content_frame, fragment);
+            transaction.addToBackStack("PreferenceFragment");
             transaction.commit();
             return true;
-        } catch (ClassNotFoundException | InstantiationException | IllegalAccessException e) {
+        } catch (Fragment.InstantiationException | ClassCastException e) {
             Log.d("TunerActivity", "Problem launching fragment", e);
             return false;
         }
@@ -134,6 +157,7 @@ public class TunerActivity extends CollapsingToolbarBaseActivity implements
         fragment.setArguments(b);
         fragment.setTargetFragment(caller, 0);
         transaction.replace(R.id.content_frame, fragment);
+        transaction.addToBackStack("PreferenceFragment");
         transaction.commit();
         return true;
     }
@@ -143,9 +167,19 @@ public class TunerActivity extends CollapsingToolbarBaseActivity implements
 
         @Override
         public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
-            mParentScreen =
-                    (PreferenceScreen) ((PreferenceFragmentCompat) getTargetFragment())
-                            .getPreferenceScreen().findPreference(rootKey);
+            Fragment target = getTargetFragment();
+            if (!(target instanceof PreferenceFragmentCompat)) {
+                return;
+            }
+            PreferenceScreen targetScreen = ((PreferenceFragmentCompat) target)
+                    .getPreferenceScreen();
+            if (targetScreen == null) {
+                return;
+            }
+            mParentScreen = (PreferenceScreen) targetScreen.findPreference(rootKey);
+            if (mParentScreen == null) {
+                return;
+            }
             PreferenceScreen screen =
                     getPreferenceManager().createPreferenceScreen(
                             getPreferenceManager().getContext());
@@ -163,10 +197,12 @@ public class TunerActivity extends CollapsingToolbarBaseActivity implements
             super.onDestroy();
             // Copy all the preferences back so we don't lose them.
             PreferenceScreen screen = getPreferenceScreen();
-            while (screen.getPreferenceCount() > 0) {
-                Preference p = screen.getPreference(0);
-                screen.removePreference(p);
-                mParentScreen.addPreference(p);
+            if (screen != null && mParentScreen != null) {
+                while (screen.getPreferenceCount() > 0) {
+                    Preference p = screen.getPreference(0);
+                    screen.removePreference(p);
+                    mParentScreen.addPreference(p);
+                }
             }
         }
     }

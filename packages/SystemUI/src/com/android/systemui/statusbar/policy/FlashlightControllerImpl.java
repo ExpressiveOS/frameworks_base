@@ -56,7 +56,7 @@ import javax.inject.Inject;
 public class FlashlightControllerImpl implements FlashlightController {
 
     private static final String TAG = "FlashlightController";
-    private static final boolean DEBUG = true;
+    private static final boolean DEBUG = Log.isLoggable(TAG, Log.DEBUG);
 
     private static final int DISPATCH_ERROR = 0;
     private static final int DISPATCH_CHANGED = 1;
@@ -138,21 +138,33 @@ public class FlashlightControllerImpl implements FlashlightController {
                 CameraCharacteristics c = mCameraManager.getCameraCharacteristics(id);
                 Boolean flashAvailable = c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE);
                 if (flashAvailable != null && flashAvailable) {
-                    mDefaultLevel = c.get(CameraCharacteristics.FLASH_INFO_STRENGTH_DEFAULT_LEVEL);
-                    mMaxLevel = c.get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL);
-                    mStrengthControlSupported = (mMaxLevel > 1);
+                    Integer defaultLevelObj = c.get(
+                            CameraCharacteristics.FLASH_INFO_STRENGTH_DEFAULT_LEVEL);
+                    Integer maxLevelObj = c.get(
+                            CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL);
+                    int defaultLevel = (defaultLevelObj != null && defaultLevelObj > 0)
+                            ? defaultLevelObj : 1;
+                    int maxLevel = (maxLevelObj != null && maxLevelObj > 0) ? maxLevelObj : 1;
+                    boolean strengthSupported = (maxLevel > 1);
+                    synchronized (this) {
+                        mDefaultLevel = defaultLevel;
+                        mMaxLevel = maxLevel;
+                        mStrengthControlSupported = strengthSupported;
+                    }
                     mCameraId.set(id);
 
-                    if (mStrengthControlSupported) {
+                    if (strengthSupported) {
                         float percent = Settings.System.getFloatForUser(
                                 mContext.getContentResolver(),
                                 FLASHLIGHT_BRIGHTNESS_SETTING,
-                                (float) mDefaultLevel / mMaxLevel,
+                                (float) defaultLevel / (float) maxLevel,
                                 UserHandle.USER_CURRENT);
+                        int restoredLevel = Math.max(1,
+                                Math.min(Math.round(percent * maxLevel), maxLevel));
                         synchronized (this) {
-                            mCurrentLevel = Math.max(1, Math.round(percent * mMaxLevel));
+                            mCurrentLevel = restoredLevel;
                         }
-                        if (DEBUG) Log.d(TAG, "Restored torch level: " + mCurrentLevel);
+                        if (DEBUG) Log.d(TAG, "Restored torch level: " + restoredLevel);
                     }
                 }
             }
@@ -211,15 +223,15 @@ public class FlashlightControllerImpl implements FlashlightController {
         return mTorchAvailable;
     }
 
-    public boolean isStrengthControlSupported() {
+    public synchronized boolean isStrengthControlSupported() {
         return mStrengthControlSupported;
     }
 
-    public int getMaxLevel() {
+    public synchronized int getMaxLevel() {
         return mMaxLevel;
     }
 
-    public int getDefaultLevel() {
+    public synchronized int getDefaultLevel() {
         return mDefaultLevel;
     }
 
@@ -235,7 +247,7 @@ public class FlashlightControllerImpl implements FlashlightController {
     }
 
     public void setFlashlightStrengthLevel(int level) {
-        if (!mStrengthControlSupported) {
+        if (!isStrengthControlSupported()) {
             setFlashlight(level > 0);
             return;
         }
@@ -245,38 +257,39 @@ public class FlashlightControllerImpl implements FlashlightController {
 
         final int requestedLevel = level;
 
-        mHandler.post(() -> {
-            if (mCameraId.get() == null) return;
+        mExecutor.execute(() -> {
+            String cameraId = mCameraId.get();
+            if (cameraId == null) return;
 
             int clampedLevel;
+            int maxLevel;
             boolean wasEnabled;
             synchronized (this) {
-                clampedLevel = Math.max(1, Math.min(requestedLevel, mMaxLevel));
+                if (!mStrengthControlSupported || mMaxLevel <= 0) return;
+                maxLevel = mMaxLevel;
+                clampedLevel = Math.max(1, Math.min(requestedLevel, maxLevel));
                 if (mCurrentLevel == clampedLevel && !mFlashlightEnabled) return;
                 mCurrentLevel = clampedLevel;
                 wasEnabled = mFlashlightEnabled;
             }
 
             try {
-                if (DEBUG) Log.d(TAG, "Setting torch strength level: " + clampedLevel + 
-                        ", wasEnabled: " + wasEnabled);
-                
+                if (DEBUG) Log.d(TAG, "Setting torch strength level: " + clampedLevel
+                        + ", wasEnabled: " + wasEnabled);
+
                 if (wasEnabled) {
-                    mCameraManager.turnOnTorchWithStrengthLevel(mCameraId.get(), clampedLevel);
+                    mCameraManager.turnOnTorchWithStrengthLevel(cameraId, clampedLevel);
                 }
 
+                float percent = Math.max(0.01f, (float) clampedLevel / (float) maxLevel);
+                Settings.System.putFloatForUser(
+                        mContext.getContentResolver(),
+                        FLASHLIGHT_BRIGHTNESS_SETTING,
+                        percent,
+                        UserHandle.USER_CURRENT
+                );
+
                 dispatchStrengthChanged(clampedLevel);
-
-                mExecutor.execute(() -> {
-                    float percent = Math.max(0.01f, (float) clampedLevel / mMaxLevel);
-                    Settings.System.putFloatForUser(
-                            mContext.getContentResolver(),
-                            FLASHLIGHT_BRIGHTNESS_SETTING,
-                            percent,
-                            UserHandle.USER_CURRENT
-                    );
-                });
-
             } catch (CameraAccessException e) {
                 Log.e(TAG, "Couldn't set torch strength level", e);
                 dispatchError();
@@ -284,19 +297,20 @@ public class FlashlightControllerImpl implements FlashlightController {
         });
     }
 
-
     @Override
     public void addCallback(@NonNull FlashlightListener l) {
+        boolean needsInit;
         synchronized (mListeners) {
-            if (mCameraId.get() == null) {
-                mExecutor.execute(this::tryInitCamera);
-            }
+            needsInit = mCameraId.get() == null;
             cleanUpListenersLocked(l);
             mListeners.add(new WeakReference<>(l));
-            l.onFlashlightAvailabilityChanged(isAvailable());
-            l.onFlashlightChanged(isEnabled());
-            l.onFlashlightStrengthChanged(getCurrentLevel());
         }
+        if (needsInit) {
+            mExecutor.execute(this::tryInitCamera);
+        }
+        l.onFlashlightAvailabilityChanged(isAvailable());
+        l.onFlashlightChanged(isEnabled());
+        l.onFlashlightStrengthChanged(getCurrentLevel());
     }
 
     @Override
@@ -364,37 +378,50 @@ public class FlashlightControllerImpl implements FlashlightController {
     }
 
     private void dispatchStrengthChanged(int level) {
+        final ArrayList<WeakReference<FlashlightListener>> copy;
         synchronized (mListeners) {
-            for (WeakReference<FlashlightListener> ref : mListeners) {
-                FlashlightListener l = ref.get();
-                if (l != null) {
-                    l.onFlashlightStrengthChanged(level);
-                }
+            copy = new ArrayList<>(mListeners);
+        }
+        boolean cleanup = false;
+        final int n = copy.size();
+        for (int i = 0; i < n; i++) {
+            FlashlightListener l = copy.get(i).get();
+            if (l != null) {
+                l.onFlashlightStrengthChanged(level);
+            } else {
+                cleanup = true;
+            }
+        }
+        if (cleanup) {
+            synchronized (mListeners) {
+                cleanUpListenersLocked(null);
             }
         }
     }
 
     private void dispatchListeners(int message, boolean argument) {
+        final ArrayList<WeakReference<FlashlightController.FlashlightListener>> copy;
         synchronized (mListeners) {
-            final ArrayList<WeakReference<FlashlightController.FlashlightListener>> copy =
-                    new ArrayList<>(mListeners);
-            final int n = copy.size();
-            boolean cleanup = false;
-            for (int i = 0; i < n; i++) {
-                FlashlightListener l = copy.get(i).get();
-                if (l != null) {
-                    if (message == DISPATCH_ERROR) {
-                        l.onFlashlightError();
-                    } else if (message == DISPATCH_CHANGED) {
-                        l.onFlashlightChanged(argument);
-                    } else if (message == DISPATCH_AVAILABILITY_CHANGED) {
-                        l.onFlashlightAvailabilityChanged(argument);
-                    }
-                } else {
-                    cleanup = true;
+            copy = new ArrayList<>(mListeners);
+        }
+        final int n = copy.size();
+        boolean cleanup = false;
+        for (int i = 0; i < n; i++) {
+            FlashlightListener l = copy.get(i).get();
+            if (l != null) {
+                if (message == DISPATCH_ERROR) {
+                    l.onFlashlightError();
+                } else if (message == DISPATCH_CHANGED) {
+                    l.onFlashlightChanged(argument);
+                } else if (message == DISPATCH_AVAILABILITY_CHANGED) {
+                    l.onFlashlightAvailabilityChanged(argument);
                 }
+            } else {
+                cleanup = true;
             }
-            if (cleanup) {
+        }
+        if (cleanup) {
+            synchronized (mListeners) {
                 cleanUpListenersLocked(null);
             }
         }
@@ -437,17 +464,21 @@ public class FlashlightControllerImpl implements FlashlightController {
         @WorkerThread
         public void onTorchStrengthLevelChanged(@NonNull String cameraId, int newStrengthLevel) {
             if (!TextUtils.equals(cameraId, mCameraId.get())) return;
+            int maxLevel;
             synchronized (FlashlightControllerImpl.this) {
                 if (mCurrentLevel == newStrengthLevel) return;
                 mCurrentLevel = newStrengthLevel;
+                maxLevel = mMaxLevel;
             }
-            float percent = Math.max(0.01f, (float) newStrengthLevel / (float) mMaxLevel);
-            Settings.System.putFloatForUser(
-                    mContext.getContentResolver(),
-                    FLASHLIGHT_BRIGHTNESS_SETTING,
-                    percent,
-                    UserHandle.USER_CURRENT);
-            if (DEBUG) Log.d(TAG, "Strength level changed: " + newStrengthLevel + "/" + mMaxLevel);
+            if (maxLevel > 0) {
+                float percent = Math.max(0.01f, (float) newStrengthLevel / (float) maxLevel);
+                Settings.System.putFloatForUser(
+                        mContext.getContentResolver(),
+                        FLASHLIGHT_BRIGHTNESS_SETTING,
+                        percent,
+                        UserHandle.USER_CURRENT);
+            }
+            if (DEBUG) Log.d(TAG, "Strength level changed: " + newStrengthLevel + "/" + maxLevel);
             dispatchStrengthChanged(newStrengthLevel);
         }
 

@@ -23,6 +23,7 @@ import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.os.Bundle
 import android.os.PowerManager
+import android.os.UserHandle
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.WindowManager
@@ -82,6 +83,8 @@ import androidx.compose.ui.res.stringResource
 import com.android.systemui.res.R as SysuiR
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import com.android.compose.theme.PlatformTheme
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -134,9 +137,11 @@ enum class GlobalActionsView {
 fun isAdvancedRestartPossible(context: Context): Boolean {
     val keyguardManager = context.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
     return try {
-        val advRestart = android.provider.Settings.Secure.getInt(
+        val advRestart = android.provider.Settings.Secure.getIntForUser(
             context.contentResolver,
-            "advanced_reboot", 0
+            "advanced_reboot",
+            0,
+            UserHandle.USER_CURRENT
         ) == 1
         
         advRestart && keyguardManager?.isKeyguardLocked != true
@@ -271,8 +276,8 @@ class GlobalActionsComposeDialog(
 
     override fun onStart() {
         super.onStart()
-        if (lifecycleRegistry.currentState != Lifecycle.State.STARTED) {
-            lifecycleRegistry.currentState = Lifecycle.State.STARTED
+        if (lifecycleRegistry.currentState != Lifecycle.State.DESTROYED) {
+            lifecycleRegistry.currentState = Lifecycle.State.RESUMED
         }
     }
 
@@ -306,73 +311,33 @@ private val ExpressiveSansFontFamily = FontFamily(
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun MaterialExpressiveTheme(content: @Composable () -> Unit) {
-    val context = LocalContext.current
-    val darkTheme = isSystemInDarkTheme()
+    PlatformTheme(isDarkTheme = isSystemInDarkTheme()) {
+        val baseScheme = MaterialTheme.colorScheme
+        val baseTypography = MaterialTheme.typography
+        val expressiveTypography = remember(baseTypography) {
+            baseTypography.copy(
+                headlineMedium = baseTypography.headlineMedium.copy(fontFamily = ExpressiveSansFontFamily),
+                headlineSmall = baseTypography.headlineSmall.copy(fontFamily = ExpressiveSansFontFamily),
+                titleMedium = baseTypography.titleMedium.copy(fontFamily = ExpressiveSansFontFamily),
+                titleSmall = baseTypography.titleSmall.copy(fontFamily = ExpressiveSansFontFamily),
+                bodyLarge = baseTypography.bodyLarge.copy(fontFamily = ExpressiveSansFontFamily),
+                labelLarge = baseTypography.labelLarge.copy(fontFamily = ExpressiveSansFontFamily),
+                labelMedium = baseTypography.labelMedium.copy(fontFamily = ExpressiveSansFontFamily),
+            )
+        }
 
-    val colorScheme = remember(context, darkTheme) { if (darkTheme) {
-        val accentPrimary = Color(context.getColor(android.R.color.system_accent1_200))
-        val accentSecondary = Color(context.getColor(android.R.color.system_accent2_200))
-        val surfaceContainer = Color(context.getColor(android.R.color.system_surface_container_high_dark))
-        val surfaceVariant = Color(context.getColor(android.R.color.system_surface_container_highest_dark))
-        
-        darkColorScheme(
-            primary = accentPrimary,
-            secondary = accentSecondary,
-            surface = surfaceContainer,
-            surfaceContainerHigh = surfaceContainer,
-            surfaceVariant = surfaceVariant,
-            onSurface = Color(context.getColor(android.R.color.system_on_surface_dark)),
-            onSurfaceVariant = Color(context.getColor(android.R.color.system_on_surface_variant_dark)),
-            outlineVariant = Color(context.getColor(android.R.color.system_outline_variant_dark)),
-            background = Color.Transparent,
-            error = Color(0xFFE25C5C),
-            onError = Color(0xFF410002)
-        )
-    } else {
-        val accentPrimary = Color(context.getColor(android.R.color.system_accent1_600))
-        val accentSecondary = Color(context.getColor(android.R.color.system_accent2_600))
-        val surfaceContainer = Color(context.getColor(android.R.color.system_surface_container_high_light))
-        val surfaceVariant = Color(context.getColor(android.R.color.system_surface_container_highest_light))
-        
-        lightColorScheme(
-            primary = accentPrimary,
-            secondary = accentSecondary,
-            surface = surfaceContainer,
-            surfaceContainerHigh = surfaceContainer,
-            surfaceVariant = surfaceVariant,
-            onSurface = Color(context.getColor(android.R.color.system_on_surface_light)),
-            background = Color.Transparent,
-            onSurfaceVariant = Color(context.getColor(android.R.color.system_on_surface_variant_light)),
-            outlineVariant = Color(context.getColor(android.R.color.system_outline_variant_light)),
-            error = Color(0xFFB3261E),
-            onError = Color.White
-        )
-    } }
-
-    val baseTypography = Typography()
-    val expressiveTypography = remember {
-        baseTypography.copy(
-            headlineMedium = baseTypography.headlineMedium.copy(fontFamily = ExpressiveSansFontFamily),
-            headlineSmall = baseTypography.headlineSmall.copy(fontFamily = ExpressiveSansFontFamily),
-            titleMedium = baseTypography.titleMedium.copy(fontFamily = ExpressiveSansFontFamily),
-            titleSmall = baseTypography.titleSmall.copy(fontFamily = ExpressiveSansFontFamily),
-            bodyLarge = baseTypography.bodyLarge.copy(fontFamily = ExpressiveSansFontFamily),
-            labelLarge = baseTypography.labelLarge.copy(fontFamily = ExpressiveSansFontFamily),
-            labelMedium = baseTypography.labelMedium.copy(fontFamily = ExpressiveSansFontFamily),
+        MaterialExpressiveTheme(
+            colorScheme = baseScheme,
+            motionScheme = MotionScheme.expressive(),
+            shapes = Shapes(
+                small = RoundedCornerShape(16.dp),
+                medium = RoundedCornerShape(24.dp),
+                large = RoundedCornerShape(28.dp)
+            ),
+            typography = expressiveTypography,
+            content = content
         )
     }
-
-    MaterialExpressiveTheme(
-        colorScheme = colorScheme,
-        motionScheme = MotionScheme.expressive(),
-        shapes = Shapes(
-            small = RoundedCornerShape(16.dp),
-            medium = RoundedCornerShape(24.dp),
-            large = RoundedCornerShape(28.dp)
-        ),
-        typography = expressiveTypography,
-        content = content
-    )
 }
 
 private fun loadLayout(prefs: SharedPreferences, allTiles: List<TileConfig>, isLandscape: Boolean): LayoutState {
@@ -464,7 +429,11 @@ fun GlobalActionsScreen(
     }
 
     val startExit: () -> Unit = {
-        visibleState.targetState = false
+        if (currentView != GlobalActionsView.GRID || !ValueAnimator.areAnimatorsEnabled()) {
+            realDismiss()
+        } else {
+            visibleState.targetState = false
+        }
     }
     
     val allTiles = remember(actions) {
@@ -774,10 +743,10 @@ private fun RestartOptionTile(
         onClick = onClick,
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        modifier = modifier.height(100.dp)
+        modifier = modifier.heightIn(min = 100.dp)
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -803,8 +772,9 @@ private fun RestartOptionTile(
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
-                maxLines = 1,
-                modifier = Modifier.basicMarquee()
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = if (ValueAnimator.areAnimatorsEnabled()) Modifier.basicMarquee() else Modifier
             )
         }
     }
@@ -1205,22 +1175,23 @@ private fun GridTile(
 data class GridPlacement(val gridX: Int, val gridY: Int, val spanX: Int, val spanY: Int)
 
 private fun calculateGridPositions(tiles: List<TileConfig>, columns: Int): List<GridPlacement> {
+    val safeColumns = columns.coerceAtLeast(1)
     val placements = mutableListOf<GridPlacement>()
     val occupied = mutableSetOf<Pair<Int, Int>>()
-    
-    var currentRow = 0
-    
+
     tiles.forEach { tile ->
+        val effectiveCols = tile.spanCols.coerceIn(1, safeColumns)
+        val effectiveRows = tile.spanRows.coerceAtLeast(1)
         var placed = false
         var searchRow = 0
-        
+
         while (!placed) {
-            for (col in 0 until columns) {
-                if (col + tile.spanCols > columns) continue
-                
+            for (col in 0 until safeColumns) {
+                if (col + effectiveCols > safeColumns) continue
+
                 var fits = true
-                for (r in 0 until tile.spanRows) {
-                    for (c in 0 until tile.spanCols) {
+                for (r in 0 until effectiveRows) {
+                    for (c in 0 until effectiveCols) {
                         if (occupied.contains((searchRow + r) to (col + c))) {
                             fits = false
                             break
@@ -1228,11 +1199,11 @@ private fun calculateGridPositions(tiles: List<TileConfig>, columns: Int): List<
                     }
                     if (!fits) break
                 }
-                
+
                 if (fits) {
-                    placements.add(GridPlacement(col, searchRow, tile.spanCols, tile.spanRows))
-                    for (r in 0 until tile.spanRows) {
-                        for (c in 0 until tile.spanCols) {
+                    placements.add(GridPlacement(col, searchRow, effectiveCols, effectiveRows))
+                    for (r in 0 until effectiveRows) {
+                        for (c in 0 until effectiveCols) {
                             occupied.add((searchRow + r) to (col + c))
                         }
                     }
@@ -1369,30 +1340,38 @@ private fun TileItem(
                         modifier = Modifier
                             .align(Alignment.Center)
                             .padding(start = 40.dp)
-                            .basicMarquee()
+                            .let {
+                                if (ValueAnimator.areAnimatorsEnabled()) it.basicMarquee() else it
+                            },
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
         }
 
         if (isEditMode) {
-            Surface(
-                onClick = onRemove,
+            Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .offset(x = 8.dp, y = (-8).dp)
-                    .size(28.dp)
-                    .zIndex(2f),
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.error,
-                shadowElevation = 4.dp
+                    .offset(x = 14.dp, y = (-14).dp)
+                    .size(48.dp)
+                    .zIndex(2f)
+                    .clickable(onClick = onRemove),
+                contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Remove",
-                    modifier = Modifier.padding(6.dp),
-                    tint = MaterialTheme.colorScheme.onError
-                )
+                Surface(
+                    modifier = Modifier.size(28.dp),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.error,
+                    shadowElevation = 4.dp
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(SysuiR.string.remove),
+                        modifier = Modifier.padding(6.dp),
+                        tint = MaterialTheme.colorScheme.onError
+                    )
+                }
             }
 
             ResizeHandle(
@@ -1432,7 +1411,7 @@ private fun ResizeHandle(
 
     Box(
         modifier = modifier
-            .size(40.dp)
+            .size(48.dp)
             .pointerInput(Unit) {
                 detectDragGestures(
                     onDragStart = { 
@@ -1513,6 +1492,7 @@ private fun InactiveTileChip(
 
     Surface(
         onClick = onClick,
+        modifier = Modifier.heightIn(min = 48.dp),
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
@@ -1581,24 +1561,35 @@ private fun ConfirmationSliderView(
     val view = LocalView.current
     val cancelHaptic = rememberHapticClick()
 
-    val isDark = isSystemInDarkTheme()
-    val textColor = if (isDark) Color.White else Color.Black
+    val textColor = MaterialTheme.colorScheme.onSurface
 
-    Column(
+    Surface(
         modifier = Modifier
-            .width(320.dp)
+            .width(340.dp)
             .padding(16.dp)
             .pointerInput(Unit) { detectTapGestures { } },
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+        ),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
+    ) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(24.dp)
     ) {
 
-        Spacer(modifier = Modifier.height(32.dp))
-
         Text(
             text = title,
             style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-            color = textColor
+            color = textColor,
+            textAlign = TextAlign.Center
         )
 
         Box(
@@ -1688,13 +1679,15 @@ private fun ConfirmationSliderView(
             onClick = {
                 cancelHaptic()
                 onCancel()
-            }
+            },
+            modifier = Modifier.heightIn(min = 48.dp)
         ) {
             Text(
-                text = "Cancel",
+                text = stringResource(SysuiR.string.global_actions_cancel),
                 color = MaterialTheme.colorScheme.onSurface,
                 style = MaterialTheme.typography.labelLarge
             )
         }
+    }
     }
 }

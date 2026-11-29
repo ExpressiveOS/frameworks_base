@@ -21,11 +21,14 @@ import com.android.systemui.axdynamicbar.model.IslandEvent
 import com.android.systemui.axdynamicbar.model.RecordingState
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Application
+import com.android.systemui.dagger.qualifiers.Background
 import com.android.systemui.util.ScrimUtils
 import com.axion.applocker.AxAppLockerHelper
 import dagger.Lazy
 import java.util.Objects
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -41,6 +44,7 @@ class NotificationIslandManager
 constructor(
     @Application private val context: Context,
     @Application private val applicationScope: CoroutineScope,
+    @Background private val backgroundDispatcher: CoroutineDispatcher,
     private val appLockerHelper: Lazy<AxAppLockerHelper>,
 ) {
     companion object {
@@ -139,16 +143,17 @@ constructor(
     private var lastTimer: IslandEvent.Timer? = null
     private var timerDismissedKey: String? = null
     private var stopwatchDismissedKey: String? = null
-    private val dismissedPromotedKeys = mutableSetOf<String>()
-    private val dismissedSportsKeys = mutableSetOf<String>()
-    private var alarmNotificationKey: String? = null
+    private val workerDispatcher = backgroundDispatcher.limitedParallelism(1)
+    private val dismissedPromotedKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val dismissedSportsKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    @Volatile private var alarmNotificationKey: String? = null
 
     val notificationFlow = MutableSharedFlow<IslandEvent.Notification>(extraBufferCapacity = 16)
     val notificationRemovedFlow = MutableSharedFlow<String>(extraBufferCapacity = 16)
 
     var activeMediaPackageProvider: (() -> String?)? = null
 
-    private val seenSignatures = mutableMapOf<String, Long>()
+    private val seenSignatures = ConcurrentHashMap<String, Long>()
 
     var onTimerEvent: ((IslandEvent.Timer) -> Unit)? = null
     var onAlarmEvent: ((IslandEvent.Alarm) -> Unit)? = null
@@ -164,6 +169,21 @@ constructor(
     private val scrimListener =
         object : ScrimUtils.ScrimEventListener {
             override fun onNotificationRemoved(sbn: StatusBarNotification) {
+                applicationScope.launch(workerDispatcher) {
+                    if (!listening) return@launch
+                    processNotificationRemoved(sbn)
+                }
+            }
+
+            override fun onNotificationPosted(sbn: StatusBarNotification) {
+                applicationScope.launch(workerDispatcher) {
+                    if (!listening) return@launch
+                    processNotificationPosted(sbn)
+                }
+            }
+        }
+
+    private fun processNotificationRemoved(sbn: StatusBarNotification) {
                 val pkg = sbn.packageName ?: return
                 seenSignatures.remove(sbn.key)
 
@@ -222,9 +242,9 @@ constructor(
                     _notificationEvents.value.filter { it.sbn.key != sbn.key }
 
                 notificationRemovedFlow.tryEmit(sbn.key)
-            }
+    }
 
-            override fun onNotificationPosted(sbn: StatusBarNotification) {
+    private fun processNotificationPosted(sbn: StatusBarNotification) {
                 val pkg = sbn.packageName ?: return
                 if (appLockerHelper.get().hasAppLock(pkg, sbn.normalizedUserId)) {
                     return
@@ -402,7 +422,7 @@ constructor(
                     if (pkg == NOW_PLAYING_APP_PACKAGE
                             || channel.contains(NOW_PLAYING_CHANNEL)
                             || channel.contains("now_playing", ignoreCase = true)) {
-                        if ("now_playing" !in disabledTypes) handleNowPlaying(sbn, extras)
+                        if ("media" !in disabledTypes && "now_playing" !in disabledTypes) handleNowPlaying(sbn, extras)
                         return
                     }
                 }
@@ -615,8 +635,7 @@ constructor(
                     )
                 applicationScope.launch { notificationFlow.emit(event) }
                 onNotificationPosted?.invoke(event)
-            }
-        }
+    }
 
     fun startListening() {
         if (listening) return

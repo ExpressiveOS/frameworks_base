@@ -72,7 +72,9 @@ public class VpnTile extends QSTileImpl<BooleanState> {
     private final SecurityController mController;
     private final KeyguardStateController mKeyguard;
     private final PanelInteractor mPanelInteractor;
+    private final SystemUIDialog.Factory mSystemUIDialogFactory;
     private final Callback mCallback = new Callback();
+    private boolean mListening = false;
 
     @Inject
     public VpnTile(
@@ -87,12 +89,14 @@ public class VpnTile extends QSTileImpl<BooleanState> {
             QSLogger qsLogger,
             SecurityController securityController,
             KeyguardStateController keyguardStateController,
-            PanelInteractor panelInteractor) {
+            PanelInteractor panelInteractor,
+            SystemUIDialog.Factory systemUIDialogFactory) {
         super(host, uiEventLogger, backgroundLooper, mainHandler, falsingManager, metricsLogger,
                 statusBarStateController, activityStarter, qsLogger);
         mController = securityController;
         mKeyguard = keyguardStateController;
         mPanelInteractor = panelInteractor;
+        mSystemUIDialogFactory = systemUIDialogFactory;
     }
 
     @Override
@@ -103,6 +107,8 @@ public class VpnTile extends QSTileImpl<BooleanState> {
     @Override
     public void handleSetListening(boolean listening) {
         if (DEBUG) Log.d(TAG, "handleSetListening " + listening);
+        if (mListening == listening) return;
+        mListening = listening;
         if (listening) {
             mController.addCallback(mCallback);
             mKeyguard.addCallback(mCallback);
@@ -110,6 +116,12 @@ public class VpnTile extends QSTileImpl<BooleanState> {
             mController.removeCallback(mCallback);
             mKeyguard.removeCallback(mCallback);
         }
+    }
+
+    @Override
+    protected void handleDestroy() {
+        handleSetListening(false);
+        super.handleDestroy();
     }
 
     @Override
@@ -168,7 +180,7 @@ public class VpnTile extends QSTileImpl<BooleanState> {
                 }
             }
 
-            Dialog dialog = new AlertDialog.Builder(mContext)
+            Dialog dialog = new AlertDialog.Builder(mContext, R.style.Theme_SystemUI_Dialog)
                     .setTitle(R.string.quick_settings_vpn_connect_dialog_title)
                     .setItems(labels, (dlg, which) -> {
                         if (which < profileCount) {
@@ -221,31 +233,35 @@ public class VpnTile extends QSTileImpl<BooleanState> {
             return;
         }
 
-        final LayoutInflater inflater = LayoutInflater.from(mContext);
-        final View dialogView = inflater.inflate(R.layout.vpn_credentials_dialog, null);
-        final EditText userNameEditor = dialogView.findViewById(R.id.username);
-        final EditText passwordEditor = dialogView.findViewById(R.id.password);
-        final TextView hint = dialogView.findViewById(R.id.hint);
-
-        hint.setText(mContext.getString(R.string.vpn_credentials_hint, profile.name));
-
-        AlertDialog dialog = new AlertDialog.Builder(mContext)
-                .setView(dialogView)
-                .setPositiveButton(R.string.vpn_credentials_dialog_connect, (dlg, which) -> {
-                    profile.username = userNameEditor.getText().toString();
-                    profile.password = passwordEditor.getText().toString();
-                    mController.connectLegacyVpn(profile);
-                })
-                .setNegativeButton(android.R.string.cancel, null)
-                .create();
-
-        prepareAndShowDialog(dialog);
-        mPanelInteractor.collapsePanels();
         mUiHandler.post(() -> {
-            TextWatcher watcher = new UsernameAndPasswordWatcher(userNameEditor, passwordEditor,
-                    dialog.getButton(AlertDialog.BUTTON_POSITIVE));
-            userNameEditor.addTextChangedListener(watcher);
-            passwordEditor.addTextChangedListener(watcher);
+            SystemUIDialog dialog = mSystemUIDialogFactory.create();
+            final LayoutInflater inflater = LayoutInflater.from(dialog.getContext());
+            final View dialogView = inflater.inflate(R.layout.vpn_credentials_dialog, null);
+            final EditText userNameEditor = dialogView.findViewById(R.id.username);
+            final EditText passwordEditor = dialogView.findViewById(R.id.password);
+            final TextView hint = dialogView.findViewById(R.id.hint);
+
+            hint.setText(mContext.getString(R.string.vpn_credentials_hint, profile.name));
+
+            dialog.setView(dialogView);
+            dialog.setPositiveButton(R.string.vpn_credentials_dialog_connect, (dlg, which) -> {
+                profile.username = userNameEditor.getText().toString();
+                profile.password = passwordEditor.getText().toString();
+                mHandler.post(() -> mController.connectLegacyVpn(profile));
+            });
+            dialog.setNegativeButton(android.R.string.cancel, null);
+            dialog.setShowForAllUsers(true);
+            SystemUIDialog.setWindowOnTop(dialog, mKeyguard.isShowing());
+            dialog.show();
+            mPanelInteractor.collapsePanels();
+
+            Button positiveButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            if (positiveButton != null) {
+                TextWatcher watcher = new UsernameAndPasswordWatcher(
+                        userNameEditor, passwordEditor, positiveButton);
+                userNameEditor.addTextChangedListener(watcher);
+                passwordEditor.addTextChangedListener(watcher);
+            }
         });
     }
 

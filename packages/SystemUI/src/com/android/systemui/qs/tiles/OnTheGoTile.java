@@ -16,8 +16,10 @@
 
 package com.android.systemui.qs.tiles;
 
-import android.content.ComponentName;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.os.Handler;
 import android.os.Looper;
 import android.service.quicksettings.Tile;
@@ -51,7 +53,14 @@ public class OnTheGoTile extends QSTileImpl<BooleanState> {
 
     @Nullable
     private Icon mIcon = null;
-    private boolean mIsEnabled;
+    private boolean mListening = false;
+
+    private final BroadcastReceiver mStateReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            refreshState();
+        }
+    };
 
     @Inject
     public OnTheGoTile(
@@ -67,8 +76,6 @@ public class OnTheGoTile extends QSTileImpl<BooleanState> {
     ) {
         super(host, uiEventLogger, backgroundLooper, mainHandler, falsingManager, metricsLogger,
                 statusBarStateController, activityStarter, qsLogger);
-
-        mIsEnabled = isOnTheGoEnabled();
     }
 
     @Override
@@ -80,7 +87,20 @@ public class OnTheGoTile extends QSTileImpl<BooleanState> {
 
     @Override
     public void handleSetListening(boolean listening) {
-        // nothing
+        super.handleSetListening(listening);
+        if (mListening == listening) return;
+        mListening = listening;
+        if (listening) {
+            mContext.registerReceiver(
+                    mStateReceiver,
+                    new IntentFilter(OnTheGoService.ACTION_STATE_CHANGED),
+                    Context.RECEIVER_NOT_EXPORTED);
+            refreshState();
+        } else {
+            try {
+                mContext.unregisterReceiver(mStateReceiver);
+            } catch (IllegalArgumentException ignored) { }
+        }
     }
 
     @Override
@@ -90,19 +110,17 @@ public class OnTheGoTile extends QSTileImpl<BooleanState> {
 
     @Override
     protected void handleClick(@Nullable Expandable expandable) {
-        ComponentName cn = new ComponentName("com.android.systemui",
-                "com.android.systemui.expressiveos.onthego.OnTheGoService");
-        Intent startIntent = new Intent();
-        startIntent.setComponent(cn);
+        Intent startIntent = new Intent(mContext, OnTheGoService.class);
+        boolean nextEnabled;
         if (isOnTheGoEnabled()) {
-            startIntent.setAction("stop");
-            mIsEnabled = false;
+            startIntent.setAction(OnTheGoService.ACTION_STOP);
+            nextEnabled = false;
         } else {
-            startIntent.setAction("start");
-            mIsEnabled = true;
+            startIntent.setAction(OnTheGoService.ACTION_START);
+            nextEnabled = true;
         }
         mContext.startService(startIntent);
-        refreshState();
+        refreshState(nextEnabled);
     }
 
     protected boolean isOnTheGoEnabled() {
@@ -117,7 +135,7 @@ public class OnTheGoTile extends QSTileImpl<BooleanState> {
 
     @Override
     protected void handleUpdateState(BooleanState state, Object arg) {
-        state.value = mIsEnabled && isOnTheGoEnabled();
+        state.value = (arg instanceof Boolean) ? (Boolean) arg : isOnTheGoEnabled();
         state.state = state.value ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE;
         state.label = mContext.getString(R.string.global_action_onthego);
         if (mIcon == null) {

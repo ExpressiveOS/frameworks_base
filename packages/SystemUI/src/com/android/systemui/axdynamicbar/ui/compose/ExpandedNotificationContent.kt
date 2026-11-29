@@ -32,14 +32,18 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -60,9 +64,12 @@ import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +79,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -317,7 +325,11 @@ internal fun SbnRemoteViewContent(sbn: StatusBarNotification, fallback: @Composa
                 // every recomposition flickered and re-ran the app's RemoteViews inflation for
                 // each progress tick.
                 try {
-                    val rv = resolveRemoteViews(container.context, sbn) ?: return@AndroidView
+                    val rv = resolveRemoteViews(container.context, sbn)
+                    if (rv == null) {
+                        if (container.childCount == 0) remoteViewFailed = true
+                        return@AndroidView
+                    }
                     val existing = if (container.childCount > 0) container.getChildAt(0) else null
                     if (existing != null) {
                         try {
@@ -327,14 +339,21 @@ internal fun SbnRemoteViewContent(sbn: StatusBarNotification, fallback: @Composa
                             container.removeAllViews()
                         }
                     }
-                    container.addView(
-                        rv.apply(container.context, container),
-                        FrameLayout.LayoutParams(
-                            FrameLayout.LayoutParams.MATCH_PARENT,
-                            FrameLayout.LayoutParams.WRAP_CONTENT,
-                        ),
-                    )
-                } catch (_: Exception) {}
+                    val inflated = rv.apply(container.context, container)
+                    if (inflated != null) {
+                        container.addView(
+                            inflated,
+                            FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                FrameLayout.LayoutParams.WRAP_CONTENT,
+                            ),
+                        )
+                    } else if (container.childCount == 0) {
+                        remoteViewFailed = true
+                    }
+                } catch (_: Exception) {
+                    if (container.childCount == 0) remoteViewFailed = true
+                }
             },
             modifier = Modifier.fillMaxWidth().clip(ShapeIconMedium),
         )
@@ -393,13 +412,17 @@ private fun NotificationReplyField(
     eventId: String,
 ) {
     var replyText by remember { mutableStateOf("") }
+    val currentInteractor by rememberUpdatedState(interactor)
+    DisposableEffect(Unit) {
+        onDispose { currentInteractor.onFocusableRequested?.invoke(false) }
+    }
 
     Row(
         modifier =
             Modifier.fillMaxWidth()
-                .height(40.dp)
+                .heightIn(min = SizeButton)
                 .clip(ShapeChip)
-                .background(DarkCard.copy(alpha = AlphaGlass)),
+                .background(InputWellBg),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BasicTextField(
@@ -424,20 +447,37 @@ private fun NotificationReplyField(
         )
         if (replyText.isNotEmpty()) {
             val context = LocalContext.current
-            Icon(
-                Icons.AutoMirrored.Filled.Send,
-                contentDescription = reply.label.toString(),
-                tint = IslandTone.ACCENT.tint,
-                modifier =
-                    Modifier.size(32.dp)
-                        .clip(CircleShape)
-                        .clickable {
+            val sendInteraction = remember { MutableInteractionSource() }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .defaultMinSize(minWidth = SizeButton, minHeight = SizeButton)
+                    .clickable(
+                        interactionSource = sendInteraction,
+                        indication = null,
+                        role = Role.Button,
+                        onClick = {
                             sendReply(context, reply, replyText, sbn)
                             replyText = ""
-                            interactor.onFocusableRequested?.invoke(false)
-                        }
-                        .padding(SpaceSm),
-            )
+                            currentInteractor.onFocusableRequested?.invoke(false)
+                        },
+                    ),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .indication(sendInteraction, LocalIndication.current),
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.Send,
+                        contentDescription = reply.label.toString(),
+                        tint = IslandTone.ACCENT.tint,
+                        modifier = Modifier.size(SizeIconSm),
+                    )
+                }
+            }
         }
     }
 }
@@ -475,6 +515,7 @@ internal fun NotificationGroupCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = SizeButton)
                 .clip(ShapeLg)
                 .clickable { onToggleExpand() },
             verticalAlignment = Alignment.CenterVertically,
@@ -545,11 +586,13 @@ internal fun NotificationGroupCard(
                 verticalArrangement = Arrangement.spacedBy(SpaceXs),
             ) {
                 notifications.forEach { event ->
-                    GroupedNotificationRow(
-                        event = event,
-                        interactor = interactor,
-                        onDismiss = { interactor.dismissEvent(event) },
-                    )
+                    key(event.id) {
+                        GroupedNotificationRow(
+                            event = event,
+                            interactor = interactor,
+                            onDismiss = { interactor.dismissEvent(event) },
+                        )
+                    }
                 }
             }
         }
@@ -565,9 +608,9 @@ private fun GroupedNotificationRow(
 ) {
     val context = LocalContext.current
     val accent = IslandTone.ACCENT.tint
-    var childExpanded by remember { mutableStateOf(false) }
+    var childExpanded by remember(event.id) { mutableStateOf(false) }
 
-    MagneticSwipeToDismiss(onDismiss = onDismiss) {
+    MagneticSwipeToDismiss(onDismiss = onDismiss, resetKey = event.id) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -579,6 +622,7 @@ private fun GroupedNotificationRow(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = SizeButton)
                     .clickable { childExpanded = !childExpanded },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(SpaceLg),

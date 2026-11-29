@@ -60,8 +60,16 @@ class WeatherImageView @JvmOverloads constructor(
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val width = maxSizePx.coerceAtMost(MeasureSpec.getSize(widthMeasureSpec))
-        val height = maxSizePx.coerceAtMost(MeasureSpec.getSize(heightMeasureSpec))
+        val width = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED) {
+            maxSizePx
+        } else {
+            maxSizePx.coerceAtMost(MeasureSpec.getSize(widthMeasureSpec))
+        }
+        val height = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) {
+            maxSizePx
+        } else {
+            maxSizePx.coerceAtMost(MeasureSpec.getSize(heightMeasureSpec))
+        }
         setMeasuredDimension(width, height)
     }
 }

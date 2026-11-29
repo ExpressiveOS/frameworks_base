@@ -68,6 +68,7 @@ public class CaffeineTile extends QSTileImpl<BooleanState> {
     private static final int INFINITE_DURATION_INDEX = DURATIONS.length - 1;
     private CountDownTimer mCountdownTimer = null;
     public long mLastClickTime = -1;
+    private boolean mListening = false;
     private final Receiver mReceiver = new Receiver();
 
     @Inject
@@ -106,6 +107,12 @@ public class CaffeineTile extends QSTileImpl<BooleanState> {
 
     @Override
     public void handleSetListening(boolean listening) {
+        super.handleSetListening(listening);
+        if (mListening == listening) return;
+        mListening = listening;
+        if (listening && mWakeLock.isHeld()) {
+            refreshState();
+        }
     }
 
     @Override
@@ -186,7 +193,9 @@ public class CaffeineTile extends QSTileImpl<BooleanState> {
             @Override
             public void onTick(long millisUntilFinished) {
                 mSecondsRemaining = (int) (millisUntilFinished / 1000);
-                refreshState();
+                if (mListening) {
+                    refreshState();
+                }
             }
 
             @Override
@@ -237,15 +246,24 @@ public class CaffeineTile extends QSTileImpl<BooleanState> {
     }
 
     private final class Receiver extends BroadcastReceiver {
+        private boolean mRegistered = false;
+
         public void init() {
-            // Register for Intent broadcasts for...
+            if (mRegistered) return;
             IntentFilter filter = new IntentFilter();
             filter.addAction(Intent.ACTION_SCREEN_OFF);
-            mContext.registerReceiver(this, filter, null, mHandler);
+            mContext.registerReceiver(
+                    this, filter, null, mHandler, Context.RECEIVER_NOT_EXPORTED);
+            mRegistered = true;
         }
 
         public void destroy() {
-            mContext.unregisterReceiver(this);
+            if (!mRegistered) return;
+            mRegistered = false;
+            try {
+                mContext.unregisterReceiver(this);
+            } catch (IllegalArgumentException ignored) {
+            }
         }
 
         @Override

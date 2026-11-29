@@ -11,8 +11,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Animatable
+import android.animation.ValueAnimator
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
+import android.os.SystemClock
 import android.util.TypedValue
 import android.view.MotionEvent
 import android.widget.SeekBar
@@ -47,8 +49,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -79,7 +85,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -91,6 +96,7 @@ import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.res.stringResource
@@ -99,7 +105,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.viewinterop.AndroidView
@@ -283,17 +288,18 @@ private fun KeyguardMediaPanel(event: IslandEvent.Media, interactor: IslandActio
     val colors = rememberMediaColors(event)
     val motionScheme = MaterialTheme.motionScheme
 
-    KeyguardPanelSurface(Modifier.fillMaxSize()) {
+    KeyguardPanelSurface(Modifier.fillMaxWidth()) {
     Column(
         modifier = Modifier
-            .fillMaxSize()
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .padding(SpaceSection),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
             modifier = Modifier
-                .weight(1f, fill = true)
-                .fillMaxWidth(),
+                .fillMaxWidth()
+                .heightIn(min = 120.dp, max = SizeAlbumLg),
             contentAlignment = Alignment.Center,
         ) {
             AnimatedContent(
@@ -311,7 +317,8 @@ private fun KeyguardMediaPanel(event: IslandEvent.Media, interactor: IslandActio
                         bitmap = art.toSquareScaledBitmap(SizeAlbumLg),
                         contentDescription = null,
                         modifier = Modifier
-                            .fillMaxHeight()
+                            .sizeIn(maxWidth = SizeAlbumLg, maxHeight = SizeAlbumLg)
+                            .fillMaxWidth()
                             .aspectRatio(1f)
                             .clip(ShapeLg),
                         contentScale = ContentScale.Crop,
@@ -319,7 +326,8 @@ private fun KeyguardMediaPanel(event: IslandEvent.Media, interactor: IslandActio
                 } else {
                     Box(
                         modifier = Modifier
-                            .fillMaxHeight()
+                            .sizeIn(maxWidth = SizeAlbumLg, maxHeight = SizeAlbumLg)
+                            .fillMaxWidth()
                             .aspectRatio(1f)
                             .clip(ShapeLg)
                             .background(colors.tonal),
@@ -407,7 +415,6 @@ private fun KeyguardMediaPanel(event: IslandEvent.Media, interactor: IslandActio
                                 bitmap = icon.toScaledBitmap(SizeIconSm),
                                 contentDescription = null,
                                 modifier = Modifier.size(SizeIconSm).clip(ShapeXs),
-                                colorFilter = ColorFilter.tint(colors.accent),
                             )
                         } ?: Icon(
                             Icons.Filled.MusicNote,
@@ -425,27 +432,16 @@ private fun KeyguardMediaPanel(event: IslandEvent.Media, interactor: IslandActio
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Surface(
+                    ActionIconButton(
+                        icon = Icons.Filled.VolumeUp,
+                        tint = colors.accent,
+                        bg = colors.accent.copy(alpha = AlphaSubtle),
+                        contentDescription = stringResource(R.string.ax_dynamic_bar_output),
                         onClick = {
                             interactor.openMediaOutputSwitcher()
                             interactor.collapseIsland()
                         },
-                        shape = ShapeChip,
-                        color = colors.accent.copy(alpha = AlphaSubtle),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = SpaceLg, vertical = SpaceSm),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(SpaceXs),
-                        ) {
-                            Icon(
-                                Icons.Filled.VolumeUp,
-                                stringResource(R.string.ax_dynamic_bar_output),
-                                tint = colors.accent,
-                                modifier = Modifier.size(SizeIconSm),
-                            )
-                        }
-                    }
+                    )
                 }
 
                 if (event.duration > 0L) {
@@ -463,7 +459,7 @@ private fun KeyguardMediaPanel(event: IslandEvent.Media, interactor: IslandActio
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
+                    horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(
@@ -483,8 +479,6 @@ private fun KeyguardMediaPanel(event: IslandEvent.Media, interactor: IslandActio
                         }
                     }
 
-                    Spacer(Modifier.width(SpaceSm))
-
                     IconButton(
                         onClick = {
                             interactor.skipPrev()
@@ -494,8 +488,6 @@ private fun KeyguardMediaPanel(event: IslandEvent.Media, interactor: IslandActio
                     ) {
                         Icon(Icons.Filled.SkipPrevious, stringResource(R.string.ax_dynamic_bar_previous), tint = OnCardText, modifier = Modifier.size(SizeIconMd))
                     }
-
-                    Spacer(Modifier.width(SpaceSm))
 
                     Surface(
                         onClick = {
@@ -525,8 +517,6 @@ private fun KeyguardMediaPanel(event: IslandEvent.Media, interactor: IslandActio
                         }
                     }
 
-                    Spacer(Modifier.width(SpaceSm))
-
                     IconButton(
                         onClick = {
                             interactor.skipNext()
@@ -536,8 +526,6 @@ private fun KeyguardMediaPanel(event: IslandEvent.Media, interactor: IslandActio
                     ) {
                         Icon(Icons.Filled.SkipNext, stringResource(R.string.ax_dynamic_bar_next), tint = OnCardText, modifier = Modifier.size(SizeIconMd))
                     }
-
-                    Spacer(Modifier.width(SpaceSm))
 
                     IconButton(
                         onClick = {
@@ -588,21 +576,22 @@ private fun KeyguardMediaSeekBar(
 
     // Read the dismiss swipe lock provided by MagneticSwipeToDismiss
     val swipeLock = LocalDismissSwipeLock.current
+    val animationsAllowed = LocalAxAnimationsAllowed.current
 
-    // Frame-interpolated progress while playing; snaps to the reported value otherwise.
-    LaunchedEffect(mediaKey, positionMs, durationMs, isPlaying, speed) {
+    // 4 Hz interpolated progress while playing; snaps to the reported value otherwise.
+    LaunchedEffect(mediaKey, positionMs, durationMs, isPlaying, speed, isScrubbing, animationsAllowed) {
         if (isScrubbing) return@LaunchedEffect
 
         displayFraction = serverFraction
 
-        if (!isPlaying || durationMs <= 0L) return@LaunchedEffect
+        if (!isPlaying || durationMs <= 0L || !animationsAllowed) return@LaunchedEffect
 
         val startProgressMs = positionMs
-        val startNanos = withFrameNanos { it }
+        val startRealtimeMs = SystemClock.elapsedRealtime()
         while (true) {
-            val frameNanos = withFrameNanos { it }
+            delay(250L)
             if (isScrubbing) break
-            val elapsedMs = (frameNanos - startNanos) / 1_000_000L
+            val elapsedMs = SystemClock.elapsedRealtime() - startRealtimeMs
             val interpolated =
                 ((startProgressMs + elapsedMs * speed) / durationMs).coerceIn(0f, 1f)
             displayFraction = interpolated
@@ -613,11 +602,12 @@ private fun KeyguardMediaSeekBar(
     val displayMs = (displayFraction * durationMs).toLong()
     val accentArgb = accent.toArgb()
     val trackAlphaArgb = accent.copy(alpha = AlphaSubtle).toArgb()
+    val lastStyle = remember { intArrayOf(0, 0, -1) }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(KeyguardSeekBarHeight)
+            .heightIn(min = SizeButton)
             .pointerInput(swipeLock) {
                 awaitEachGesture {
                     awaitPointerEvent()
@@ -633,6 +623,7 @@ private fun KeyguardMediaSeekBar(
             }
             .pointerInput("tap") {
                 detectTapGestures { offset ->
+                    if (size.width <= 0) return@detectTapGestures
                     val f = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
                     displayFraction = f
                     interactorRef.value.seekTo((f * durationRef.value).toLong())
@@ -641,6 +632,7 @@ private fun KeyguardMediaSeekBar(
             .pointerInput("drag") {
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
+                        if (size.width <= 0) return@detectHorizontalDragGestures
                         isScrubbing = true
                         displayFraction = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
                     },
@@ -650,6 +642,7 @@ private fun KeyguardMediaSeekBar(
                     },
                     onDragCancel = { isScrubbing = false },
                     onHorizontalDrag = { change, _ ->
+                        if (size.width <= 0) return@detectHorizontalDragGestures
                         displayFraction =
                             (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
                         change.consume()
@@ -705,35 +698,37 @@ private fun KeyguardMediaSeekBar(
             },
             update = { bar ->
                 val target = (displayFraction * 10_000f).toInt().coerceIn(0, 10_000)
-                bar.progress = target
-
-                // Re-tint thumb for accent color changes (e.g. track switch)
-                (bar.thumb as? GradientDrawable)?.setColor(accentArgb)
+                if (bar.progress != target) bar.progress = target
 
                 val alpha = if (isPlaying) 255 else (255 * 0.55f).toInt()
-                bar.thumb?.alpha = alpha
-
                 val layer = bar.progressDrawable as? LayerDrawable
-
-                // Re-tint track colors
-                layer?.findDrawableByLayerId(android.R.id.background)
-                    ?.setTint(trackAlphaArgb)
-                layer?.findDrawableByLayerId(android.R.id.secondaryProgress)
-                    ?.setTint(
-                        com.android.internal.graphics.ColorUtils
-                            .setAlphaComponent(accentArgb, 60)
-                    )
-
                 val squiggle = layer
                     ?.findDrawableByLayerId(android.R.id.progress) as? SquigglyProgress
 
-                squiggle?.apply {
-                    setTint(accentArgb)
-                    setAlpha(alpha)
-                    animate = isPlaying && !isScrubbing
+                if (lastStyle[0] != accentArgb || lastStyle[1] != trackAlphaArgb || lastStyle[2] != alpha) {
+                    lastStyle[0] = accentArgb
+                    lastStyle[1] = trackAlphaArgb
+                    lastStyle[2] = alpha
+                    (bar.thumb as? GradientDrawable)?.setColor(accentArgb)
+                    bar.thumb?.alpha = alpha
+                    layer?.findDrawableByLayerId(android.R.id.background)
+                        ?.setTint(trackAlphaArgb)
+                    layer?.findDrawableByLayerId(android.R.id.secondaryProgress)
+                        ?.setTint(
+                            com.android.internal.graphics.ColorUtils
+                                .setAlphaComponent(accentArgb, 60)
+                        )
+                    squiggle?.setTint(accentArgb)
+                    squiggle?.setAlpha(alpha)
+                    layer?.alpha = alpha
                 }
 
-                layer?.alpha = alpha
+                squiggle?.animate = isPlaying && !isScrubbing && animationsAllowed
+            },
+            onRelease = { bar ->
+                ((bar.progressDrawable as? LayerDrawable)
+                    ?.findDrawableByLayerId(android.R.id.progress) as? SquigglyProgress)
+                    ?.animate = false
             },
             modifier = Modifier.fillMaxWidth().height(KeyguardSeekBarHeight),
         )
@@ -770,15 +765,17 @@ private fun createKeyguardSeekBarThumb(context: android.content.Context, tintCol
 private fun KeyguardTimerPanel(event: IslandEvent.Timer, interactor: IslandActions) {
     val context = LocalContext.current
     val colors = rememberIslandColors(event)
+    val animationsAllowed = LocalAxAnimationsAllowed.current
+    val fontScale = LocalDensity.current.fontScale
     var remainingMs by remember(event.endTimeMs) {
         mutableLongStateOf((event.endTimeMs - System.currentTimeMillis()).coerceAtLeast(0L))
     }
-    if (!event.isPaused) {
-        LaunchedEffect(event.endTimeMs) {
-            while (remainingMs > 0L) {
-                delay(500)
-                remainingMs = (event.endTimeMs - System.currentTimeMillis()).coerceAtLeast(0L)
-            }
+    LaunchedEffect(event.endTimeMs, event.isPaused, animationsAllowed) {
+        remainingMs = (event.endTimeMs - System.currentTimeMillis()).coerceAtLeast(0L)
+        if (event.isPaused || !animationsAllowed) return@LaunchedEffect
+        while (remainingMs > 0L) {
+            delay(500)
+            remainingMs = (event.endTimeMs - System.currentTimeMillis()).coerceAtLeast(0L)
         }
     }
 
@@ -786,16 +783,23 @@ private fun KeyguardTimerPanel(event: IslandEvent.Timer, interactor: IslandActio
         (remainingMs.toFloat() / event.originalDurationMs).coerceIn(0f, 1f)
     else 0f
 
-    val pulseTransition = rememberInfiniteTransition(label = "timer_pulse")
-    val pulseScale by pulseTransition.animateFloat(
-        initialValue = 1f, targetValue = if (remainingMs < 10_000L) 1.06f else 1f,
-        animationSpec = infiniteRepeatable(tween(500), RepeatMode.Reverse),
-        label = "timer_pulse_scale",
-    )
+    val shouldPulse = remainingMs in 1L..9_999L && !event.isPaused && animationsAllowed
+    val pulseScale = if (shouldPulse) {
+        val pulseTransition = rememberInfiniteTransition(label = "timer_pulse")
+        pulseTransition.animateFloat(
+            initialValue = 1f,
+            targetValue = 1.06f,
+            animationSpec = infiniteRepeatable(tween(500), RepeatMode.Reverse),
+            label = "timer_pulse_scale",
+        ).value
+    } else {
+        1f
+    }
 
     KeyguardPanelSurface { Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .padding(SpaceSection),
         verticalArrangement = Arrangement.spacedBy(SpaceXxl),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -827,10 +831,19 @@ private fun KeyguardTimerPanel(event: IslandEvent.Timer, interactor: IslandActio
                 color = colors.accent,
                 modifier = Modifier.fillMaxSize(),
             )
+            val timerReadoutStyle = when {
+                fontScale > 1.6f -> MaterialTheme.typography.headlineSmall
+                fontScale > 1.3f -> MaterialTheme.typography.headlineMedium
+                else -> MaterialTheme.typography.displayMedium
+            }
             Text(
                 if (event.isPaused) stringResource(R.string.ax_dynamic_bar_paused) else formatCountdownLong(remainingMs),
                 color = OnCardText,
-                style = MaterialTheme.typography.displayMedium,
+                style = timerReadoutStyle,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = SpacePanel),
             )
         }
 
@@ -866,15 +879,17 @@ private fun KeyguardTimerPanel(event: IslandEvent.Timer, interactor: IslandActio
 private fun KeyguardStopwatchPanel(event: IslandEvent.Stopwatch, interactor: IslandActions) {
     val context = LocalContext.current
     val colors = rememberIslandColors(event)
+    val animationsAllowed = LocalAxAnimationsAllowed.current
+    val fontScale = LocalDensity.current.fontScale
     var elapsedMs by remember(event.startTimeMs) {
         mutableLongStateOf((System.currentTimeMillis() - event.startTimeMs).coerceAtLeast(0L))
     }
-    if (event.isRunning) {
-        LaunchedEffect(event.startTimeMs) {
-            while (true) {
-                delay(200)
-                elapsedMs = (System.currentTimeMillis() - event.startTimeMs).coerceAtLeast(0L)
-            }
+    LaunchedEffect(event.startTimeMs, event.isRunning, animationsAllowed) {
+        elapsedMs = (System.currentTimeMillis() - event.startTimeMs).coerceAtLeast(0L)
+        if (!event.isRunning || !animationsAllowed) return@LaunchedEffect
+        while (true) {
+            delay(200)
+            elapsedMs = (System.currentTimeMillis() - event.startTimeMs).coerceAtLeast(0L)
         }
     }
 
@@ -883,6 +898,7 @@ private fun KeyguardStopwatchPanel(event: IslandEvent.Stopwatch, interactor: Isl
     KeyguardPanelSurface { Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .padding(SpaceSection),
         verticalArrangement = Arrangement.spacedBy(SpaceXxl),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -910,10 +926,19 @@ private fun KeyguardStopwatchPanel(event: IslandEvent.Stopwatch, interactor: Isl
                 color = colors.accent,
                 modifier = Modifier.fillMaxSize(),
             )
+            val swReadoutStyle = when {
+                fontScale > 1.6f -> MaterialTheme.typography.headlineSmall
+                fontScale > 1.3f -> MaterialTheme.typography.headlineMedium
+                else -> MaterialTheme.typography.displayMedium
+            }
             Text(
                 if (event.isRunning) formatStopwatch(elapsedMs) else stringResource(R.string.ax_dynamic_bar_paused),
                 color = OnCardText,
-                style = MaterialTheme.typography.displayMedium,
+                style = swReadoutStyle,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = SpacePanel),
             )
         }
 
@@ -949,17 +974,18 @@ private fun KeyguardStopwatchPanel(event: IslandEvent.Stopwatch, interactor: Isl
 private fun KeyguardAudioRecordingPanel(event: IslandEvent.AudioRecording, interactor: IslandActions) {
     val context = LocalContext.current
     val colors = rememberIslandColors(event)
+    val animationsAllowed = LocalAxAnimationsAllowed.current
+    val fontScale = LocalDensity.current.fontScale
     var elapsedMs by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(event.startTimeMs, event.state, event.pausedDurationMs) {
-        if (event.state == RecordingState.RECORDING) {
+    LaunchedEffect(event.startTimeMs, event.state, event.pausedDurationMs, animationsAllowed) {
+        elapsedMs = (System.currentTimeMillis() - event.startTimeMs - event.pausedDurationMs)
+            .coerceAtLeast(0L)
+        if (event.state == RecordingState.RECORDING && animationsAllowed) {
             while (true) {
+                delay(1000)
                 elapsedMs = (System.currentTimeMillis() - event.startTimeMs - event.pausedDurationMs)
                     .coerceAtLeast(0L)
-                delay(1000)
             }
-        } else {
-            elapsedMs = (System.currentTimeMillis() - event.startTimeMs - event.pausedDurationMs)
-                .coerceAtLeast(0L)
         }
     }
 
@@ -968,6 +994,7 @@ private fun KeyguardAudioRecordingPanel(event: IslandEvent.AudioRecording, inter
     KeyguardPanelSurface { Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .padding(SpaceSection),
         verticalArrangement = Arrangement.spacedBy(SpaceXxl),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -986,13 +1013,21 @@ private fun KeyguardAudioRecordingPanel(event: IslandEvent.AudioRecording, inter
             )
         }
 
+        val recReadoutStyle = when {
+            fontScale > 1.6f -> MaterialTheme.typography.headlineLarge
+            fontScale > 1.3f -> MaterialTheme.typography.displaySmall
+            else -> MaterialTheme.typography.displayLarge
+        }
         Text(
             formatElapsedTime(elapsedMs),
             color = OnCardText,
-            style = MaterialTheme.typography.displayLarge,
+            style = recReadoutStyle,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
         )
 
-        if (isRecording) {
+        if (isRecording && animationsAllowed) {
             LinearWavyProgressIndicator(
                 modifier = Modifier.fillMaxWidth().clip(ShapeChip),
                 color = colors.accent,
@@ -1063,6 +1098,7 @@ private fun KeyguardGenericPanel(
     KeyguardPanelSurface { Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .padding(SpaceSection),
         verticalArrangement = Arrangement.spacedBy(SpaceXxl),
     ) {
@@ -1084,12 +1120,14 @@ private fun Modifier.squishAnimation(toggleCount: Int): Modifier {
     val scaleX = remember { Animatable(1f, visibilityThreshold = 0.01f) }
     val scaleY = remember { Animatable(1f, visibilityThreshold = 0.01f) }
     val currentToggleCount by rememberUpdatedState(toggleCount)
+    val animationsAllowed by rememberUpdatedState(LocalAxAnimationsAllowed.current)
     LaunchedEffect(Unit) {
         snapshotFlow { currentToggleCount }
             .drop(1)
             .collectLatest {
                 scaleX.snapTo(1f)
                 scaleY.snapTo(1f)
+                if (!animationsAllowed || !ValueAnimator.areAnimatorsEnabled()) return@collectLatest
                 coroutineScope {
                     launch {
                         scaleX.animateTo(

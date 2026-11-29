@@ -16,11 +16,13 @@
 
 package com.android.systemui.smartpixel.domain
 
+import android.content.Context
 import android.database.ContentObserver
 import android.os.UserHandle
 import android.provider.Settings
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Main
+import com.android.systemui.settings.UserTracker
 import com.android.systemui.util.settings.SecureSettings
 import java.util.concurrent.Executor
 import javax.inject.Inject
@@ -32,6 +34,7 @@ import kotlinx.coroutines.flow.asStateFlow
 class SmartPixelSettings @Inject constructor(
     private val secureSettings: SecureSettings,
     @Main private val mainExecutor: Executor,
+    private val userTracker: UserTracker,
 ) {
     companion object {
         const val KEY_ENABLED = Settings.Secure.SMART_PIXEL_FILTER_ENABLED
@@ -55,6 +58,13 @@ class SmartPixelSettings @Inject constructor(
             }
         }
 
+    private val userChangedCallback =
+        object : UserTracker.Callback {
+            override fun onUserChanged(newUser: Int, userContext: Context) {
+                refresh()
+            }
+        }
+
     private var initialized = false
 
     fun init() {
@@ -67,23 +77,25 @@ class SmartPixelSettings @Inject constructor(
         secureSettings.registerContentObserverForUserSync(
             KEY_PERCENT, false, settingsObserver, UserHandle.USER_ALL,
         )
+        userTracker.addCallback(userChangedCallback, mainExecutor)
     }
 
     fun setEnabled(enabled: Boolean) {
-        secureSettings.putIntForUser(KEY_ENABLED, if (enabled) 1 else 0, UserHandle.USER_CURRENT)
+        secureSettings.putIntForUser(KEY_ENABLED, if (enabled) 1 else 0, userTracker.userId)
     }
 
     fun setPercent(value: Int) {
         secureSettings.putIntForUser(
-            KEY_PERCENT, value.coerceIn(MIN_PERCENT, MAX_PERCENT), UserHandle.USER_CURRENT,
+            KEY_PERCENT, value.coerceIn(MIN_PERCENT, MAX_PERCENT), userTracker.userId,
         )
     }
 
     private fun refresh() {
+        val userId = userTracker.userId
         _isEnabled.value =
-            secureSettings.getIntForUser(KEY_ENABLED, 0, UserHandle.USER_CURRENT) == 1
+            secureSettings.getIntForUser(KEY_ENABLED, 0, userId) == 1
         _percent.value =
-            secureSettings.getIntForUser(KEY_PERCENT, DEFAULT_PERCENT, UserHandle.USER_CURRENT)
+            secureSettings.getIntForUser(KEY_PERCENT, DEFAULT_PERCENT, userId)
                 .coerceIn(MIN_PERCENT, MAX_PERCENT)
     }
 }

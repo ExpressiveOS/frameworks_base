@@ -13,6 +13,7 @@ import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.os.PowerManager
+import android.util.Log
 import android.view.HapticFeedbackConstants
 import kotlin.math.min
 import com.android.axion.blur.AxBlurSurfaceDefaults
@@ -33,6 +34,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -171,6 +173,12 @@ internal const val AlphaGlass = 0.72f
  */
 internal val LocalBlurAlpha = compositionLocalOf { 1f }
 
+/**
+ * Whether continuous tickers, marquees, and infinite animations are allowed below this point.
+ * Root hosts provide `viewModel.animationsAllowed && ValueAnimator.areAnimatorsEnabled()`.
+ */
+internal val LocalAxAnimationsAllowed = compositionLocalOf { true }
+
 /** Rim width for the small glass pills; the 1 dp card rim would read as an outline at chip size. */
 internal val ChipHighlightWidth = 0.5.dp
 
@@ -307,7 +315,9 @@ internal val SubtleGray: Color
 internal val CardBg: Color
     @Composable get() = MaterialTheme.colorScheme.surfaceContainerHigh
 internal val DarkCard: Color
-    @Composable get() = MaterialTheme.colorScheme.surfaceContainerHigh
+    @Composable get() = MaterialTheme.colorScheme.surfaceContainerHighest
+internal val InputWellBg: Color
+    @Composable get() = MaterialTheme.colorScheme.surfaceContainerLow
 internal val OnCardText: Color
     @Composable get() = MaterialTheme.colorScheme.onSurface
 internal val OnCardSecondary: Color
@@ -467,7 +477,13 @@ internal fun StatusChip(text: String, color: Color = SubtleGray) {
             Modifier.background(color.copy(alpha = AlphaSubtle), ShapeChip)
                 .padding(horizontal = SpaceMd, vertical = SpaceXxs)
     ) {
-        Text(text.uppercase(), color = color, style = MaterialTheme.typography.labelSmallEmphasized)
+        Text(
+            text.uppercase(),
+            color = color,
+            style = MaterialTheme.typography.labelSmallEmphasized,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -559,12 +575,12 @@ internal fun ActionChip(
     ) {
         Row(
             modifier = Modifier
-                .height(height)
+                .heightIn(min = height)
                 .clip(ShapeChip)
                 .background(bg, ShapeChip)
                 .border(1.2.dp, color.copy(alpha = 0.12f), ShapeChip)
                 .indication(interactionSource, LocalIndication.current)
-                .padding(horizontal = horizontal),
+                .padding(horizontal = horizontal, vertical = SpaceXs),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(SpaceMd, Alignment.CenterHorizontally),
         ) {
@@ -730,17 +746,25 @@ internal fun ExpressivePillButton(
         onClick = onClick,
         shape = RoundedCornerShape(percent = 50),
         color = backgroundColor,
-        modifier = modifier.border(1.2.dp, contentColor.copy(alpha = 0.12f), RoundedCornerShape(percent = 50)),
+        modifier = modifier
+            .defaultMinSize(minWidth = SizeButton, minHeight = SizeButton)
+            .border(1.2.dp, contentColor.copy(alpha = 0.12f), RoundedCornerShape(percent = 50)),
     ) {
         Row(
-            modifier = Modifier.height(SizeActionHeight).padding(horizontal = SpacePanel),
+            modifier = Modifier.heightIn(min = SizeActionHeight).padding(horizontal = SpaceLg, vertical = SpaceXs),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(SpaceMd),
+            horizontalArrangement = Arrangement.spacedBy(SpaceMd, Alignment.CenterHorizontally),
         ) {
             if (icon != null) {
                 Icon(icon, null, tint = contentColor, modifier = Modifier.size(SizeIconSm))
             }
-            Text(label, color = contentColor, style = MaterialTheme.typography.labelLarge)
+            Text(
+                label,
+                color = contentColor,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -796,37 +820,64 @@ internal fun formatTimeAgo(timestampMs: Long, res: android.content.res.Resources
     }
 }
 
+private val FallbackEmptyBitmap: ImageBitmap by lazy {
+    Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).asImageBitmap()
+}
+
 @Composable
 internal fun Drawable.toScaledBitmap(sizeDp: Dp): ImageBitmap {
-    val px = with(LocalDensity.current) { sizeDp.roundToPx() }
-    return remember(this, px) { toBitmap(px, px).asImageBitmap() }
+    val px = with(LocalDensity.current) { sizeDp.roundToPx() }.coerceAtLeast(1)
+    return remember(this, px) {
+        runCatching {
+            val bm = (this as? BitmapDrawable)?.bitmap
+            if (bm != null && bm.isRecycled) return@runCatching FallbackEmptyBitmap
+            toBitmap(px, px).asImageBitmap()
+        }.getOrElse { e ->
+            Log.w("IslandContentTokens", "toScaledBitmap failed for ${px}px", e)
+            FallbackEmptyBitmap
+        }
+    }
 }
 
 /** Center-crop to a square, then scale. Use for album art, including small icon slots. */
 @Composable
 internal fun Drawable.toSquareScaledBitmap(sizeDp: Dp): ImageBitmap {
-    val px = with(LocalDensity.current) { sizeDp.roundToPx() }
-    return remember(this, px) { cropToSquareThenScale(px).asImageBitmap() }
+    val px = with(LocalDensity.current) { sizeDp.roundToPx() }.coerceAtLeast(1)
+    return remember(this, px) {
+        runCatching {
+            val bm = (this as? BitmapDrawable)?.bitmap
+            if (bm != null && bm.isRecycled) return@runCatching FallbackEmptyBitmap
+            cropToSquareThenScale(px).asImageBitmap()
+        }.getOrElse { e ->
+            Log.w("IslandContentTokens", "toSquareScaledBitmap failed for ${px}px", e)
+            FallbackEmptyBitmap
+        }
+    }
 }
 
 private fun Drawable.cropToSquareThenScale(px: Int): Bitmap {
+    val safePx = px.coerceAtLeast(1)
+    val bm = (this as? BitmapDrawable)?.bitmap
+    if (bm != null && bm.isRecycled) {
+        return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+    }
     val w = intrinsicWidth
     val h = intrinsicHeight
-    if (w <= 0 || h <= 0) return toBitmap(px, px)
-    val raw = (this as? BitmapDrawable)?.bitmap?.takeUnless { it.isRecycled } ?: toBitmap(w, h)
+    if (w <= 0 || h <= 0) return toBitmap(safePx, safePx)
+    val raw = bm ?: toBitmap(w, h)
     val src =
         if (raw.config == Bitmap.Config.HARDWARE) {
-            raw.copy(Bitmap.Config.ARGB_8888, false) ?: return toBitmap(px, px)
+            raw.copy(Bitmap.Config.ARGB_8888, false) ?: return toBitmap(safePx, safePx)
         } else {
             raw
         }
     val side = min(src.width, src.height)
-    if (side <= 0) return toBitmap(px, px)
+    if (side <= 0) return toBitmap(safePx, safePx)
     val square =
         if (src.width == src.height) src
         else Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side)
-    return if (square.width == px && square.height == px) square
-    else Bitmap.createScaledBitmap(square, px, px, true)
+    return if (square.width == safePx && square.height == safePx) square
+    else Bitmap.createScaledBitmap(square, safePx, safePx, true)
 }
 
 internal fun chipProgressFor(event: IslandEvent, includeMediaProgress: Boolean = false): Float? =
@@ -881,7 +932,11 @@ internal fun CustomActionIcon(
 ) {
     val appBitmap = ca.icon?.let { drawable ->
         remember(drawable) {
-            try { drawable.toBitmap(48, 48).asImageBitmap() } catch (_: Exception) { null }
+            runCatching {
+                val bm = (drawable as? BitmapDrawable)?.bitmap
+                if (bm != null && bm.isRecycled) null
+                else drawable.toBitmap(48, 48).asImageBitmap()
+            }.getOrNull()
         }
     }
     if (appBitmap != null) {
@@ -892,9 +947,13 @@ internal fun CustomActionIcon(
 }
 
 internal fun PendingIntent.sendWithBal(context: Context, fillIntent: Intent? = null) {
-    val options = ActivityOptions.makeBasic()
-    options.setPendingIntentBackgroundActivityStartMode(
-        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
-    )
-    send(context, 0, fillIntent, null, null, null, options.toBundle())
+    runCatching {
+        val options = ActivityOptions.makeBasic()
+        options.setPendingIntentBackgroundActivityStartMode(
+            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+        )
+        send(context, 0, fillIntent, null, null, null, options.toBundle())
+    }.onFailure { e ->
+        Log.w("IslandContentTokens", "PendingIntent.sendWithBal failed", e)
+    }
 }

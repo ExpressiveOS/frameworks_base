@@ -18,9 +18,11 @@
 package com.android.systemui.screenshot
 
 import android.content.BroadcastReceiver
+import android.content.ContentProvider
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import android.os.UserHandle
+import android.util.Log
 import com.android.systemui.dagger.qualifiers.Background
 import java.util.concurrent.Executor
 import javax.inject.Inject
@@ -34,11 +36,27 @@ class DeleteScreenshotReceiver @Inject constructor(
 
     override fun onReceive(context: Context, intent: Intent) {
         val uri = intent.data ?: return
+        val pendingResult = goAsync()
 
-        // Delete the image from the media store
         backgroundExecutor.execute {
-            context.contentResolver.delete(uri, null, null)
+            try {
+                val targetUserId = ContentProvider.getUserIdFromUri(uri, context.userId)
+                val targetContext =
+                    if (targetUserId != context.userId) {
+                        context.createContextAsUser(UserHandle.of(targetUserId), 0)
+                    } else {
+                        context
+                    }
+                targetContext.contentResolver.delete(uri, null, null)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to delete screenshot URI: $uri", e)
+            } finally {
+                pendingResult.finish()
+            }
         }
+    }
 
+    companion object {
+        private const val TAG = "DeleteScreenshotReceiver"
     }
 }

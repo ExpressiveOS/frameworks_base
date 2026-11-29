@@ -339,8 +339,8 @@ public class EdgeBackGestureHandler implements TunerService.Tunable {
     private final GestureNavigationSettingsObserver mGestureNavigationSettingsObserver;
     private final TopUiController mTopUiController;
 
-    private boolean mIsBackGestureArrowEnabled;
-    private boolean mIsEdgeHapticEnabled;
+    private boolean mIsBackGestureArrowEnabled = true;
+    private boolean mIsEdgeHapticEnabled = true;
 
     private final NavigationEdgeBackPlugin.BackCallback mBackCallback =
             new NavigationEdgeBackPlugin.BackCallback() {
@@ -629,22 +629,9 @@ public class EdgeBackGestureHandler implements TunerService.Tunable {
         if (mMLEnableWidth > mEdgeWidthRight) mMLEnableWidth = mEdgeWidthRight;
         if (mMLEnableWidth > mEdgeWidthLeft) mMLEnableWidth = mEdgeWidthLeft;
 
-        mIsLongSwipeEnabled = Action.fromIntSafe(
-                Settings.System.getIntForUser(mContext.getContentResolver(),
-                        Settings.System.KEY_EDGE_LONG_SWIPE_ACTION,
-                        Action.NOTHING.ordinal(), UserHandle.USER_CURRENT)) != Action.NOTHING;
         updateLongSwipeWidth();
-
-        mEdgeHeightSetting = Settings.System.getIntForUser(mContext.getContentResolver(),
-                        Settings.System.BACK_GESTURE_HEIGHT, 0, UserHandle.USER_CURRENT);
         updateEdgeHeightValue();
-
-        mIsBackGestureArrowEnabled = Settings.Secure.getIntForUser(mContext.getContentResolver(),
-                        Settings.Secure.BACK_GESTURE_ARROW, 1, UserHandle.USER_CURRENT) != 0;
         updateBackArrowVisibility();
-
-        mIsEdgeHapticEnabled = Settings.Secure.getIntForUser(mContext.getContentResolver(),
-                        Settings.Secure.BACK_GESTURE_HAPTIC, 1, UserHandle.USER_CURRENT) != 0;
         updateEdgeHaptic();
 
         // Reduce the default touch slop to ensure that we can intercept the gesture
@@ -892,6 +879,7 @@ public class EdgeBackGestureHandler implements TunerService.Tunable {
                 updateLongSwipeWidth();
                 updateEdgeHeightValue();
                 updateBackArrowVisibility();
+                updateEdgeHaptic();
 
                 // Begin listening to changes in blocked activities list
                 mBlockedActivitiesJob = mJavaAdapter.alwaysCollectFlow(
@@ -1449,6 +1437,7 @@ public class EdgeBackGestureHandler implements TunerService.Tunable {
         updateLongSwipeWidth();
         updateEdgeHeightValue();
         updateBackArrowVisibility();
+        updateEdgeHaptic();
     }
 
     private void updateBackAnimationThresholds() {

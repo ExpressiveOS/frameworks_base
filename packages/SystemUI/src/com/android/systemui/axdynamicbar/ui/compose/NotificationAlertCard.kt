@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -95,6 +96,7 @@ import com.android.systemui.axdynamicbar.shared.AlphaSubtle
 import com.android.systemui.axdynamicbar.shared.islandBlur
 import com.android.systemui.axdynamicbar.shared.CardBg
 import com.android.systemui.axdynamicbar.shared.DarkCard
+import com.android.systemui.axdynamicbar.shared.InputWellBg
 import com.android.systemui.axdynamicbar.shared.IslandTone
 import com.android.systemui.axdynamicbar.shared.OnCardText
 import com.android.systemui.axdynamicbar.shared.RadiusCard
@@ -140,16 +142,16 @@ private object AlertCardElements {
 
 private val ExpressiveAlertMotionScheme = MotionScheme.expressive()
 
-private fun alertCardSpatialSpec(): FiniteAnimationSpec<Float> =
-    if (ValueAnimator.areAnimatorsEnabled()) {
+private fun alertCardSpatialSpec(animatorsEnabled: Boolean): FiniteAnimationSpec<Float> =
+    if (animatorsEnabled) {
         ExpressiveAlertMotionScheme.defaultSpatialSpec()
     } else {
         snap()
     }
 
-private val alertCardTransitions = transitions {
+private fun buildAlertCardTransitions(animatorsEnabled: Boolean) = transitions {
     from(AlertCardScenes.Compact, to = AlertCardScenes.Expanded) {
-        spec = alertCardSpatialSpec()
+        spec = alertCardSpatialSpec(animatorsEnabled)
         sharedElement(AlertCardElements.AppIcon)
         fade(AlertCardElements.CompactLabel)
         fade(AlertCardElements.CompactExpand)
@@ -157,7 +159,7 @@ private val alertCardTransitions = transitions {
         fade(AlertCardElements.CardExpand)
     }
     from(AlertCardScenes.Compact, to = AlertCardScenes.Collapsed) {
-        spec = alertCardSpatialSpec()
+        spec = alertCardSpatialSpec(animatorsEnabled)
         sharedElement(AlertCardElements.AppIcon)
         fade(AlertCardElements.CompactLabel)
         fade(AlertCardElements.CompactExpand)
@@ -165,7 +167,7 @@ private val alertCardTransitions = transitions {
         fade(AlertCardElements.CardExpand)
     }
     from(AlertCardScenes.Collapsed, to = AlertCardScenes.Expanded) {
-        spec = alertCardSpatialSpec()
+        spec = alertCardSpatialSpec(animatorsEnabled)
         sharedElement(AlertCardElements.AppIcon)
         sharedElement(AlertCardElements.Avatar)
         sharedElement(AlertCardElements.SenderName)
@@ -215,6 +217,7 @@ fun NotificationAlertCard(
     // role (chipAccentColorFor) is a pale fill and would be near-invisible as text on the card.
     val tone = toneFor(notification)
     val accent = tone.tint
+    val onAccent = tone.onTint
     var showReply by remember(notification.sbn.key) { mutableStateOf(false) }
     var gesturePressed by remember { mutableStateOf(false) }
     var replyFocused by remember(notification.sbn.key) { mutableStateOf(false) }
@@ -233,22 +236,31 @@ fun NotificationAlertCard(
 
     val initialScene = if (initiallyCompact && !isCall) AlertCardScenes.Compact
         else AlertCardScenes.Expanded
+    val animatorsEnabled = ValueAnimator.areAnimatorsEnabled()
+    val cardTransitions = remember(animatorsEnabled) {
+        buildAlertCardTransitions(animatorsEnabled)
+    }
     val stlState = rememberMutableSceneTransitionLayoutState(
         initialScene = initialScene,
-        transitions = alertCardTransitions,
+        transitions = cardTransitions,
     )
 
     DisposableEffect(Unit) {
-        onDispose { interactor.onNotificationAlertInteractionEnd() }
+        onDispose {
+            currentInteractor.onFocusableRequested?.invoke(false)
+            currentInteractor.onAlertReplyActiveChanged(false)
+            currentInteractor.onNotificationAlertInteractionEnd()
+        }
     }
 
     MagneticSwipeToDismiss(
         onDismiss = {
-            if (showReply) interactor.onFocusableRequested?.invoke(false)
+            if (showReply) currentInteractor.onFocusableRequested?.invoke(false)
             onDismiss()
         },
         modifier = modifier,
         allowUpDismiss = true,
+        resetKey = "${notification.sbn.key}:${notification.sbn.postTime}",
     ) {
         Column(
             modifier = Modifier.fillMaxWidth()
@@ -277,12 +289,13 @@ fun NotificationAlertCard(
                     CardScene(
                         notification = notification,
                         accent = accent,
+                        onAccent = onAccent,
                         expanded = false,
                         isCall = isCall,
                         initiallyCompact = initiallyCompact,
                         hasExpandableContent = hasExpandableContent,
                         hasTitleAndBody = hasTitleAndBody,
-                        showReply = showReply,
+                        showReply = false,
                         interactor = interactor,
                         onDismiss = onDismiss,
                         onExpandToggle = {
@@ -291,7 +304,10 @@ fun NotificationAlertCard(
                         onCollapseToCompact = {
                             stlState.setTargetScene(AlertCardScenes.Compact, scope)
                         },
-                        onShowReply = { showReply = true },
+                        onShowReply = {
+                            showReply = true
+                            stlState.setTargetScene(AlertCardScenes.Expanded, scope)
+                        },
                         onSentReply = { showReply = false; onDismiss() },
                         onReplyFocusChange = { replyFocused = it },
                     )
@@ -300,6 +316,7 @@ fun NotificationAlertCard(
                     CardScene(
                         notification = notification,
                         accent = accent,
+                        onAccent = onAccent,
                         expanded = true,
                         isCall = isCall,
                         initiallyCompact = initiallyCompact,
@@ -371,6 +388,7 @@ private fun ContentScope.CompactScene(
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
                 val preview = notification.text ?: notification.title ?: ""
                 if (preview.isNotEmpty() && preview != label) {
@@ -401,6 +419,7 @@ private fun ContentScope.CompactScene(
 private fun ContentScope.CardScene(
     notification: IslandEvent.Notification,
     accent: Color,
+    onAccent: Color,
     expanded: Boolean,
     isCall: Boolean,
     initiallyCompact: Boolean,
@@ -571,6 +590,7 @@ private fun ContentScope.CardScene(
                 AlertActions(
                     notification = notification,
                     accent = accent,
+                    onAccent = onAccent,
                     maxButtons = if (expanded) MAX_EXPANDED_ACTIONS else MAX_COLLAPSED_ACTIONS,
                     onDismiss = onDismiss,
                     onReplyClick = onShowReply,
@@ -582,6 +602,7 @@ private fun ContentScope.CardScene(
             ReplyField(
                 reply = notification.replyAction!!,
                 accent = accent,
+                onAccent = onAccent,
                 interactor = interactor,
                 onSent = onSentReply,
                 onFocusChange = onReplyFocusChange,
@@ -630,6 +651,7 @@ private fun NotifAvatar(
 private fun AlertActions(
     notification: IslandEvent.Notification,
     accent: Color,
+    onAccent: Color,
     maxButtons: Int,
     onDismiss: () -> Unit,
     onReplyClick: () -> Unit,
@@ -647,7 +669,7 @@ private fun AlertActions(
             AlertActionPill(
                 label = reply.label.toString(),
                 icon = Icons.AutoMirrored.Filled.Reply,
-                contentColor = IslandTone.ACCENT.onTint,
+                contentColor = onAccent,
                 backgroundColor = accent,
                 modifier = Modifier.weight(1f),
                 onClick = onReplyClick,
@@ -693,9 +715,14 @@ private fun AlertActionPill(
     icon: ImageVector? = null,
     onClick: () -> Unit,
 ) {
-    Surface(onClick = onClick, shape = ShapeChip, color = backgroundColor, modifier = modifier) {
+    Surface(
+        onClick = onClick,
+        shape = ShapeChip,
+        color = backgroundColor,
+        modifier = modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+    ) {
         Row(
-            modifier = Modifier.height(SizeActionHeight).padding(horizontal = SpaceLg),
+            modifier = Modifier.heightIn(min = SizeActionHeight).padding(horizontal = SpaceLg, vertical = SpaceXs),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(SpaceSm, Alignment.CenterHorizontally),
         ) {
@@ -764,7 +791,9 @@ private fun CallActions(
                 }
             }
             endAction?.let { action ->
-                val drawable = action.action.getIcon()?.loadDrawable(context)
+                val drawable = remember(action.action, context) {
+                    runCatching { action.action.getIcon()?.loadDrawable(context) }.getOrNull()
+                }
                 if (drawable != null) {
                     DrawableActionCircle(drawable, declineBg, declineFg) {
                         try { action.action.actionIntent?.sendWithBal(context) }
@@ -900,6 +929,7 @@ private fun DrawableActionCircle(
 private fun ReplyField(
     reply: IslandEvent.ReplyAction,
     accent: Color,
+    onAccent: Color,
     interactor: IslandActions,
     onSent: () -> Unit,
     onFocusChange: (Boolean) -> Unit,
@@ -911,14 +941,15 @@ private fun ReplyField(
     val currentInteractor by rememberUpdatedState(interactor)
 
     LaunchedEffect(Unit) {
-        interactor.onAlertReplyActiveChanged(true)
-        interactor.onFocusableRequested?.invoke(true)
-        focusRequester.requestFocus()
+        currentInteractor.onAlertReplyActiveChanged(true)
+        currentInteractor.onFocusableRequested?.invoke(true)
+        runCatching { focusRequester.requestFocus() }
     }
 
     DisposableEffect(Unit) {
         onDispose {
             currentOnFocusChange(false)
+            currentInteractor.onFocusableRequested?.invoke(false)
             currentInteractor.onAlertReplyActiveChanged(false)
         }
     }
@@ -926,9 +957,9 @@ private fun ReplyField(
     Row(
         modifier = Modifier.fillMaxWidth()
             .padding(horizontal = SpaceLg, vertical = SpaceMd)
-            .height(40.dp)
+            .heightIn(min = 48.dp)
             .clip(ShapeChip)
-            .background(DarkCard.copy(alpha = AlphaGlass)),
+            .background(InputWellBg),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BasicTextField(
@@ -986,7 +1017,7 @@ private fun ReplyField(
                         .background(accent, CircleShape)
                         .indication(sendInteraction, LocalIndication.current),
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, null, tint = IslandTone.ACCENT.onTint, modifier = Modifier.size(14.dp))
+                    Icon(Icons.AutoMirrored.Filled.Send, null, tint = onAccent, modifier = Modifier.size(14.dp))
                 }
             }
             Spacer(Modifier.width(SpaceXs))

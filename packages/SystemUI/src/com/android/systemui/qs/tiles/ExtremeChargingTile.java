@@ -197,4 +197,10 @@ public class ExtremeChargingTile extends QSTileImpl<BooleanState>
         mBodegaEligibleSetting.setListening(listening);
         mBodegaSupportedSetting.setListening(listening);
     }
+
+    @Override
+    protected void handleDestroy() {
+        handleSetListening(false);
+        super.handleDestroy();
+    }
 }

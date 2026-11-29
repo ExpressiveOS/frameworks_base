@@ -102,7 +102,9 @@ public class DemoModeFragment extends SettingsBasePreferenceFragment
 
     @Override
     public void onDestroy() {
-        mDemoModeTracker.stopTracking();
+        if (mDemoModeTracker != null) {
+            mDemoModeTracker.stopTracking();
+        }
         super.onDestroy();
     }
 

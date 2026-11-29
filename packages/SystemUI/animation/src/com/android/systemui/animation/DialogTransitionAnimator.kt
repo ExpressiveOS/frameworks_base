@@ -996,6 +996,8 @@ class AnimatedDialog(
                  */
                 startController?.onExitAnimationCancelled()
             }
+            blurUtils.applyBlur(decorView.viewRootImpl, 0, false)
+            blurUtils.endEarlyWakeup()
             onAnimationFinished(false /* instantDismiss */)
             onDialogDismissed(this@AnimatedDialog)
             return
@@ -1033,6 +1035,7 @@ class AnimatedDialog(
                      */
                     startController?.stopDrawingInOverlay()
                 }
+                blurUtils.endEarlyWakeup()
                 synchronizeNextDraw(endController) {
                     onAnimationFinished(true /* instantDismiss */)
                     onDialogDismissed(this@AnimatedDialog)
@@ -1084,6 +1087,7 @@ class AnimatedDialog(
                 }
 
                 override fun onTransitionAnimationStart(isExpandingFullyAbove: Boolean) {
+                    blurUtils.refreshBlurSupported()
                     // During launch, onLaunchAnimationStart will be used to remove the temporary
                     // touch surface ghost so it is important to call this before calling
                     // onLaunchAnimationStart on the controller (which will create its own ghost).
@@ -1094,6 +1098,7 @@ class AnimatedDialog(
                 }
 
                 override fun onTransitionAnimationEnd(isExpandingFullyAbove: Boolean) {
+                    blurUtils.endEarlyWakeup()
                     val onEnd = {
                         startController.onTransitionAnimationEnd(isExpandingFullyAbove)
                         endController.onTransitionAnimationEnd(isExpandingFullyAbove)

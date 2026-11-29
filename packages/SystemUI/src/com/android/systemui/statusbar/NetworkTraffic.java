@@ -18,7 +18,10 @@ package com.android.systemui.statusbar;
 
 import static com.android.systemui.statusbar.StatusBarIconView.STATE_ICON;
 
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.Typeface;
@@ -31,6 +34,7 @@ import android.net.NetworkRequest;
 import android.net.TrafficStats;
 import android.os.Handler;
 import android.os.Message;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.Spanned;
@@ -50,6 +54,7 @@ import com.android.systemui.Dependency;
 import com.android.systemui.res.R;
 import com.android.systemui.plugins.DarkIconDispatcher;
 import com.android.systemui.plugins.DarkIconDispatcher.DarkReceiver;
+import com.android.systemui.plugins.statusbar.StatusBarStateController;
 import com.android.systemui.statusbar.StatusIconDisplayable;
 
 import com.android.systemui.tuner.TunerService;
@@ -111,13 +116,53 @@ public class NetworkTraffic extends TextView implements TunerService.Tunable,
     private int mTint = Color.WHITE;
 
     private Drawable mDrawable;
+    private int mDrawableResId = 0;
 
     private int mRefreshInterval = 2;
 
     private boolean mAttached;
+    private boolean mScreenOn = true;
+    private boolean mDozing = false;
+    private boolean mCallbacksRegistered = false;
     private boolean mHideArrows;
 
     private boolean mVisible = true;
+
+    private final BroadcastReceiver mScreenReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null) return;
+            String action = intent.getAction();
+            if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                mScreenOn = false;
+                clearHandlerCallbacks();
+                mIsActive = false;
+                updateVisibility();
+            } else if (Intent.ACTION_SCREEN_ON.equals(action)) {
+                mScreenOn = true;
+                mLastUpdateTime = 0;
+                updateViews();
+            }
+        }
+    };
+
+    private final StatusBarStateController.StateListener mStatusBarStateListener =
+            new StatusBarStateController.StateListener() {
+                @Override
+                public void onDozingChanged(boolean isDozing) {
+                    if (mDozing != isDozing) {
+                        mDozing = isDozing;
+                        if (mDozing) {
+                            clearHandlerCallbacks();
+                            mIsActive = false;
+                            updateVisibility();
+                        } else {
+                            mLastUpdateTime = 0;
+                            updateViews();
+                        }
+                    }
+                }
+            };
 
     private ConnectivityManager mConnectivityManager;
     private final Handler mTrafficHandler;
@@ -238,6 +283,12 @@ public class NetworkTraffic extends TextView implements TunerService.Tunable,
                         mMode == MODE_DOWNSTREAM_ONLY || mMode == MODE_UPSTREAM_AND_DOWNSTREAM;
                 final boolean aboveThreshold = (showUpstream && mTxBytes > mAutoHideThreshold)
                         || (showDownstream && mRxBytes > mAutoHideThreshold);
+                if (!canPoll()) {
+                    clearHandlerCallbacks();
+                    mIsActive = false;
+                    updateVisibility();
+                    return;
+                }
                 mIsActive = mAttached
                         && mHasValidatedInternet
                         && (!mAutoHide || aboveThreshold);
@@ -282,9 +333,9 @@ public class NetworkTraffic extends TextView implements TunerService.Tunable,
                 }
 
                 // Schedule periodic refresh
-                if (mEnabled && mAttached) {
+                if (canPoll()) {
                     mTrafficHandler.sendEmptyMessageDelayed(MESSAGE_TYPE_PERIODIC_REFRESH,
-                            mRefreshInterval * 1000);
+                            Math.max(1, mRefreshInterval) * 1000L);
                 }
             }
 
@@ -374,7 +425,9 @@ public class NetworkTraffic extends TextView implements TunerService.Tunable,
     }
 
     @Override
-    public void setStaticDrawableColor(int color) {}
+    public void setStaticDrawableColor(int color) {
+        setTextColor(color);
+    }
 
     @Override
     public void setDecorColor(int color) {
@@ -442,8 +495,59 @@ public class NetworkTraffic extends TextView implements TunerService.Tunable,
                 }
             };
 
+    private boolean canPoll() {
+        return mEnabled && mAttached && mScreenOn && !mDozing;
+    }
+
+    private void updateActiveCallbacks() {
+        boolean shouldRegister = mAttached && mEnabled;
+        if (shouldRegister && !mCallbacksRegistered) {
+            PowerManager pm = mContext.getSystemService(PowerManager.class);
+            mScreenOn = pm == null || pm.isInteractive();
+            StatusBarStateController sbsc = Dependency.get(StatusBarStateController.class);
+            mDozing = sbsc != null && sbsc.isDozing();
+            if (sbsc != null) {
+                sbsc.addCallback(mStatusBarStateListener);
+            }
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(Intent.ACTION_SCREEN_OFF);
+            filter.addAction(Intent.ACTION_SCREEN_ON);
+            mContext.registerReceiver(mScreenReceiver, filter);
+            if (mConnectivityManager != null) {
+                mHasValidatedInternet =
+                        hasValidatedInternet(mConnectivityManager.getActiveNetwork());
+                mConnectivityManager.registerNetworkCallback(mRequest, mNetworkCallback);
+                mConnectivityManager.registerDefaultNetworkCallback(mDefaultNetworkCallback);
+            }
+            mCallbacksRegistered = true;
+        } else if (!shouldRegister && mCallbacksRegistered) {
+            mCallbacksRegistered = false;
+            StatusBarStateController sbsc = Dependency.get(StatusBarStateController.class);
+            if (sbsc != null) {
+                sbsc.removeCallback(mStatusBarStateListener);
+            }
+            try {
+                mContext.unregisterReceiver(mScreenReceiver);
+            } catch (IllegalArgumentException ignored) {
+            }
+            if (mConnectivityManager != null) {
+                try {
+                    mConnectivityManager.unregisterNetworkCallback(mDefaultNetworkCallback);
+                } catch (IllegalArgumentException ignored) {
+                }
+                try {
+                    mConnectivityManager.unregisterNetworkCallback(mNetworkCallback);
+                } catch (IllegalArgumentException ignored) {
+                }
+            }
+            mLinkPropertiesMap.clear();
+            mNetworksChanged = true;
+            mLastUpdateTime = 0;
+        }
+    }
+
     private boolean hasValidatedInternet(Network network) {
-        if (network == null) return false;
+        if (network == null || mConnectivityManager == null) return false;
         NetworkCapabilities caps = mConnectivityManager.getNetworkCapabilities(network);
         return caps != null
                 && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
@@ -488,10 +592,7 @@ public class NetworkTraffic extends TextView implements TunerService.Tunable,
             tunerService.addTunable(this, NETWORK_TRAFFIC_REFRESH_INTERVAL);
             tunerService.addTunable(this, NETWORK_TRAFFIC_HIDEARROW);
 
-            mHasValidatedInternet = hasValidatedInternet(mConnectivityManager.getActiveNetwork());
-            mConnectivityManager.registerNetworkCallback(mRequest, mNetworkCallback);
-            mConnectivityManager.registerDefaultNetworkCallback(mDefaultNetworkCallback);
-
+            updateActiveCallbacks();
             Dependency.get(DarkIconDispatcher.class).addDarkReceiver(this);
 
             updateViews();
@@ -502,14 +603,14 @@ public class NetworkTraffic extends TextView implements TunerService.Tunable,
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
         if (mAttached) {
+            mAttached = false;
             clearHandlerCallbacks();
-            mConnectivityManager.unregisterNetworkCallback(mDefaultNetworkCallback);
-            mConnectivityManager.unregisterNetworkCallback(mNetworkCallback);
+            updateActiveCallbacks();
             Dependency.get(DarkIconDispatcher.class).removeDarkReceiver(this);
             Dependency.get(TunerService.class).removeTunable(this);
             mDrawable = null;
+            mDrawableResId = 0;
             setCompoundDrawables(null, null, null, null);
-            mAttached = false;
         }
     }
 
@@ -534,17 +635,18 @@ public class NetworkTraffic extends TextView implements TunerService.Tunable,
     }
 
     private void setFixedWidth() {
-        int requiredWidth = 0;
+        int requiredMinWidth = 0;
         if (mVisible && !mHideArrows) {
-            requiredWidth = (int) (30 * getResources().getDisplayMetrics().density);
+            requiredMinWidth = (int) (30 * getResources().getDisplayMetrics().density);
         } else if (mVisible) {
-            requiredWidth = (int) (18 * getResources().getDisplayMetrics().density);
+            requiredMinWidth = (int) (18 * getResources().getDisplayMetrics().density);
         }
-        if (requiredWidth == mCurrentWidth) return;
+        if (requiredMinWidth == mCurrentWidth) return;
+        mCurrentWidth = requiredMinWidth;
+        setMinWidth(requiredMinWidth);
         ViewGroup.LayoutParams lp = getLayoutParams();
-        if (lp != null) {
-            mCurrentWidth = requiredWidth;
-            lp.width = requiredWidth;
+        if (lp != null && lp.width != ViewGroup.LayoutParams.WRAP_CONTENT) {
+            lp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
             setLayoutParams(lp);
         }
     }
@@ -569,6 +671,7 @@ public class NetworkTraffic extends TextView implements TunerService.Tunable,
                     setElegantTextHeight(false);
                     setIncludeFontPadding(false);
                 }
+                updateActiveCallbacks();
                 updateViews();
                 break;
             case NETWORK_TRAFFIC_MODE:
@@ -594,8 +697,8 @@ public class NetworkTraffic extends TextView implements TunerService.Tunable,
                 updateViews();
                 break;
             case NETWORK_TRAFFIC_REFRESH_INTERVAL:
-                mRefreshInterval =
-                        TunerService.parseInteger(newValue, 2);
+                mRefreshInterval = Math.max(1,
+                        TunerService.parseInteger(newValue, 2));
                 updateViews();
                 break;
             case NETWORK_TRAFFIC_HIDEARROW:
@@ -610,9 +713,13 @@ public class NetworkTraffic extends TextView implements TunerService.Tunable,
     }
 
     private void updateViews() {
-        if (mEnabled) {
+        if (canPoll()) {
             mTrafficHandler.removeMessages(MESSAGE_TYPE_UPDATE_VIEW);
             mTrafficHandler.sendEmptyMessageDelayed(MESSAGE_TYPE_UPDATE_VIEW, 1000);
+        } else {
+            clearHandlerCallbacks();
+            mIsActive = false;
+            updateVisibility();
         }
     }
 
@@ -635,15 +742,21 @@ public class NetworkTraffic extends TextView implements TunerService.Tunable,
         } else {
             drawableResId = 0;
         }
-        final Drawable drawable = mHideArrows ? null
+        if (drawableResId == mDrawableResId && (drawableResId == 0 || mDrawable != null)) {
+            if (mDrawable != null) {
+                DrawableCompat.setTint(mDrawable, mTint);
+            }
+            return;
+        }
+        final Drawable raw = (mHideArrows || drawableResId == 0) ? null
             : ResourcesCompat.getDrawable(getResources(), drawableResId, getContext().getTheme());
+        final Drawable drawable = raw != null ? raw.mutate() : null;
         if (drawable != null) {
             DrawableCompat.setTint(drawable, mTint);
         }
-        if (mDrawable != drawable) {
-            mDrawable = drawable;
-            setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, mDrawable, null);
-        }
+        mDrawableResId = drawableResId;
+        mDrawable = drawable;
+        setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, mDrawable, null);
     }
 
     private static class LinkPropertiesHolder {

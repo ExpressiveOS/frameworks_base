@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -16,7 +18,6 @@ import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -31,6 +32,7 @@ import com.android.systemui.axdynamicbar.shared.*
 import com.android.systemui.res.R
 import java.util.Date
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AlarmExpanded(event: IslandEvent.Alarm, interactor: IslandActions) {
     val tint = IslandTone.ATTENTION.tint
@@ -49,9 +51,9 @@ internal fun AlarmExpanded(event: IslandEvent.Alarm, interactor: IslandActions) 
                 overflow = TextOverflow.Ellipsis,
             )
             // Ringing chip and trigger time share the caption line instead of each taking a row.
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(SpaceMd),
+                verticalArrangement = Arrangement.spacedBy(SpaceXs),
             ) {
                 if (event.isRinging) {
                     StatusChip(stringResource(R.string.ax_dynamic_bar_ringing), tint)
@@ -107,17 +109,12 @@ internal fun RowScope.CompactAlarmRow(
     }
     if (event.isRinging) {
         Spacer(Modifier.width(SpaceMd))
-        Surface(
+        ActionChip(
+            label = stringResource(R.string.ax_dynamic_bar_dismiss),
+            color = tint,
+            bg = tint.copy(alpha = AlphaIconBg),
+            compact = true,
             onClick = { interactor.dismissEvent(event) },
-            shape = ShapeChip,
-            color = tint.copy(alpha = AlphaIconBg),
-        ) {
-            Text(
-                stringResource(R.string.ax_dynamic_bar_dismiss),
-                color = tint,
-                style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.padding(horizontal = SpaceLg, vertical = SpaceSm),
-            )
-        }
+        )
     }
 }

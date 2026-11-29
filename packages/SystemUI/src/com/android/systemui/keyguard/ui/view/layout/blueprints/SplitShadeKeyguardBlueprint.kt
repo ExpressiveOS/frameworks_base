@@ -38,6 +38,7 @@ import com.android.systemui.keyguard.ui.view.layout.sections.KeyguardClockStyleS
 import com.android.systemui.keyguard.ui.view.layout.sections.AODStyleSection
 import com.android.systemui.keyguard.ui.view.layout.sections.KeyguardSliceViewSection
 import com.android.systemui.keyguard.ui.view.layout.sections.KeyguardWeatherViewSection
+import com.android.systemui.keyguard.ui.view.layout.sections.KeyguardWidgetViewSection
 import com.android.systemui.keyguard.ui.view.layout.sections.SmartspaceSection
 import com.android.systemui.keyguard.ui.view.layout.sections.SplitShadeGuidelines
 import com.android.systemui.keyguard.ui.view.layout.sections.SplitShadeMediaSection
@@ -75,6 +76,7 @@ constructor(
     aodBurnInSection: AodBurnInSection,
     clockSection: ClockSection,
     keyguardSliceViewSection: KeyguardSliceViewSection,
+    keyguardWidgetViewSection: KeyguardWidgetViewSection,
     smartspaceSection: SmartspaceSection,
     infoWidgetsSection: InfoWidgetsSection,
     keyguardClockStyleSection: KeyguardClockStyleSection,
@@ -106,6 +108,7 @@ constructor(
             clockSection,
             keyguardWeatherViewSection,
             keyguardSliceViewSection,
+            keyguardWidgetViewSection,
             infoWidgetsSection,
             keyguardClockStyleSection,
             aodStyleSection,

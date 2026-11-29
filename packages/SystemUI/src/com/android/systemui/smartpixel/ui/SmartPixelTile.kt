@@ -36,6 +36,7 @@ import com.android.systemui.plugins.FalsingManager
 import com.android.systemui.plugins.qs.QSTile.BooleanState
 import com.android.systemui.plugins.statusbar.StatusBarStateController
 import com.android.systemui.qs.QSHost
+import com.android.systemui.qs.UserSettingObserver
 import com.android.systemui.qs.QsEventLogger
 import com.android.systemui.qs.logging.QSLogger
 import com.android.systemui.qs.tileimpl.QSTileImpl
@@ -69,6 +70,28 @@ class SmartPixelTile @Inject constructor(
     companion object {
         const val TILE_SPEC = "smart_pixels"
         private const val INTERACTION_JANK_TAG = "smart_pixels"
+    }
+
+    private val settingObserver = object : UserSettingObserver(
+        secureSettings,
+        mHandler,
+        SmartPixelSettings.KEY_ENABLED,
+        host.userId,
+        0,
+    ) {
+        override fun handleValueChanged(value: Int, observedChange: Boolean) {
+            handleRefreshState(value == 1)
+        }
+    }
+
+    override fun handleSetListening(listening: Boolean) {
+        super.handleSetListening(listening)
+        settingObserver.isListening = listening
+    }
+
+    override fun handleUserSwitch(newUserId: Int) {
+        settingObserver.setUserId(newUserId)
+        handleRefreshState(settingObserver.value == 1)
     }
 
     override fun newTileState(): BooleanState {

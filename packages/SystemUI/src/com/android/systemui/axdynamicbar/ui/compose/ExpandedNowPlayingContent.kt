@@ -17,7 +17,11 @@
 package com.android.systemui.axdynamicbar.ui.compose
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
@@ -37,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import com.android.systemui.axdynamicbar.model.IslandEvent
 import com.android.systemui.axdynamicbar.shared.*
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun NowPlayingExpanded(event: IslandEvent.NowPlaying, interactor: IslandActions) {
     val context = LocalContext.current
@@ -59,6 +64,17 @@ internal fun NowPlayingExpanded(event: IslandEvent.NowPlaying, interactor: Islan
         }
     }
 
+    val tapAction = event.tapAction
+    Box(
+        modifier = if (tapAction != null) {
+            Modifier.fillMaxWidth().clickable {
+                tapAction.sendWithBal(context)
+                interactor.collapseIsland()
+            }
+        } else {
+            Modifier.fillMaxWidth()
+        }
+    ) {
     ExpandedCardLayout(
         accentColor = tint,
         iconSize = if (event.albumArt != null) SizeCompactIcon else SizeIconBadge,
@@ -102,11 +118,13 @@ internal fun NowPlayingExpanded(event: IslandEvent.NowPlaying, interactor: Islan
         } else null,
         actions = if (!inline && event.actions.isNotEmpty()) {
             {
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(SpaceSm),
+                    verticalArrangement = Arrangement.spacedBy(SpaceXs),
                 ) { actionButtons() }
             }
         } else null,
     )
+    }
 }

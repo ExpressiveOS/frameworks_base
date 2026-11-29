@@ -130,10 +130,7 @@ class PulseView @JvmOverloads constructor(
         currentAnimator?.cancel()
         currentAnimator = null
         visibilityAnimator?.cancel()
-        engine?.stop()
-        if (ownsRenderer) {
-            renderer?.cleanup()
-        }
+        engine?.pause()
     }
 
     override fun onDraw(canvas: Canvas) {

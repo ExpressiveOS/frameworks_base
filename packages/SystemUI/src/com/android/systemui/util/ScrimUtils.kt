@@ -187,7 +187,7 @@ class ScrimUtils private constructor(context: Context?) {
         if (mExpandedFraction == null ||
             ((fraction == 0.0f || fraction == 1.0f) && mExpandedFraction != fraction)) {
             mExpandedFraction = fraction
-            listeners.notifyOnBackground { it.onExpandedFractionChanged(fraction) }
+            listeners.notifyOnMain { it.onExpandedFractionChanged(fraction) }
         }
     }
 

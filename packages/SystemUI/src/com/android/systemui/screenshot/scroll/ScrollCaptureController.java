@@ -155,14 +155,15 @@ public class ScrollCaptureController {
     }
 
     public static class BitmapScreenshot extends LongScreenshot {
-        private final BitmapDrawable mBitmapDrawable;
-        private final Bitmap mBitmap;
+        @Nullable private BitmapDrawable mBitmapDrawable;
+        @Nullable private Bitmap mBitmap;
 
         public BitmapScreenshot(Context context, Bitmap bitmap) {
             super(null, null);
 
             mBitmap = bitmap;
-            mBitmapDrawable = new BitmapDrawable(context.getResources(), bitmap);
+            mBitmapDrawable = bitmap != null
+                    ? new BitmapDrawable(context.getResources(), bitmap) : null;
         }
 
         @Override
@@ -178,6 +179,8 @@ public class ScrollCaptureController {
 
         @Override
         public void release() {
+            mBitmapDrawable = null;
+            mBitmap = null;
         }
 
         @Override
@@ -197,12 +200,12 @@ public class ScrollCaptureController {
 
         @Override
         public int getWidth() {
-            return mBitmap.getWidth();
+            return mBitmap != null ? mBitmap.getWidth() : 0;
         }
 
         @Override
         public int getHeight() {
-            return mBitmap.getHeight();
+            return mBitmap != null ? mBitmap.getHeight() : 0;
         }
 
         @Override
@@ -317,7 +320,7 @@ public class ScrollCaptureController {
                     mCaptureCompleter.setException(e);
                 }
             }
-        }, mContext.getMainExecutor());
+        }, mBgExecutor);
     }
 
     private void onCaptureResult(CaptureResult result) {

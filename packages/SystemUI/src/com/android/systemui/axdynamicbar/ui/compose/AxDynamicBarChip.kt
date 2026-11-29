@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -81,6 +82,7 @@ import com.android.systemui.axdynamicbar.shared.AlphaIconBg
 import com.android.systemui.axdynamicbar.shared.AlphaSecondary
 import com.android.systemui.axdynamicbar.shared.AlphaTertiary
 import com.android.systemui.axdynamicbar.shared.ChipHighlightWidth
+import com.android.systemui.axdynamicbar.shared.LocalAxAnimationsAllowed
 import com.android.systemui.axdynamicbar.shared.islandBlur
 import com.android.systemui.axdynamicbar.shared.PillPrimary
 import com.android.systemui.axdynamicbar.shared.ShapeXl
@@ -119,6 +121,7 @@ fun AxDynamicBarChip(
     val isOnKeyguard by viewModel.isOnKeyguard.collectAsStateWithLifecycle()
     val keyguardCarrier by viewModel.keyguardCarrierText.collectAsStateWithLifecycle()
     val chipStyle by viewModel.chipStyle.collectAsStateWithLifecycle()
+    val vmAnimationsAllowed by viewModel.animationsAllowed.collectAsStateWithLifecycle()
 
     var toggleCount by remember { mutableIntStateOf(0) }
     
@@ -135,6 +138,7 @@ fun AxDynamicBarChip(
     val motionScheme = MaterialTheme.motionScheme
     val view = LocalView.current
     val animatorsEnabled = ValueAnimator.areAnimatorsEnabled()
+    val allowContinuousAnimations = vmAnimationsAllowed && animatorsEnabled
 
     AnimatedVisibility(
         visible = state != null && (ignoreKeyguard || !isOnKeyguard),
@@ -226,6 +230,7 @@ fun AxDynamicBarChip(
             label = "chip_blur_visibility",
         ) { if (it == EnterExitState.Visible) 1f else 0f }
 
+        CompositionLocalProvider(LocalAxAnimationsAllowed provides allowContinuousAnimations) {
         state?.let { chipState ->
             val displayEvent = chipState.notificationAlert ?: chipState.event
             val isAlert = chipState.notificationAlert != null
@@ -237,7 +242,7 @@ fun AxDynamicBarChip(
             ) { expandable ->
                 currentExpandable = expandable
                 AnimatedContent(
-                    targetState = chipDisplayKey(displayEvent, isAlert),
+                    targetState = ChipRenderState(displayEvent, isAlert, chipState.eventCount),
                     transitionSpec = {
                         if (ValueAnimator.areAnimatorsEnabled()) {
                             ((
@@ -259,14 +264,17 @@ fun AxDynamicBarChip(
                                 .using(sizeTransform = null)
                         }
                     },
+                    contentKey = { chipDisplayKey(it.event, it.isAlert) },
                     label = "chip_event",
-                ) {
+                ) { renderState ->
                     val contentAnimatorsEnabled = ValueAnimator.areAnimatorsEnabled()
                     val contentBlurAlpha by transition.animateFloat(
                         transitionSpec = { if (ValueAnimator.areAnimatorsEnabled()) motionScheme.fastEffectsSpec() else snap() },
                         label = "chip_blur_content",
                     ) { if (it == EnterExitState.Visible) 1f else 0f }
-                    val event = displayEvent
+                    val event = renderState.event
+                    val isAlert = renderState.isAlert
+                    val eventCount = renderState.eventCount
                     val accent by animateColorAsState(
                         chipAccentColorFor(event),
                         if (contentAnimatorsEnabled) motionScheme.fastEffectsSpec() else snap(),
@@ -376,15 +384,22 @@ fun AxDynamicBarChip(
                         if (isAlert && event is IslandEvent.Notification) {
                             val notif = event
                             AnimatedContent(
-                                targetState = notif.sbn.key,
+                                targetState = notif,
                                 transitionSpec = {
-                                    (fadeIn(motionScheme.defaultEffectsSpec()) togetherWith fadeOut(motionScheme.fastEffectsSpec()))
-                                        .using(sizeTransform = null)
+                                    if (ValueAnimator.areAnimatorsEnabled()) {
+                                        (fadeIn(motionScheme.defaultEffectsSpec()) togetherWith fadeOut(motionScheme.fastEffectsSpec()))
+                                            .using(sizeTransform = null)
+                                    } else {
+                                        (EnterTransition.None togetherWith ExitTransition.None)
+                                            .using(sizeTransform = null)
+                                    }
                                 },
+                                contentKey = { it.sbn.key },
                                 label = "alert_content",
-                            ) {
+                            ) { targetNotif ->
+                                val marqueeAllowed = LocalAxAnimationsAllowed.current
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    notif.appIcon?.let { icon ->
+                                    targetNotif.appIcon?.let { icon ->
                                         Image(
                                             bitmap = icon.toScaledBitmap(16.dp),
                                             contentDescription = null,
@@ -396,12 +411,14 @@ fun AxDynamicBarChip(
                                         Spacer(Modifier.width(SpaceXs))
                                     }
                                     Text(
-                                        text = notif.appName ?: "",
+                                        text = targetNotif.appName ?: "",
                                         style = PillPrimary,
                                         color = contentColor,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.widthIn(max = chipTextMaxWidth).basicMarquee(iterations = 1),
+                                        modifier = Modifier
+                                            .widthIn(max = chipTextMaxWidth)
+                                            .then(if (marqueeAllowed) Modifier.basicMarquee(iterations = 1) else Modifier),
                                     )
                                 }
                             }
@@ -420,34 +437,46 @@ fun AxDynamicBarChip(
                             StatusBarSportsTeamBadge(sport.team2Name, sport.team2Icon, contentColor)
                         } else {
                             AnimatedContent(
-                                targetState = chipIconKey(event),
+                                targetState = event,
                                 transitionSpec = {
-                                    (fadeIn(motionScheme.defaultEffectsSpec()) togetherWith
-                                        fadeOut(motionScheme.fastEffectsSpec()))
-                                        .using(sizeTransform = null)
+                                    if (ValueAnimator.areAnimatorsEnabled()) {
+                                        (fadeIn(motionScheme.defaultEffectsSpec()) togetherWith
+                                            fadeOut(motionScheme.fastEffectsSpec()))
+                                            .using(sizeTransform = null)
+                                    } else {
+                                        (EnterTransition.None togetherWith ExitTransition.None)
+                                            .using(sizeTransform = null)
+                                    }
                                 },
+                                contentKey = { chipIconKey(it) },
                                 label = "chip_icon",
-                            ) {
-                                PillEventIcon(event, tint = contentColor, animated = false)
+                            ) { targetEvent ->
+                                PillEventIcon(targetEvent, tint = contentColor, animated = false)
                             }
                             Spacer(Modifier.width(SpaceXs))
                             AnimatedContent(
-                                targetState = textKeyFor(event),
+                                targetState = event,
                                 transitionSpec = {
-                                    (fadeIn(motionScheme.defaultEffectsSpec()) togetherWith
-                                        fadeOut(motionScheme.fastEffectsSpec()))
-                                        .using(sizeTransform = null)
+                                    if (ValueAnimator.areAnimatorsEnabled()) {
+                                        (fadeIn(motionScheme.defaultEffectsSpec()) togetherWith
+                                            fadeOut(motionScheme.fastEffectsSpec()))
+                                            .using(sizeTransform = null)
+                                    } else {
+                                        (EnterTransition.None togetherWith ExitTransition.None)
+                                            .using(sizeTransform = null)
+                                    }
                                 },
+                                contentKey = { textKeyFor(it) },
                                 label = "chip_text",
                                 modifier = Modifier.weight(1f, fill = false).widthIn(max = chipTextMaxWidth),
-                            ) {
+                            ) { targetEvent ->
                                 PillEventText(
-                                    event,
+                                    targetEvent,
                                     Modifier.widthIn(max = chipTextMaxWidth),
                                     overrideColor = contentColor,
                                 )
                             }
-                            if (chipState.eventCount > 1) {
+                            if (eventCount > 1) {
                                 Spacer(Modifier.width(SpaceXs))
                                 Box(
                                     contentAlignment = Alignment.Center,
@@ -461,7 +490,7 @@ fun AxDynamicBarChip(
                                         .padding(horizontal = 3.dp),
                                 ) {
                                     Text(
-                                        text = "${chipState.eventCount}",
+                                        text = "$eventCount",
                                         style = TsBadge,
                                         color = contentColor,
                                         maxLines = 1,
@@ -475,6 +504,7 @@ fun AxDynamicBarChip(
                 }
             }
             }
+        }
         }
     }
 }
@@ -504,6 +534,12 @@ private fun StatusBarSportsTeamBadge(name: String, icon: Drawable?, contentColor
     }
 }
 
+
+private data class ChipRenderState(
+    val event: IslandEvent,
+    val isAlert: Boolean,
+    val eventCount: Int,
+)
 
 private fun chipDisplayKey(event: IslandEvent, isAlert: Boolean): String =
     if (isAlert) "alert:${event.id}" else event.id

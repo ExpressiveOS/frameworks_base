@@ -16,6 +16,7 @@
 
 package com.android.systemui.android.batterybar;
 
+import android.animation.ValueAnimator;
 import android.content.BroadcastReceiver;
 import android.content.ContentResolver;
 import android.content.Context;
@@ -24,6 +25,7 @@ import android.content.IntentFilter;
 import android.graphics.Color;
 import android.graphics.drawable.Animatable;
 import android.os.BatteryManager;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.AttributeSet;
 import android.util.DisplayMetrics;
@@ -36,6 +38,7 @@ import android.widget.LinearLayout;
 import android.widget.RelativeLayout;
 
 import com.android.systemui.Dependency;
+import com.android.systemui.plugins.statusbar.StatusBarStateController;
 import com.android.systemui.tuner.TunerService;
 
 public class BatteryBar extends RelativeLayout implements Animatable, TunerService.Tunable {
@@ -49,11 +52,24 @@ public class BatteryBar extends RelativeLayout implements Animatable, TunerServi
     private static final int BATTERY_LOW_VALUE = 20;
 
     private boolean mAttached = false;
+    private boolean mScreenOn = true;
+    private boolean mDozing = false;
     private int mBatteryLevel = 0;
     private int mChargingLevel = -1;
     private boolean mBatteryCharging = false;
     private boolean shouldAnimateCharging = true;
     private boolean isAnimating = false;
+
+    private final StatusBarStateController.StateListener mStatusBarStateListener =
+            new StatusBarStateController.StateListener() {
+                @Override
+                public void onDozingChanged(boolean isDozing) {
+                    if (mDozing != isDozing) {
+                        mDozing = isDozing;
+                        updateChargingAnimation();
+                    }
+                }
+            };
 
     int mLocation;
     private int mColor;
@@ -126,6 +142,19 @@ public class BatteryBar extends RelativeLayout implements Animatable, TunerServi
             return;
 
         mAttached = true;
+        removeAllViews();
+
+        PowerManager pm = mContext.getSystemService(PowerManager.class);
+        mScreenOn = pm == null || pm.isInteractive();
+        StatusBarStateController sbsc = Dependency.get(StatusBarStateController.class);
+        mDozing = sbsc != null && sbsc.isDozing();
+        if (sbsc != null) {
+            sbsc.addCallback(mStatusBarStateListener);
+        }
+
+        mColor = mContext.getColor(com.android.internal.R.color.materialColorPrimary);
+        mChargingColor = mContext.getColor(com.android.internal.R.color.materialColorTertiary);
+        mBatteryLowColor = mContext.getColor(com.android.internal.R.color.materialColorError);
 
         mBatteryBarLayout = new LinearLayout(mContext);
         addView(mBatteryBarLayout, new RelativeLayout.LayoutParams(LayoutParams.MATCH_PARENT,
@@ -179,31 +208,70 @@ public class BatteryBar extends RelativeLayout implements Animatable, TunerServi
             return;
 
         mAttached = false;
+        stop();
 
+        StatusBarStateController sbsc = Dependency.get(StatusBarStateController.class);
+        if (sbsc != null) {
+            sbsc.removeCallback(mStatusBarStateListener);
+        }
         Dependency.get(TunerService.class).removeTunable(this);
-        getContext().unregisterReceiver(mIntentReceiver);
+        try {
+            getContext().unregisterReceiver(mIntentReceiver);
+        } catch (IllegalArgumentException ignored) {
+        }
+        removeAllViews();
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        if (mAttached && w > 0 && h > 0) {
+            setProgress(mBatteryLevel);
+            updateChargingAnimation();
+        }
+    }
+
+    private boolean canAnimateCharging() {
+        return mAttached
+                && mLocation > 0
+                && shouldAnimateCharging
+                && mBatteryCharging
+                && mBatteryLevel < 100
+                && mScreenOn
+                && !mDozing
+                && ValueAnimator.areAnimatorsEnabled();
+    }
+
+    private void updateChargingAnimation() {
+        if (canAnimateCharging()) {
+            start();
+        } else {
+            stop();
+        }
     }
 
     private final BroadcastReceiver mIntentReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
+            if (intent == null) return;
             String action = intent.getAction();
 
             if (Intent.ACTION_BATTERY_CHANGED.equals(action)) {
-                mBatteryLevel = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, 0);
-                mBatteryCharging = intent.getIntExtra(BatteryManager.EXTRA_STATUS, 0) == BatteryManager.BATTERY_STATUS_CHARGING;
-                if (mBatteryCharging && mBatteryLevel < 100) {
-                    start();
-                } else {
-                    stop();
+                int level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+                int scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+                if (level >= 0 && scale > 0) {
+                    mBatteryLevel = (level * 100) / scale;
                 }
+                mBatteryCharging = intent.getIntExtra(BatteryManager.EXTRA_STATUS, 0)
+                        == BatteryManager.BATTERY_STATUS_CHARGING;
                 setProgress(mBatteryLevel);
+                updateChargingAnimation();
             } else if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                mScreenOn = false;
                 stop();
             } else if (Intent.ACTION_SCREEN_ON.equals(action)) {
-                if (mBatteryCharging && mBatteryLevel < 100) {
-                    start();
-                }
+                mScreenOn = true;
+                updateChargingAnimation();
             }
         }
     };
@@ -216,16 +284,19 @@ public class BatteryBar extends RelativeLayout implements Animatable, TunerServi
                         TunerService.parseInteger(newValue, 0);
                 break;
             case STATUSBAR_BATTERY_BAR_COLOR:
-                mColor =
-                        TunerService.parseInteger(newValue, 0xff76c124);
+                mColor = TunerService.parseInteger(
+                        newValue,
+                        mContext.getColor(com.android.internal.R.color.materialColorPrimary));
                 break;
             case STATUSBAR_BATTERY_BAR_CHARGING_COLOR:
-                mChargingColor =
-                        TunerService.parseInteger(newValue, 0xffffc90f);
+                mChargingColor = TunerService.parseInteger(
+                        newValue,
+                        mContext.getColor(com.android.internal.R.color.materialColorTertiary));
                 break;
             case STATUSBAR_BATTERY_BAR_BATTERY_LOW_COLOR:
-                mBatteryLowColor =
-                        TunerService.parseInteger(newValue, 0xfff90028);
+                mBatteryLowColor = TunerService.parseInteger(
+                        newValue,
+                        mContext.getColor(com.android.internal.R.color.materialColorError));
                 break;
             case STATUSBAR_BATTERY_BAR_ANIMATE:
                 shouldAnimateCharging =
@@ -246,15 +317,14 @@ public class BatteryBar extends RelativeLayout implements Animatable, TunerServi
             default:
                 break;
         }
-        if (mLocation > 0 && shouldAnimateCharging && mBatteryCharging && mBatteryLevel < 100) {
-            start();
-        } else {
-            stop();
-        }
         setProgress(mBatteryLevel);
+        updateChargingAnimation();
     }
 
     private void setProgress(int n) {
+        if (mBatteryBarLayout == null || mBatteryBar == null || mCharger == null) {
+            return;
+        }
         if (vertical) {
             int w = (int) (((getHeight() / 100.0) * n) + 0.5);
             RelativeLayout.LayoutParams params = (RelativeLayout.LayoutParams) mBatteryBarLayout
@@ -277,8 +347,13 @@ public class BatteryBar extends RelativeLayout implements Animatable, TunerServi
 
     @Override
     public void start() {
-        if (!shouldAnimateCharging)
+        if (!canAnimateCharging() || mChargerLayout == null || mBatteryBarLayout == null) {
+            stop();
             return;
+        }
+        if ((vertical && getHeight() <= 0) || (!vertical && getWidth() <= 0)) {
+            return;
+        }
 
         if (vertical) {
             TranslateAnimation a = new TranslateAnimation(getX(), getX(), getHeight(),
@@ -302,8 +377,10 @@ public class BatteryBar extends RelativeLayout implements Animatable, TunerServi
 
     @Override
     public void stop() {
-        mChargerLayout.clearAnimation();
-        mChargerLayout.setVisibility(View.GONE);
+        if (mChargerLayout != null) {
+            mChargerLayout.clearAnimation();
+            mChargerLayout.setVisibility(View.GONE);
+        }
         isAnimating = false;
     }
 

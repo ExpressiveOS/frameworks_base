@@ -27,6 +27,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import java.lang.ref.WeakReference
+import java.util.concurrent.Executors
 
 class PulseAudioDataProcessor(private val context: Context) {
 
@@ -68,7 +69,9 @@ class PulseAudioDataProcessor(private val context: Context) {
     private var isProcessing = false
     private var attachedSessionId: Int = INVALID_SESSION
 
-    private val pulseData = PulseFFTData()
+    private val bgExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "PulseAudioSession").apply { isDaemon = true }
+    }
     private var lastUpdateTime = 0L
     private var updateThrottle = 16L
     private var lastKnownRefreshRateHz: Float = 60f
@@ -86,19 +89,23 @@ class PulseAudioDataProcessor(private val context: Context) {
 
     fun startCapture() {
         if (isProcessing) return
-
+        updateThrottle()
+        isProcessing = true
         audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         registerPlaybackCallback()
 
-        val session = preferredAudioSessionId()
-        if (!attachVisualizer(session) && session != 0) {
-            attachVisualizer(0)
-        }
-
-        if (visualizer != null) {
-            isProcessing = true
-        } else {
-            unregisterPlaybackCallback()
+        bgExecutor.execute {
+            val session = preferredAudioSessionId()
+            handler.post {
+                if (!isProcessing) return@post
+                if (!attachVisualizer(session) && session != 0) {
+                    attachVisualizer(0)
+                }
+                if (visualizer == null) {
+                    isProcessing = false
+                    unregisterPlaybackCallback()
+                }
+            }
         }
     }
 
@@ -113,7 +120,6 @@ class PulseAudioDataProcessor(private val context: Context) {
         releaseVisualizer()
         attachedSessionId = INVALID_SESSION
         isProcessing = false
-        pulseData.reset()
     }
 
     fun cleanup() {
@@ -157,18 +163,21 @@ class PulseAudioDataProcessor(private val context: Context) {
 
     private fun maybeRetargetVisualizer(configs: MutableList<AudioPlaybackConfiguration>) {
         if (!isProcessing) return
-        val want = pickSessionIdFromConfigs(configs)
-        val target = if (want > 0) want else 0
-        if (target == attachedSessionId) return
-
-        releaseVisualizer()
-        attachedSessionId = INVALID_SESSION
-
-        if (!attachVisualizer(target) && target != 0) {
-            attachVisualizer(0)
-        }
-        if (visualizer == null) {
-            isProcessing = false
+        val snapshot = ArrayList(configs)
+        bgExecutor.execute {
+            val want = pickSessionIdFromConfigs(snapshot)
+            val target = if (want > 0) want else 0
+            handler.post {
+                if (!isProcessing || target == attachedSessionId) return@post
+                releaseVisualizer()
+                attachedSessionId = INVALID_SESSION
+                if (!attachVisualizer(target) && target != 0) {
+                    attachVisualizer(0)
+                }
+                if (visualizer == null) {
+                    isProcessing = false
+                }
+            }
         }
     }
 
@@ -294,7 +303,6 @@ class PulseAudioDataProcessor(private val context: Context) {
                             samplingRate: Int
                         ) {
                             if (waveform != null && waveform.isNotEmpty()) {
-                                updateThrottle()
                                 processWaveformData(waveform)
                             }
                         }
@@ -305,7 +313,6 @@ class PulseAudioDataProcessor(private val context: Context) {
                             samplingRate: Int
                         ) {
                             if (fft != null && fft.isNotEmpty()) {
-                                updateThrottle()
                                 processFFTData(fft)
                             }
                         }
@@ -331,9 +338,9 @@ class PulseAudioDataProcessor(private val context: Context) {
             return
         }
         lastUpdateTime = currentTime
-        pulseData.updateFFTData(fftBytes)
+        val snapshot = PulseFFTData().apply { updateFFTData(fftBytes.copyOf()) }
         handler.post {
-            dataListener?.get()?.onDataUpdate(pulseData)
+            dataListener?.get()?.onDataUpdate(snapshot)
         }
     }
 
@@ -343,9 +350,9 @@ class PulseAudioDataProcessor(private val context: Context) {
             return
         }
         lastUpdateTime = currentTime
-        pulseData.updateWaveformData(waveformBytes)
+        val snapshot = PulseFFTData().apply { updateWaveformData(waveformBytes.copyOf()) }
         handler.post {
-            dataListener?.get()?.onDataUpdate(pulseData)
+            dataListener?.get()?.onDataUpdate(snapshot)
         }
     }
 

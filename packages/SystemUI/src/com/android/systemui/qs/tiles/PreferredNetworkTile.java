@@ -57,6 +57,7 @@ public class PreferredNetworkTile extends QSTileImpl<State> {
     private final SubscriptionManager mSubscriptionManager;
     private int mSimCount = 0;
     private boolean mCanSwitch = true;
+    private boolean mListening = false;
 
     private TelephonyDisplayInfo mTelephonyDisplayInfo;
 
@@ -81,7 +82,9 @@ public class PreferredNetworkTile extends QSTileImpl<State> {
 
     @Override
     public boolean isAvailable() {
-        return mTelephonyManager.getPhoneType() != TelephonyManager.PHONE_TYPE_NONE;
+        return mTelephonyManager != null
+                && mSubscriptionManager != null
+                && mTelephonyManager.getPhoneType() != TelephonyManager.PHONE_TYPE_NONE;
     }
 
     @Override
@@ -91,7 +94,7 @@ public class PreferredNetworkTile extends QSTileImpl<State> {
 
     @Override
     public void handleClick(@Nullable Expandable expandable) {
-        if (!mCanSwitch || mSimCount == 0) return;
+        if (!mCanSwitch || mSimCount == 0 || mTelephonyManager == null) return;
 
         int subId = SubscriptionManager.getDefaultDataSubscriptionId();
         if (subId == SubscriptionManager.INVALID_SUBSCRIPTION_ID) return;
@@ -101,10 +104,15 @@ public class PreferredNetworkTile extends QSTileImpl<State> {
         if (current == TYPE_UNKNOWN) return;
 
         int next = getNextType(tm, current);
-        long mask = getMaskForType(next);
+        long mask = getAllowedMaskForType(next);
+        long supported = tm.getAllowedNetworkTypesForReason(
+                TelephonyManager.ALLOWED_NETWORK_TYPES_REASON_CARRIER);
+        if ((supported & mask) != 0) {
+            mask &= supported;
+        }
 
         tm.setAllowedNetworkTypesForReason(
-            TelephonyManager.ALLOWED_NETWORK_TYPES_REASON_USER, mask);
+                TelephonyManager.ALLOWED_NETWORK_TYPES_REASON_USER, mask);
         if (DEBUG) Log.d(TAG, "Applied type=" + next + " mask=" + mask);
 
         refreshState();
@@ -129,7 +137,7 @@ public class PreferredNetworkTile extends QSTileImpl<State> {
         state.icon = ResourceIcon.get(R.drawable.ic_preferred_network);
         state.label = mContext.getString(R.string.quick_settings_preferred_network_label);
 
-        if (mSimCount == 0) {
+        if (mSimCount == 0 || mTelephonyManager == null) {
             state.state = Tile.STATE_UNAVAILABLE;
             state.secondaryLabel = mContext.getString(
                     R.string.quick_settings_preferred_network_unsupported);
@@ -137,6 +145,12 @@ public class PreferredNetworkTile extends QSTileImpl<State> {
         }
 
         int subId = SubscriptionManager.getDefaultDataSubscriptionId();
+        if (subId == SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+            state.state = Tile.STATE_UNAVAILABLE;
+            state.secondaryLabel = mContext.getString(
+                    R.string.quick_settings_preferred_network_unsupported);
+            return;
+        }
         TelephonyManager tm = mTelephonyManager.createForSubscriptionId(subId);
         
         int current = getCurrentType(tm);
@@ -176,12 +190,20 @@ public class PreferredNetworkTile extends QSTileImpl<State> {
 
     @Override
     public void handleSetListening(boolean listening) {
+        if (mTelephonyManager == null || mListening == listening) return;
+        mListening = listening;
         if (listening) {
             mTelephonyManager.listen(mPhoneStateListener,
                     PhoneStateListener.LISTEN_CALL_STATE | PhoneStateListener.LISTEN_DISPLAY_INFO_CHANGED);
         } else {
             mTelephonyManager.listen(mPhoneStateListener, PhoneStateListener.LISTEN_NONE);
         }
+    }
+
+    @Override
+    protected void handleDestroy() {
+        handleSetListening(false);
+        super.handleDestroy();
     }
 
     private final PhoneStateListener mPhoneStateListener = new PhoneStateListener() {
@@ -205,6 +227,27 @@ public class PreferredNetworkTile extends QSTileImpl<State> {
             case TYPE_4G: return TelephonyManager.NETWORK_CLASS_BITMASK_4G;
             case TYPE_5G: return TelephonyManager.NETWORK_CLASS_BITMASK_5G;
             default: return 0;
+        }
+    }
+
+    private long getAllowedMaskForType(int type) {
+        switch (type) {
+            case TYPE_2G:
+                return TelephonyManager.NETWORK_CLASS_BITMASK_2G;
+            case TYPE_3G:
+                return TelephonyManager.NETWORK_CLASS_BITMASK_3G
+                        | TelephonyManager.NETWORK_CLASS_BITMASK_2G;
+            case TYPE_4G:
+                return TelephonyManager.NETWORK_CLASS_BITMASK_4G
+                        | TelephonyManager.NETWORK_CLASS_BITMASK_3G
+                        | TelephonyManager.NETWORK_CLASS_BITMASK_2G;
+            case TYPE_5G:
+                return TelephonyManager.NETWORK_CLASS_BITMASK_5G
+                        | TelephonyManager.NETWORK_CLASS_BITMASK_4G
+                        | TelephonyManager.NETWORK_CLASS_BITMASK_3G
+                        | TelephonyManager.NETWORK_CLASS_BITMASK_2G;
+            default:
+                return 0;
         }
     }
 
@@ -246,6 +289,10 @@ public class PreferredNetworkTile extends QSTileImpl<State> {
     }
 
     private void updateSimCount() {
+        if (mSubscriptionManager == null) {
+            mSimCount = 0;
+            return;
+        }
         List<SubscriptionInfo> list = mSubscriptionManager.getActiveSubscriptionInfoList();
         mSimCount = (list != null) ? list.size() : 0;
         if (DEBUG) Log.d(TAG, "updateSimCount = " + mSimCount);

@@ -89,6 +89,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 
 /**
@@ -124,14 +125,27 @@ constructor(
 
     private val listeners: MutableList<FaceAuthenticationListener> = mutableListOf()
 
+    @Volatile
     private var isDeviceInPocket: Boolean = false
     private var pocketManager: PocketManager? = context.getSystemService(Context.POCKET_SERVICE) as? PocketManager
     private val pocketCallback = object : IPocketCallback.Stub() {
         override fun onStateChanged(state: Boolean, reason: Int) {
-            if (reason == PocketManager.REASON_SENSOR) {
-                isDeviceInPocket = state
-            } else {
-                isDeviceInPocket = false
+            val wasInPocket = isDeviceInPocket
+            val nowInPocket = if (reason == PocketManager.REASON_SENSOR) state else false
+            isDeviceInPocket = nowInPocket
+            if (wasInPocket && !nowInPocket) {
+                applicationScope.launch(mainDispatcher) {
+                    if (
+                        powerInteractor.detailedWakefulness.value.isAwake() &&
+                            !keyguardUpdateMonitor.isDreaming &&
+                            canFaceAuthRun()
+                    ) {
+                        runFaceAuth(
+                            FaceAuthUiEvent.FACE_AUTH_TRIGGERED_PICK_UP_GESTURE_TRIGGERED,
+                            fallbackToDetect = true,
+                        )
+                    }
+                }
             }
         }
     }
@@ -476,9 +490,17 @@ constructor(
         }
 
         if (isDeviceInPocket) return
-        faceAuthenticationStatusOverride.value = null
-        faceAuthenticationLogger.authRequested(uiEvent)
-        repository.requestAuthenticate(uiEvent, fallbackToDetection = fallbackToDetect)
+        if (repository.isLockedOut.value && !isBypassEnabled.value) {
+            faceAuthenticationStatusOverride.value =
+                ErrorFaceAuthenticationStatus(
+                    BiometricFaceConstants.FACE_ERROR_LOCKOUT_PERMANENT,
+                    context.resources.getString(R.string.keyguard_face_unlock_unavailable),
+                )
+        } else {
+            faceAuthenticationStatusOverride.value = null
+            faceAuthenticationLogger.authRequested(uiEvent)
+            repository.requestAuthenticate(uiEvent, fallbackToDetection = fallbackToDetect)
+        }
     }
 
     override fun isFaceAuthEnabledAndEnrolled(): Boolean =

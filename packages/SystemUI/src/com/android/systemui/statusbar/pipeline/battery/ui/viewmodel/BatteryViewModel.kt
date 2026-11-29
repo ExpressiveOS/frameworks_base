@@ -324,7 +324,7 @@ sealed class BatteryViewModel(
         const val TEXT_MODE_POWER_SAVE = "\u002B"
 
         // [BatteryGlyph.Defend] when plugged in, charging paused to protect the battery
-        const val TEXT_MODE_DEFEND = "\u1F6E1"
+        const val TEXT_MODE_DEFEND = "\uD83D\uDEE1"
 
         // [BatteryGlyph.Question] when battery state cannot be determined
         const val TEXT_MODE_UNKNOWN = "\u003F"

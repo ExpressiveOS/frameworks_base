@@ -29,6 +29,7 @@ public abstract class TunerPreferenceFragment extends PreferenceFragment {
                     .newInstance(preference.getKey());
         } else {
             super.onDisplayPreferenceDialog(preference);
+            return;
         }
         f.setTargetFragment(this, 0);
         f.show(getFragmentManager(), "dialog_preference");

@@ -405,7 +405,7 @@ class AxPlatformFeatureController @Inject constructor(
         const val SETTING_NIGHT_DISPLAY = "night_display_activated"
         const val SETTING_REDUCE_BRIGHT = "reduce_bright_colors_activated"
         const val SETTING_ONE_HANDED = "one_handed_mode_enabled"
-        const val SETTING_SMART_PIXELS = "ax_smart_pixel_filter_enabled"
+        const val SETTING_SMART_PIXELS = android.provider.Settings.Secure.SMART_PIXEL_FILTER_ENABLED
 
         fun isDarkMode(config: Configuration): Boolean =
             (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES

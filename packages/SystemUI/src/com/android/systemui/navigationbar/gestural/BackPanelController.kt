@@ -926,7 +926,7 @@ constructor(
             GestureState.COMMITTED -> {
                 // When flung, trigger back immediately but don't fire again
                 // once state resolves to committed.
-                if (previousState != GestureState.FLUNG) backCallback.triggerBack(false)
+                if (previousState != GestureState.FLUNG) backCallback.triggerBack(triggerLongSwipe)
             }
             GestureState.ENTRY,
             GestureState.INACTIVE -> {
@@ -934,9 +934,6 @@ constructor(
                 backCallback.setTriggerBack(false)
             }
             GestureState.ACTIVE -> {
-                if (triggerLongSwipe) {
-                    backCallback.triggerBack(false)
-                }
                 backCallback.setTriggerBack(true)
             }
             GestureState.GONE -> {}

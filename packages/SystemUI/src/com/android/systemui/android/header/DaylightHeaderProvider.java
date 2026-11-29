@@ -75,11 +75,11 @@ public class DaylightHeaderProvider implements
     private String mPackageName;
     private String mHeaderName;
     private String mSettingHeaderPackage;
-    private PendingIntent mAlarmIntent;
     private boolean mRandomMode;
     private int mHeaderIndex;
     private boolean mLinearMode;
     private int mAlarmIntervalMinutes = 0;
+    private long mLastChangeTimeMs = 0L;
     private int mCurrentDrawableId;
     private Drawable mCurrentDrawable;
 
@@ -102,14 +102,12 @@ public class DaylightHeaderProvider implements
                 UserHandle.USER_CURRENT) == 1;
 
         if (customHeader) {
-            stopAlarm();
             if (settingHeaderPackage == null) {
                 loadDefaultHeaderPackage();
             } else if (mSettingHeaderPackage == null || !settingHeaderPackage.equals(mSettingHeaderPackage)) {
                 mSettingHeaderPackage = settingHeaderPackage;
                 loadCustomHeaderPackage();
             }
-            startAlarm();
         }
     }
 
@@ -120,46 +118,7 @@ public class DaylightHeaderProvider implements
 
     @Override
     public void disableProvider() {
-        stopAlarm();
-   }
-
-    private void stopAlarm() {
-        if (mAlarmIntent != null) {
-            final AlarmManager alarmManager = (AlarmManager) mContext
-                    .getSystemService(Context.ALARM_SERVICE);
-            if (DEBUG) Log.i(TAG, "stop alarm");
-            alarmManager.cancel(mAlarmIntent);
-            mAlarmIntent.cancel();
-            mAlarmIntent = null;
-        }
-    }
-
-    private void startAlarm() {
-        // TODO: actually this should find out the next needed alarm
-        // instead of forcing it every interval
-        final Calendar c = Calendar.getInstance();
-        final AlarmManager alarmManager = (AlarmManager) mContext
-                .getSystemService(Context.ALARM_SERVICE);
-
-        if (mAlarmIntent != null) {
-            alarmManager.cancel(mAlarmIntent);
-            mAlarmIntent.cancel();
-        }
-
-        Intent intent = new Intent(StatusBarHeaderMachine.STATUS_BAR_HEADER_UPDATE_ACTION);
-        mAlarmIntent = PendingIntent.getBroadcast(mContext, 0, intent,
-                PendingIntent.FLAG_IMMUTABLE);
-
-        if (mAlarmIntervalMinutes == 0) {
-            c.add(Calendar.HOUR_OF_DAY, 1);
-            c.set(Calendar.MINUTE, 0);
-        }
-        long alarmStart = c.getTimeInMillis();
-        long interval = mAlarmIntervalMinutes == 0 ? AlarmManager.INTERVAL_HOUR : mAlarmIntervalMinutes * 60 * 1000;
-        
-        if (DEBUG) Log.i(TAG, "start alarm at " + new Date(alarmStart) + " with interval of " + interval);
-        
-        alarmManager.setInexactRepeating(AlarmManager.RTC, alarmStart, interval, mAlarmIntent);
+        // Lazy refresh on screen-on / shade-open avoids idle AlarmManager wakeups.
     }
 
     private void loadCustomHeaderPackage() {
@@ -391,15 +350,24 @@ public class DaylightHeaderProvider implements
         }
         try {
             if (mRandomMode || mLinearMode) {
-                DaylightHeaderInfo header = mHeadersList.get(mHeaderIndex);
-                mHeaderIndex++;
-                if (mHeaderIndex == mHeadersList.size()) {
-                    if (mRandomMode) {
-                        if (DEBUG) Log.i(TAG, "Shuffle random mode header pack");
-                        Collections.shuffle(mHeadersList);
+                final long nowMs = now.getTimeInMillis();
+                final long intervalMs = mAlarmIntervalMinutes > 0
+                        ? mAlarmIntervalMinutes * 60_000L
+                        : AlarmManager.INTERVAL_HOUR;
+                if (mLastChangeTimeMs != 0L && (nowMs - mLastChangeTimeMs) >= intervalMs) {
+                    mHeaderIndex++;
+                    if (mHeaderIndex >= mHeadersList.size()) {
+                        if (mRandomMode) {
+                            if (DEBUG) Log.i(TAG, "Shuffle random mode header pack");
+                            Collections.shuffle(mHeadersList);
+                        }
+                        mHeaderIndex = 0;
                     }
-                    mHeaderIndex = 0;
+                    mLastChangeTimeMs = nowMs;
+                } else if (mLastChangeTimeMs == 0L) {
+                    mLastChangeTimeMs = nowMs;
                 }
+                DaylightHeaderInfo header = mHeadersList.get(mHeaderIndex);
                 if (DEBUG) Log.i(TAG, "Current header " + header.mImage);
                 return getDrawable(header.mImage);
             }

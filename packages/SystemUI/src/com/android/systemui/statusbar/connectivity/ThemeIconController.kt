@@ -27,6 +27,7 @@ import android.widget.ImageView
 import com.android.systemui.qs.tileimpl.QSTileImpl
 import com.android.systemui.res.R
 import com.android.systemui.statusbar.core.NewStatusBarIcons
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -64,7 +65,10 @@ object ThemeIconController {
     private val _themeVersion = MutableStateFlow(0L)
     val themeVersion: StateFlow<Long> = _themeVersion.asStateFlow()
 
+    private const val MAX_CACHE_ENTRIES = 64
+
     private val refreshCallbacks = CopyOnWriteArrayList<Runnable>()
+    private val scaledBitmapCache = ConcurrentHashMap<String, Bitmap>()
     @Volatile private var wifiResIds: IntArray? = null
 
     @JvmStatic
@@ -79,6 +83,8 @@ object ThemeIconController {
 
     @JvmStatic
     fun onThemeChanged(tiles: Collection<com.android.systemui.plugins.qs.QSTile>) {
+        scaledBitmapCache.clear()
+        wifiResIds = null
         QSTileImpl.ResourceIcon.clearCache()
         for (tile in tiles) {
             tile.refreshState()
@@ -96,8 +102,7 @@ object ThemeIconController {
         val engine = ThemeEngine.getInstance(context) ?: return null
         val names = if (numLevels > 5) SIGNAL_5BAR_NAMES else SIGNAL_4BAR_NAMES
         if (level < 0 || level >= names.size) return null
-        val d = engine.getSystemThemeIconDrawable(names[level]) ?: return null
-        return scaleDrawable(context, d, getSignalIconSize(context))
+        return getOrScaleIcon(context, engine, names[level], getSignalIconSize(context))
     }
 
     @JvmStatic
@@ -109,10 +114,28 @@ object ThemeIconController {
     @JvmStatic
     fun getThemedWifiIcon(context: Context, resId: Int): Drawable? {
         val level = mapWifiResIdToLevel(context, resId)
-        if (level < 0) return null
+        if (level < 0 || level >= WIFI_ICON_NAMES.size) return null
         val engine = ThemeEngine.getInstance(context) ?: return null
-        val d = engine.getSystemThemeIconDrawable(WIFI_ICON_NAMES[level]) ?: return null
-        return scaleDrawable(context, d, getWifiIconSize(context))
+        return getOrScaleIcon(context, engine, WIFI_ICON_NAMES[level], getWifiIconSize(context))
+    }
+
+    private fun getOrScaleIcon(
+        context: Context,
+        engine: ThemeEngine,
+        iconName: String,
+        size: IconSize,
+    ): Drawable? {
+        val key = "$iconName:${size.width}x${size.height}"
+        scaledBitmapCache[key]?.let { cached ->
+            return BitmapDrawable(context.resources, cached)
+        }
+        val d = engine.getSystemThemeIconDrawable(iconName) ?: return null
+        val bitmap = renderAndTrimBitmap(d, size)
+        if (scaledBitmapCache.size >= MAX_CACHE_ENTRIES) {
+            scaledBitmapCache.clear()
+        }
+        scaledBitmapCache[key] = bitmap
+        return BitmapDrawable(context.resources, bitmap)
     }
 
     @JvmStatic
@@ -130,6 +153,7 @@ object ThemeIconController {
     }
 
     private fun mapWifiResIdToLevel(context: Context, resId: Int): Int {
+        if (resId == 0) return -1
         if (resId == com.android.internal.R.drawable.ic_wifi_signal_0) return 0
         if (resId == com.android.internal.R.drawable.ic_wifi_signal_1) return 1
         if (resId == com.android.internal.R.drawable.ic_wifi_signal_2) return 2
@@ -148,7 +172,7 @@ object ThemeIconController {
         }
         val ids = wifiResIds ?: return -1
         for (i in ids.indices) {
-            if (ids[i] == resId) return i
+            if (ids[i] != 0 && ids[i] == resId) return i
         }
         return -1
     }
@@ -183,7 +207,7 @@ object ThemeIconController {
             context.resources.getDimensionPixelSize(heightRes),
         )
 
-    private fun scaleDrawable(context: Context, d: Drawable, size: IconSize): Drawable {
+    private fun renderAndTrimBitmap(d: Drawable, size: IconSize): Bitmap {
         val width = size.width.coerceAtLeast(1)
         val height = size.height.coerceAtLeast(1)
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -199,7 +223,7 @@ object ThemeIconController {
         d.setBounds(left, top, left + scaledWidth, top + scaledHeight)
         d.draw(canvas)
         d.setBounds(oldBounds)
-        return BitmapDrawable(context.resources, bitmap.trimTransparentPadding())
+        return bitmap.trimTransparentPadding()
     }
 
     private fun Bitmap.trimTransparentPadding(): Bitmap {
@@ -212,13 +236,15 @@ object ThemeIconController {
         ) {
             return this
         }
-        return Bitmap.createBitmap(
+        val trimmed = Bitmap.createBitmap(
             this,
             bounds.left,
             bounds.top,
             bounds.width(),
             bounds.height(),
         )
+        recycle()
+        return trimmed
     }
 
     private fun Bitmap.findOpaqueBounds(): Rect? {

@@ -66,6 +66,10 @@ import com.android.systemui.screencapture.common.ui.compose.loadIcon
 import com.android.systemui.screencapture.common.ui.viewmodel.DrawableLoaderViewModel
 import com.android.systemui.screencapture.record.smallscreen.ui.viewmodel.RecordDetailsTargetViewModel
 import com.android.systemui.screencapture.record.ui.viewmodel.ScreenCaptureRecordParametersViewModel
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun RecordDetailsSettings(
@@ -196,7 +200,7 @@ fun RecordDetailsSettings(
                 modifier = Modifier,
             )
             RichSwitch(
-                visible = hasHevcHwEncoder(),
+                visible = rememberHasHevcHwEncoder(),
                 icon =
                     loadIcon(
                         viewModel = drawableLoaderViewModel,
@@ -367,7 +371,21 @@ private fun SettingsRow(
     }
 }
 
-private fun hasHevcHwEncoder(): Boolean {
+@Volatile private var cachedHasHevcHwEncoderSmall: Boolean? = null
+
+@Composable
+private fun rememberHasHevcHwEncoder(): Boolean {
+    val cached = cachedHasHevcHwEncoderSmall
+    if (cached != null) return cached
+    val result by produceState(initialValue = false) {
+        value = withContext(Dispatchers.IO) {
+            queryHasHevcHwEncoder().also { cachedHasHevcHwEncoderSmall = it }
+        }
+    }
+    return result
+}
+
+private fun queryHasHevcHwEncoder(): Boolean {
     val mediaCodecList = MediaCodecList(MediaCodecList.REGULAR_CODECS)
     for (codecInfo in mediaCodecList.codecInfos) {
         if (!codecInfo.isEncoder || !codecInfo.isHardwareAccelerated) {

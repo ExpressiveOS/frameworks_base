@@ -192,17 +192,16 @@ constructor(
         dialog: Dialog,
         visibilityModel: Flow<VolumeDialogVisibilityModel>,
     ) {
-        val isLeft =
+        fun isPositionedLeft(): Boolean =
             dialog.window?.let { window ->
                 val absGravity = Gravity.getAbsoluteGravity(
                     window.attributes.gravity,
                     view.layoutDirection
                 )
-                (absGravity and Gravity.LEFT) == Gravity.LEFT ||
-                    (absGravity and Gravity.START) == Gravity.START
+                (absGravity and Gravity.HORIZONTAL_GRAVITY_MASK) == Gravity.LEFT
             } ?: false
 
-        view.applyAnimationProgress(FRACTION_HIDE, isLeft)
+        view.applyAnimationProgress(FRACTION_HIDE, isPositionedLeft())
         val animationValueHolder = FloatValueHolder(FRACTION_HIDE)
         val enterSpring =
             SpringForce()
@@ -216,7 +215,7 @@ constructor(
             SpringAnimation(animationValueHolder)
                 .setSpring(enterSpring)
                 .setMinimumVisibleChange(ANIMATION_MINIMUM_VISIBLE_CHANGE)
-                .addUpdateListener { _, value, _ -> view.applyAnimationProgress(value, isLeft) }
+                .addUpdateListener { _, value, _ -> view.applyAnimationProgress(value, isPositionedLeft()) }
         var junkListener: DynamicAnimation.OnAnimationUpdateListener? = null
 
         visibilityModel
@@ -229,7 +228,7 @@ constructor(
                         if (!ValueAnimator.areAnimatorsEnabled()) {
                             animation.cancel()
                             animationValueHolder.value = FRACTION_SHOW
-                            view.applyAnimationProgress(FRACTION_SHOW, isLeft)
+                            view.applyAnimationProgress(FRACTION_SHOW, isPositionedLeft())
                         } else {
                             animation.spring = enterSpring
                             junkListener =
@@ -244,7 +243,7 @@ constructor(
                         if (!ValueAnimator.areAnimatorsEnabled()) {
                             animation.cancel()
                             animationValueHolder.value = FRACTION_HIDE
-                            view.applyAnimationProgress(FRACTION_HIDE, isLeft)
+                            view.applyAnimationProgress(FRACTION_HIDE, isPositionedLeft())
                         } else {
                             animation.spring = exitSpring
                             junkListener =

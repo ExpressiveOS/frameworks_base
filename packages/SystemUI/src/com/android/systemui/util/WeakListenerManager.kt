@@ -19,21 +19,16 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import java.lang.ref.WeakReference
-import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
-import java.util.function.Consumer
 
 class WeakListenerManager<T> {
-
-    private val listeners = ConcurrentLinkedQueue<WeakReference<T>>()
+    private val listeners = CopyOnWriteArrayList<WeakReference<T>>()
     private var onActive: (() -> Unit)? = null
     private var onInactive: (() -> Unit)? = null
     private var isActive = false
 
-    private val bgExecutor: Executor = Executors.newSingleThreadExecutor()
-    private val bgThread = HandlerThread("ScrimUtils-bg").apply { start() }
-    private val bgHandler = Handler(bgThread.looper)
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun addListener(listener: T) {
@@ -57,14 +52,16 @@ class WeakListenerManager<T> {
 
     fun notify(action: (T) -> Unit) {
         if (listeners.isEmpty()) return
-        bgExecutor.execute {
+        sharedBgExecutor.execute {
             val snapshot = listeners
                 .mapNotNull { it.get() }
-                .toMutableList()
+                .toList()
             cleanup()
             if (snapshot.isNotEmpty()) {
-                for (listener in snapshot) {
-                    mainHandler.post { action(listener) }
+                mainHandler.post {
+                    for (listener in snapshot) {
+                        action(listener)
+                    }
                 }
             }
         }
@@ -81,7 +78,7 @@ class WeakListenerManager<T> {
     }
 
     fun notifyOnBackground(action: (T) -> Unit) {
-        bgHandler.post {
+        sharedBgHandler.post {
             val snapshot = listeners.mapNotNull { it.get() }.toList()
             cleanup()
             snapshot.forEach { listener ->
@@ -100,5 +97,21 @@ class WeakListenerManager<T> {
 
     private fun cleanup() {
         listeners.removeIf { it.get() == null }
+    }
+
+    companion object {
+        private val sharedBgExecutor: Executor by lazy {
+            Executors.newSingleThreadExecutor { r ->
+                Thread(r, "WeakListenerManager-exec").apply { isDaemon = true }
+            }
+        }
+
+        private val sharedBgHandler: Handler by lazy {
+            val thread = HandlerThread("WeakListenerManager-bg").apply {
+                isDaemon = true
+                start()
+            }
+            Handler(thread.looper)
+        }
     }
 }

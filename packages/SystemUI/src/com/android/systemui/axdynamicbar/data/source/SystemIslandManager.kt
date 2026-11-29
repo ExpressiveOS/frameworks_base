@@ -22,6 +22,7 @@ import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.dagger.qualifiers.Background
 import com.android.systemui.dagger.qualifiers.Main
+import com.android.systemui.plugins.ActivityStarter
 import com.android.systemui.settings.UserTracker
 import com.android.systemui.statusbar.pipeline.battery.domain.interactor.BatteryInteractor
 import com.android.systemui.statusbar.policy.BatteryController
@@ -53,6 +54,7 @@ constructor(
     private val batteryController: BatteryController,
     private val userTracker: UserTracker,
     private val clipboardManagerProvider: UserScopedService<ClipboardManager>,
+    private val activityStarter: ActivityStarter,
 ) {
     companion object {
         private const val TAG = "SystemIslandManager"
@@ -148,8 +150,17 @@ constructor(
             val state = clipboardUserState
             val clipboardManager = state.manager
 
-            if (!clipboardManager.hasPrimaryClip()) {
-                cleanupActiveClipboardLeases(state)
+            val hasClip =
+                try {
+                    clipboardManager.hasPrimaryClip()
+                } catch (e: RuntimeException) {
+                    Log.w(TAG, "Unable to query clipboard state", e)
+                    return@OnPrimaryClipChangedListener
+                }
+            if (!hasClip) {
+                applicationScope.launch(backgroundDispatcher) {
+                    cleanupActiveClipboardLeases(state)
+                }
                 lastClipboardToken = null
                 invalidatePendingClipboardWorkAndPersist(state)
                 _clipboardEvent.value = null
@@ -183,13 +194,17 @@ constructor(
                 // Image self-copies must keep the newly leased backing file alive. Text self-copies
                 // replace an older image clipboard, so any previous active image lease is stale.
                 if (!(desc.hasMimeType("image/*") && item.uri != null)) {
-                    cleanupActiveClipboardLeases(state)
+                    applicationScope.launch(backgroundDispatcher) {
+                        cleanupActiveClipboardLeases(state)
+                    }
                 }
                 invalidatePendingClipboardWorkAndPersist(state)
                 return@OnPrimaryClipChangedListener
             }
 
-            cleanupActiveClipboardLeases(state)
+            applicationScope.launch(backgroundDispatcher) {
+                cleanupActiveClipboardLeases(state)
+            }
 
             if (desc.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true) {
                 invalidatePendingClipboardWorkAndPersist(state)
@@ -334,7 +349,9 @@ constructor(
             clipboardHistory.add(0, clipItem)
             while (clipboardHistory.size > MAX_CLIPBOARD_HISTORY) {
                 val removed = clipboardHistory.removeLast()
-                cleanupCachedImage(state, removed.id)
+                applicationScope.launch(backgroundDispatcher) {
+                    cleanupCachedImage(state, removed.id)
+                }
             }
             historySnapshot = clipboardHistory.toList()
             event =
@@ -446,17 +463,16 @@ constructor(
             _clipboardEvent.value = null
         }
         persistJob?.cancel()
-        // Only ten entries are serialized and SharedPreferences.apply() performs the disk write
-        // asynchronously. Persist the outgoing user's snapshot before rebinding so a fast
-        // A -> B -> A switch cannot let an older detached coroutine overwrite newer user state.
-        writeClipboardHistory(oldState, oldSnapshot)
-
         val newState = createClipboardUserState(user, userContext)
         clipboardUserState = newState
-        loadClipboardHistory(newState)
+        applicationScope.launch(backgroundDispatcher) {
+            writeClipboardHistory(oldState, oldSnapshot)
+            loadClipboardHistory(newState)
+        }
 
         if (wasListening) {
-            newState.manager.addPrimaryClipChangedListener(clipboardListener)
+            runCatching { newState.manager.addPrimaryClipChangedListener(clipboardListener) }
+                .onFailure { Log.w(TAG, "Failed to register clipboard listener on user switch", it) }
         }
     }
 
@@ -528,9 +544,9 @@ constructor(
         }
     }
 
-    private var chargingListening = false
-    private var ringerListening = false
-    private var clipboardListening = false
+    @Volatile private var chargingListening = false
+    @Volatile private var ringerListening = false
+    @Volatile private var clipboardListening = false
 
     fun startCharging() {
         if (chargingListening) return
@@ -614,8 +630,11 @@ constructor(
             clipboardUserCallbackRegistered = true
         }
         val state = clipboardUserState
-        loadClipboardHistory(state)
-        state.manager.addPrimaryClipChangedListener(clipboardListener)
+        applicationScope.launch(backgroundDispatcher) {
+            loadClipboardHistory(state)
+        }
+        runCatching { state.manager.addPrimaryClipChangedListener(clipboardListener) }
+            .onFailure { Log.w(TAG, "Failed to register clipboard listener", it) }
     }
 
     fun stopClipboard() {
@@ -643,7 +662,6 @@ constructor(
     }
 
     fun stopListening() {
-        if (!listening) return
         listening = false
         stopCharging()
         stopRinger()
@@ -655,13 +673,17 @@ constructor(
     }
 
     fun setRingerMode(mode: Int) {
-        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        am.ringerMode = mode
+        runCatching {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            am.ringerMode = mode
+        }.onFailure { Log.w(TAG, "Failed to set ringer mode", it) }
     }
 
     fun getRingerMode(): Int {
-        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        return am.ringerMode
+        return runCatching {
+            (context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.ringerMode
+                ?: AudioManager.RINGER_MODE_NORMAL
+        }.getOrDefault(AudioManager.RINGER_MODE_NORMAL)
     }
 
     fun emitRingerEvent(mode: Int) {
@@ -679,13 +701,17 @@ constructor(
     fun clearClipboard() {
         val state = clipboardUserState
         persistJob?.cancel()
+        val removedIds: List<Long>
         synchronized(clipboardHistory) {
             clipboardGeneration += 1L
             _clipboardEvent.value = null
-            clipboardHistory.forEach { cleanupCachedImage(state, it.id) }
+            removedIds = clipboardHistory.map { it.id }
             clipboardHistory.clear()
+        }
+        applicationScope.launch(backgroundDispatcher) {
+            removedIds.forEach { cleanupCachedImage(state, it) }
             cleanupHistoryCache(state)
-            clipboardPrefs(state).edit().remove(KEY_CLIPBOARD_STASH).apply()
+            runCatching { clipboardPrefs(state).edit().remove(KEY_CLIPBOARD_STASH).apply() }
         }
     }
 
@@ -696,7 +722,9 @@ constructor(
 
     fun removeClipboardItem(id: Long) {
         val state = clipboardUserState
-        cleanupCachedImage(state, id)
+        applicationScope.launch(backgroundDispatcher) {
+            cleanupCachedImage(state, id)
+        }
         val event: IslandEvent.Clipboard?
         val historySnapshot: List<IslandEvent.ClipboardItem>
         val generation: Long
@@ -726,9 +754,11 @@ constructor(
         if (text.isEmpty()) return
         ensureClipboardUserBinding()
         val state = clipboardUserState
-        state.manager.setPrimaryClip(
-            markDynamicBarSelfCopy(ClipData.newPlainText("Copied", text))
-        )
+        runCatching {
+            state.manager.setPrimaryClip(
+                markDynamicBarSelfCopy(ClipData.newPlainText("Copied", text))
+            )
+        }.onFailure { Log.w(TAG, "Failed to copy text to clipboard", it) }
     }
 
     fun copyUriToClipboard(uri: Uri, mimeType: String = "image/*") {
@@ -751,12 +781,14 @@ constructor(
                     )
                 )
                 cleanupActiveClipboardLeases(state, keep = lease.file)
-            } catch (e: SecurityException) {
+            } catch (e: RuntimeException) {
                 lease.file.delete()
                 Log.w(TAG, "Failed to copy leased URI to clipboard, trying plain text", e)
-                state.manager.setPrimaryClip(
-                    markDynamicBarSelfCopy(ClipData.newPlainText("Copied", uri.toString()))
-                )
+                runCatching {
+                    state.manager.setPrimaryClip(
+                        markDynamicBarSelfCopy(ClipData.newPlainText("Copied", uri.toString()))
+                    )
+                }.onFailure { Log.w(TAG, "Fallback plain-text clipboard copy failed", it) }
             }
         }
     }
@@ -770,16 +802,25 @@ constructor(
     }
 
     fun openUrl(url: String) {
-        if (url.isEmpty()) return
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return
+        val normalized =
+            if (trimmed.startsWith("http://", ignoreCase = true) ||
+                trimmed.startsWith("https://", ignoreCase = true)
+            ) {
+                trimmed
+            } else {
+                "https://$trimmed"
+            }
         try {
-            context.startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            val intent =
+                Intent(Intent.ACTION_VIEW, Uri.parse(normalized)).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-            )
+            activityStarter.postStartActivityDismissingKeyguard(intent, 0)
             _clipboardEvent.value = null
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to open URL: $url", e)
+            Log.w(TAG, "Failed to open URL: $normalized", e)
         }
     }
 

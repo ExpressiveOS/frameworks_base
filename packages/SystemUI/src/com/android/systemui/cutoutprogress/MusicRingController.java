@@ -36,6 +36,8 @@ public final class MusicRingController {
 
     private boolean mRunning = false;
     private boolean mIsPlaying = false;
+    private boolean mScreenOn = true;
+    private boolean mDozing = false;
     private float mFraction = 0f;
     private int mColor = 0xFF9C27B0;
     private String mTrackId = "";
@@ -59,6 +61,22 @@ public final class MusicRingController {
                 settings.getMusicStrokeWidthDp(),
                 settings.isMusicClockwise(),
                 mColor);
+        updateTrackerActiveState();
+    }
+
+    public void setInteractiveState(boolean screenOn, boolean dozing) {
+        mScreenOn = screenOn;
+        mDozing = dozing;
+        updateTrackerActiveState();
+    }
+
+    private void updateTrackerActiveState() {
+        boolean showOnAod = mSettings != null && mSettings.isMusicShowOnAod();
+        if (mTracker != null) {
+            mTracker.setActiveState(mScreenOn, mDozing, showOnAod);
+        }
+        boolean visible = mIsPlaying && ((mScreenOn && !mDozing) || (mDozing && showOnAod));
+        mRingView.setMusicPlaying(visible);
     }
 
     public void start() {
@@ -75,38 +93,44 @@ public final class MusicRingController {
             mColorManager.setCustomColor(mSettings.getMusicCustomColor());
         }
 
-        mTracker = new MusicProgressTracker(mHelper, new MusicProgressTracker.Callbacks() {
+        mTracker = new MusicProgressTracker(mHelper, mMainHandler,
+                new MusicProgressTracker.Callbacks() {
 
-            @Override
-            public void onMusicProgress(float fraction) {
-                mFraction = fraction;
-                mRingView.setMusicProgress(fraction);
-            }
+                    @Override
+                    public void onMusicProgress(float fraction) {
+                        mFraction = fraction;
+                        mRingView.setMusicProgress(fraction);
+                    }
 
-            @Override
-            public void onMusicPlayingChanged(boolean isPlaying) {
-                mIsPlaying = isPlaying;
-                mRingView.setMusicPlaying(isPlaying);
-                if (!isPlaying) {
-                    mRingView.setMusicProgress(mFraction);
-                }
-            }
+                    @Override
+                    public void onMusicPlayingChanged(boolean isPlaying) {
+                        mIsPlaying = isPlaying;
+                        updateTrackerActiveState();
+                        if (!isPlaying) {
+                            mRingView.setMusicProgress(mFraction);
+                        }
+                    }
 
-            @Override
-            public void onTrackChanged(String title, String artist, long durationMs) {
-                mFraction = 0f;
-                mRingView.setMusicProgress(0f);
+                    @Override
+                    public void onTrackChanged(String title, String artist, long durationMs) {
+                        mFraction = 0f;
+                        mRingView.setMusicProgress(0f);
 
-                mTrackId = title + "|" + artist;
-                mColorManager.onTrackChanged(mTrackId, null);
-            }
+                        mTrackId = title + "|" + artist;
+                        if (mColorManager != null) {
+                            mColorManager.onTrackChanged(mTrackId, null);
+                        }
+                    }
 
-            @Override
-            public void onAlbumArtChanged(Drawable art) {
-                mColorManager.onAlbumArtChanged(art);
-            }
-        });
+                    @Override
+                    public void onAlbumArtChanged(Drawable art) {
+                        if (mColorManager != null) {
+                            mColorManager.onAlbumArtChanged(art);
+                        }
+                    }
+                });
 
+        updateTrackerActiveState();
         mTracker.start();
     }
 
@@ -118,8 +142,12 @@ public final class MusicRingController {
             mTracker.stop();
             mTracker = null;
         }
-        mColorManager = null;
+        if (mColorManager != null) {
+            mColorManager.shutdown();
+            mColorManager = null;
+        }
 
+        mIsPlaying = false;
         mRingView.setMusicPlaying(false);
         mRingView.setMusicProgress(0f);
     }

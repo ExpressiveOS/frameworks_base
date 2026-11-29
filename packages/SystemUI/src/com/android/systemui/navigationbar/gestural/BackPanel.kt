@@ -39,9 +39,15 @@ class BackPanel(context: Context, private val latencyTracker: LatencyTracker) : 
     // Arrow color and shape
     private val arrowPath = Path()
     private val arrowPaint = Paint()
+    private var cachedArrowMode: Int = ARROW_MODE_STOCK
+    private var cachedCustomArrowPath: Path? = null
+    private val customPathMatrix = Matrix()
+    private val longSwipeTempPath = Path()
 
     // Arrow background color and shape
     private var arrowBackgroundRect = RectF()
+    private val arrowBackgroundPath = Path()
+    private val arrowBackgroundCorners = FloatArray(8)
     private var arrowBackgroundPaint = Paint()
 
     // True if the panel is currently on the left of the screen
@@ -158,7 +164,23 @@ class BackPanel(context: Context, private val latencyTracker: LatencyTracker) : 
             if (DEBUG) field = value
         }
 
+    private fun reloadArrowConfig() {
+        cachedArrowMode = resources.getInteger(R.integer.config_backGestureArrowMode)
+        cachedCustomArrowPath = if (cachedArrowMode == ARROW_MODE_CUSTOM_PATH) {
+            val pathData = resources.getString(R.string.config_backGestureArrowPathData)
+            PathParser.createPathFromPathData(pathData)
+        } else {
+            null
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        reloadArrowConfig()
+    }
+
     internal fun updateArrowPaint(arrowThickness: Float) {
+        reloadArrowConfig()
         arrowPaint.strokeWidth = arrowThickness
 
         val isDeviceInNightTheme =
@@ -520,7 +542,7 @@ class BackPanel(context: Context, private val latencyTracker: LatencyTracker) : 
             }
         }
 
-        val arrowMode = resources.getInteger(R.integer.config_backGestureArrowMode)
+        val arrowMode = cachedArrowMode
         val arrowPaint =
             arrowPaint.apply {
                 alpha = (255 * min(arrowAlpha.pos, backgroundAlpha.pos)).toInt()
@@ -548,22 +570,20 @@ class BackPanel(context: Context, private val latencyTracker: LatencyTracker) : 
     }
 
     private fun getArrowPathFromResource(dx: Float, dy: Float): Path {
-        val pathData = resources.getString(R.string.config_backGestureArrowPathData)
-        val parsed = PathParser.createPathFromPathData(pathData)
-        if (parsed != null) {
-            val matrix = Matrix()
-            matrix.setScale(dx, dy)
-            parsed.transform(matrix)
-            arrowPath.set(parsed)
+        val basePath = cachedCustomArrowPath
+        if (basePath != null) {
+            arrowPath.set(basePath)
+            customPathMatrix.setScale(dx, dy)
+            arrowPath.transform(customPathMatrix)
         } else {
             arrowPath.reset()
             arrowPath.moveTo(dx, -dy)
             arrowPath.lineTo(0f, 0f)
             arrowPath.lineTo(dx, dy)
         }
-        arrowPath.moveTo(dx, -dy)
         if (triggerLongSwipe) {
-            arrowPath.addPath(arrowPath, arrowPaint.strokeWidth * 2.0f * -1, 0.0f)
+            longSwipeTempPath.set(arrowPath)
+            arrowPath.addPath(longSwipeTempPath, arrowPaint.strokeWidth * 2.0f * -1, 0.0f)
         }
         return arrowPath
     }
@@ -592,7 +612,7 @@ class BackPanel(context: Context, private val latencyTracker: LatencyTracker) : 
         matrix.preScale(scale, scale, scalePivotX, 0f)
         val adjustedBackgroundWidth = if (dx > 0) backgroundWidth - dx else backgroundWidth
         matrix.preTranslate(adjustedBackgroundWidth / 2, 0f)
-        if (arrowsPointLeft xor isLeftPanel) {
+        if (!arrowsPointLeft.xor(isLeftPanel)) {
             matrix.preScale(-1f, 1f, 0f, 0f)
             matrix.preTranslate(-dx, 0f)
         }
@@ -623,18 +643,16 @@ class BackPanel(context: Context, private val latencyTracker: LatencyTracker) : 
         bottomRight: Float = 0f,
         bottomLeft: Float = 0f,
     ): Path =
-        Path().apply {
-            val corners =
-                floatArrayOf(
-                    topLeft,
-                    topLeft,
-                    topRight,
-                    topRight,
-                    bottomRight,
-                    bottomRight,
-                    bottomLeft,
-                    bottomLeft,
-                )
-            addRoundRect(this@toPathWithRoundCorners, corners, Path.Direction.CW)
+        arrowBackgroundPath.apply {
+            reset()
+            arrowBackgroundCorners[0] = topLeft
+            arrowBackgroundCorners[1] = topLeft
+            arrowBackgroundCorners[2] = topRight
+            arrowBackgroundCorners[3] = topRight
+            arrowBackgroundCorners[4] = bottomRight
+            arrowBackgroundCorners[5] = bottomRight
+            arrowBackgroundCorners[6] = bottomLeft
+            arrowBackgroundCorners[7] = bottomLeft
+            addRoundRect(this@toPathWithRoundCorners, arrowBackgroundCorners, Path.Direction.CW)
         }
 }

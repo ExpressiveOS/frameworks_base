@@ -40,7 +40,11 @@ import com.android.systemui.statusbar.quickactions.shared.model.QuickActionChipM
 import com.android.systemui.statusbar.quickactions.ui.compose.ChipColors
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.withContext
 
 /** ViewModel backing live-score notifications surfaced inside the dynamic island. */
 class LiveScorePopupChipViewModel
@@ -55,36 +59,44 @@ constructor(
 ) : StatusBarPopupChipViewModel, HydratedActivatable() {
 
     override val chip: QuickActionChipModel by
-        combine(
-            activeNotificationsInteractor.promotedOngoingNotifications,
-            activeNotificationsInteractor.allRepresentativeNotifications,
-            DynamicIslandFeatureSettings.observeDynamicIslandFeatureEnabled(
+        DynamicIslandFeatureSettings.observeDynamicIslandFeatureEnabled(
                 context,
                 DynamicIslandFeatureSettings.LIVE_SCORES,
-            ),
-        ) { promotedNotifications, allNotifications, liveScoresEnabled ->
-            if (!liveScoresEnabled) {
-                return@combine QuickActionChipModel.Hidden(QuickActionChipId.LiveScore)
-            }
-            val orderedNotifications =
-                promotedNotifications.mapNotNull { notif -> allNotifications[notif.key] }
-            val candidate =
-                orderedNotifications.firstOrNull { it.isLiveScoreCandidate() }
-                    ?: allNotifications.values.firstOrNull { it.isLiveScoreCandidate() }
-            toPopupChipModel(
-                candidate?.toLiveScoreModel(
-                    context = context,
-                    activityStarter = activityStarter,
-                    activityIntentHelper = activityIntentHelper,
-                    lockscreenUserManager = lockscreenUserManager,
-                    keyguardStateController = keyguardStateController,
-                )
             )
-        }
-        .hydratedStateOf(
-            traceName = "chip",
-            initialValue = QuickActionChipModel.Hidden(QuickActionChipId.LiveScore),
-        )
+            .flatMapLatest { liveScoresEnabled ->
+                if (!liveScoresEnabled) {
+                    flowOf(QuickActionChipModel.Hidden(QuickActionChipId.LiveScore))
+                } else {
+                    combine(
+                        activeNotificationsInteractor.promotedOngoingNotifications,
+                        activeNotificationsInteractor.allRepresentativeNotifications,
+                    ) { promotedNotifications, allNotifications ->
+                        if (keyguardStateController.isShowing) {
+                            return@combine QuickActionChipModel.Hidden(QuickActionChipId.LiveScore)
+                        }
+                        val orderedNotifications =
+                            promotedNotifications.mapNotNull { notif -> allNotifications[notif.key] }
+                        val candidate =
+                            orderedNotifications.firstOrNull { it.isLiveScoreCandidate() }
+                                ?: allNotifications.values.firstOrNull { it.isLiveScoreCandidate() }
+                        val liveScoreModel =
+                            withContext(Dispatchers.IO) {
+                                candidate?.toLiveScoreModel(
+                                    context = context,
+                                    activityStarter = activityStarter,
+                                    activityIntentHelper = activityIntentHelper,
+                                    lockscreenUserManager = lockscreenUserManager,
+                                    keyguardStateController = keyguardStateController,
+                                )
+                            }
+                        toPopupChipModel(liveScoreModel)
+                    }
+                }
+            }
+            .hydratedStateOf(
+                traceName = "chip",
+                initialValue = QuickActionChipModel.Hidden(QuickActionChipId.LiveScore),
+            )
 
     private fun toPopupChipModel(model: LiveScoreChipModel?): QuickActionChipModel {
         if (model == null) {
@@ -148,7 +160,7 @@ private fun ActiveNotificationModel.toLiveScoreModel(
     val contentDescription = ContentDescription.Loaded(appName)
     return LiveScoreChipModel(
         key = key,
-        icon = statusBarIcon?.loadDrawable(context)?.let { Icon.Loaded(it, contentDescription) },
+        icon = runCatching { statusBarIcon?.loadDrawable(context) }.getOrNull()?.let { Icon.Loaded(it, contentDescription) },
         appName = appName,
         title = content.title?.toString(),
         score = content.shortCriticalText.orEmpty(),

@@ -418,15 +418,19 @@ public class PhoneStatusBarView extends FrameLayout {
                 insets.right,
                 getPaddingBottom());
 
-        // Apply negative paddings to centered area layout so that we'll actually be on the center.
-        Display display = getDisplay();
-        final int winRotation = display != null ? display.getRotation() : Surface.ROTATION_0;
-        LayoutParams centeredAreaParams =
-                (LayoutParams) findViewById(R.id.centered_area).getLayoutParams();
-        centeredAreaParams.leftMargin =
-                winRotation == Surface.ROTATION_0 ? -insets.left : 0;
-        centeredAreaParams.rightMargin =
-                winRotation == Surface.ROTATION_0 ? -insets.right : 0;
+        // Apply negative margins to centered area layout so that we'll actually be on the center.
+        View centeredArea = findViewById(R.id.centered_area);
+        if (centeredArea != null && centeredArea.getLayoutParams() instanceof LayoutParams) {
+            LayoutParams centeredAreaParams = (LayoutParams) centeredArea.getLayoutParams();
+            int leftMargin = -insets.left;
+            int rightMargin = -insets.right;
+            if (centeredAreaParams.leftMargin != leftMargin
+                    || centeredAreaParams.rightMargin != rightMargin) {
+                centeredAreaParams.leftMargin = leftMargin;
+                centeredAreaParams.rightMargin = rightMargin;
+                centeredArea.setLayoutParams(centeredAreaParams);
+            }
+        }
     }
 
     interface HasCornerCutoutFetcher {

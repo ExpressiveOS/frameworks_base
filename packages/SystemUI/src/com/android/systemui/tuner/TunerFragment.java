@@ -64,6 +64,7 @@ public class TunerFragment extends SettingsBasePreferenceFragment {
         @KeepTarget(classConstant = LockscreenFragment.class),
         @KeepTarget(classConstant = NavBarTuner.class),
         @KeepTarget(classConstant = PluginFragment.class),
+        @KeepTarget(classConstant = StatusBarTuner.class),
     })
     @Override
     public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {

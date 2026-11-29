@@ -16,12 +16,11 @@
 
 package com.android.systemui.statusbar.quickactions.popups.ui.viewmodel
 
+import android.content.BroadcastReceiver
 import android.content.Context
-import android.database.ContentObserver
-import android.os.Handler
-import android.os.Looper
-import android.os.UserHandle
-import android.provider.Settings
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.PowerManager
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -97,18 +96,10 @@ constructor(
     private val stopwatchChip by lazy { stopwatchChipFactory.create() }
     private val alarmChip by lazy { alarmChipFactory.create() }
 
-    private var isDynamicIslandEnabled by mutableStateOf(readDynamicIslandEnabled())
-    private val dynamicIslandObserver =
-        object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) {
-                isDynamicIslandEnabled = readDynamicIslandEnabled()
-                if (!isDynamicIslandEnabled) {
-                    currentShownPopupChipId = null
-                }
-            }
-        }
-
-    private var isOnLockscreen by mutableStateOf(false)
+    private var isKeyguardGone by mutableStateOf(false)
+    private var isInteractive by mutableStateOf(
+        context.getSystemService(PowerManager::class.java)?.isInteractive ?: true
+    )
 
     /** The ID of the current chip that is currently active, or `null` if no chip is active. */
     private val currentActiveQuickActionId: QuickActionChipId?
@@ -122,50 +113,34 @@ constructor(
         )
 
     private val incomingQuickActionChipBundle: QuickActionChipBundle by derivedStateOf {
-        QuickActionChipBundle(
-            media = mediaControlChip.chip,
-            privacy = avControlsChip.chip,
-            shareScreen = shareScreenPrivacyIndicator.chip,
-            assistant = assistantIcon.chip,
-            ime = imeIndicatorChip.chip,
-            largeScreenRecording = largeScreenRecordingChip.chip,
-            screenRecord = screenRecordChip.chip,
-            liveScore = liveScoreChip.chip,
-            flashlight = flashlightChip.chip,
-            stopwatch = stopwatchChip.chip,
-            alarm = alarmChip.chip,
-        )
+        if (!StatusBarPopupChips.isEnabled) {
+            QuickActionChipBundle()
+        } else {
+            // Only read AOSP Desktop popup chips; legacy Dynamic Island child VMs are retired.
+            QuickActionChipBundle(
+                media = mediaControlChip.chip,
+                privacy = avControlsChip.chip,
+                shareScreen = shareScreenPrivacyIndicator.chip,
+                assistant = assistantIcon.chip,
+                ime = imeIndicatorChip.chip,
+                largeScreenRecording = largeScreenRecordingChip.chip,
+            )
+        }
     }
 
     val shownQuickActionChips: List<QuickActionChipModel> by derivedStateOf {
-        if (!isDynamicIslandEnabled || isOnLockscreen) {
+        if (!StatusBarPopupChips.isEnabled || !isInteractive || !isKeyguardGone) {
             return@derivedStateOf emptyList()
         }
 
         val bundle = incomingQuickActionChipBundle
         val candidateChips =
-            if (isDynamicIslandEnabled) {
-                listOfNotNull(
-                    bundle.screenRecord,
-                    bundle.liveScore,
-                    bundle.flashlight,
-                    bundle.stopwatch,
-                    bundle.alarm,
-                    bundle.media,
-                    bundle.privacy.takeIf { StatusBarPopupChips.isEnabled },
-                    bundle.shareScreen.takeIf { StatusBarPopupChips.isEnabled },
-                )
-            } else if (StatusBarPopupChips.isEnabled) {
-                listOfNotNull(
-                    bundle.media,
-                    bundle.privacy,
-                    bundle.shareScreen,
-                    bundle.largeScreenRecording,
-                )
-            } else {
-                // Keep media ticker available even when popup chips modernization is disabled.
-                listOfNotNull(bundle.media)
-            }
+            listOfNotNull(
+                bundle.media,
+                bundle.privacy,
+                bundle.shareScreen,
+                bundle.largeScreenRecording,
+            )
 
         candidateChips
             .filterIsInstance<QuickActionChipModel.PopupChip>()
@@ -201,41 +176,54 @@ constructor(
                     },
                 )
             } +
-            (if (StatusBarPopupChips.isEnabled) {
-                listOfNotNull(bundle.assistant, bundle.ime).filter {
-                    it !is QuickActionChipModel.Hidden
-                }
-            } else {
-                emptyList()
-            })
+            listOfNotNull(bundle.assistant, bundle.ime).filter {
+                it !is QuickActionChipModel.Hidden
+            }
     }
 
     override suspend fun onActivated() {
+        if (!StatusBarPopupChips.isEnabled) {
+            awaitCancellation()
+        }
         coroutineScope {
-            context.contentResolver.registerContentObserver(
-                Settings.System.getUriFor(
-                    Settings.System.STATUS_BAR_SHOW_DYNAMIC_ISLAND
-                ),
-                false,
-                dynamicIslandObserver,
-                UserHandle.USER_ALL,
-            )
-            dynamicIslandObserver.onChange(false)
+            val screenReceiver =
+                object : BroadcastReceiver() {
+                    override fun onReceive(ctx: Context, intent: Intent) {
+                        when (intent.action) {
+                            Intent.ACTION_SCREEN_ON -> isInteractive = true
+                            Intent.ACTION_SCREEN_OFF -> {
+                                isInteractive = false
+                                currentShownPopupChipId = null
+                                quickActionsInteractor.close()
+                            }
+                        }
+                    }
+                }
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
+            }
+            context.registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            isInteractive =
+                context.getSystemService(PowerManager::class.java)?.isInteractive ?: true
 
             launch {
-                keyguardTransitionInteractor.isFinishedIn(KeyguardState.LOCKSCREEN)
-                    .collectLatest { isOnLockscreen = it }
+                keyguardTransitionInteractor.isFinishedIn(KeyguardState.GONE)
+                    .collectLatest { gone ->
+                        isKeyguardGone = gone
+                        if (!gone) {
+                            currentShownPopupChipId = null
+                            quickActionsInteractor.close()
+                        }
+                    }
             }
 
+            // Only activate AOSP Desktop chips; orphaned Dynamic Island VMs
+            // (screenRecord/liveScore/flashlight/stopwatch/alarm) are retired.
             launch { avControlsChip.activate() }
             launch { mediaControlChip.activate() }
             launch { shareScreenPrivacyIndicator.activate() }
             launch { largeScreenRecordingChip.activate() }
-            launch { screenRecordChip.activate() }
-            launch { liveScoreChip.activate() }
-            launch { flashlightChip.activate() }
-            launch { stopwatchChip.activate() }
-            launch { alarmChip.activate() }
             if (StatusBarAssistantIcon.isEnabled) {
                 launch { assistantIcon.activate() }
             }
@@ -266,7 +254,7 @@ constructor(
             try {
                 awaitCancellation()
             } finally {
-                context.contentResolver.unregisterContentObserver(dynamicIslandObserver)
+                runCatching { context.unregisterReceiver(screenReceiver) }
             }
         }
     }
@@ -310,15 +298,6 @@ constructor(
                     stopwatch,
                     alarm,
                 )
-    }
-
-    private fun readDynamicIslandEnabled(): Boolean {
-        return Settings.System.getIntForUser(
-            context.contentResolver,
-            Settings.System.STATUS_BAR_SHOW_DYNAMIC_ISLAND,
-            0,
-            UserHandle.USER_CURRENT,
-        ) != 0
     }
 
     @AssistedFactory

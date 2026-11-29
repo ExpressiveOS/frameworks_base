@@ -29,12 +29,14 @@ import android.os.Looper
 import android.os.UserHandle
 import android.provider.Settings
 import android.view.View
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.android.app.animation.Interpolators
-import com.android.systemui.android.batterybar.BatteryBarController
+import com.android.systemui.Dependency
 import com.android.systemui.android.logo.LogoImage
+import com.android.systemui.settings.UserTracker
 import com.android.systemui.clock.ClockModernization
 import com.android.systemui.display.dagger.SystemUIDisplaySubcomponent.PerDisplaySingleton
 import com.android.systemui.lifecycle.repeatWhenAttached
@@ -54,6 +56,7 @@ import com.android.systemui.statusbar.pipeline.shared.ui.viewmodel.HomeStatusBar
 import com.android.systemui.statusbar.phone.ui.StatusBarIconController
 import com.android.systemui.statusbar.policy.Clock
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -129,52 +132,53 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
         rightClock?.hideInitially(state = View.GONE)
         notificationIconsArea.hideInitially()
 
-        val batteryBar: BatteryBarController = view.requireViewById(R.id.battery_bar)
         val leftLogo: LogoImage = view.requireViewById(R.id.statusbar_logo)
 
         val leftSideArea: View =
             view.requireViewById(R.id.status_bar_start_side_except_heads_up)
         val centeredArea: View? = view.findViewById(R.id.centered_area)
-        val lyricView =
-            object : LyricViewController(view.context, view) {
-                private var isNotificationIconsVisible = true
-                private var hideForHun = false
-
-                override fun showLyricView(animate: Boolean) {
-                    if (!isNotificationIconsVisible || hideForHun) {
-                        hideLyricView(animate)
-                        return
-                    }
-                    leftSideArea.hide(View.INVISIBLE, animate)
-                    centeredArea?.hide(View.INVISIBLE, animate)
-                    this.view.show(animate)
-                }
-
-                override fun hideLyricView(animate: Boolean) {
-                    this.view.hide(View.INVISIBLE, animate)
-                    // Only restore these views if nothing else needs them hidden right now.
-                    // Otherwise we'd fight the HUN or chip logic for the same region.
-                    if (isNotificationIconsVisible && !hideForHun) {
-                        leftSideArea.show(animate)
-                        centeredArea?.show(animate)
-                    }
-                }
-
-                fun updateConditions(isNotificationIconsVisible: Boolean, hideForHun: Boolean) {
-                    this.isNotificationIconsVisible = isNotificationIconsVisible
-                    this.hideForHun = hideForHun
-                    if (isLyricStarted()) {
-                        showLyricView(true)
-                    } else {
-                        hideLyricView(true)
-                    }
-                }
-            }
-        lyricView.view.hideInitially()
+        view.findViewById<View>(R.id.lyric_container)?.hideInitially()
 
         view.repeatWhenAttached {
             repeatOnLifecycle(Lifecycle.State.CREATED) {
                 val context = view.context
+
+                val lyricView =
+                    object : LyricViewController(context, view) {
+                        private var isNotificationIconsVisible = true
+                        private var hideForHun = false
+
+                        override fun showLyricView(animate: Boolean) {
+                            if (!isNotificationIconsVisible || hideForHun) {
+                                hideLyricView(animate)
+                                return
+                            }
+                            leftSideArea.hide(View.INVISIBLE, animate)
+                            centeredArea?.hide(View.INVISIBLE, animate)
+                            this.view.show(animate)
+                        }
+
+                        override fun hideLyricView(animate: Boolean) {
+                            this.view.hide(View.INVISIBLE, animate)
+                            // Only restore these views if nothing else needs them hidden right now.
+                            // Otherwise we'd fight the HUN or chip logic for the same region.
+                            if (isNotificationIconsVisible && !hideForHun) {
+                                leftSideArea.show(animate)
+                                centeredArea?.show(animate)
+                            }
+                        }
+
+                        fun updateConditions(isNotificationIconsVisible: Boolean, hideForHun: Boolean) {
+                            this.isNotificationIconsVisible = isNotificationIconsVisible
+                            this.hideForHun = hideForHun
+                            if (isLyricStarted()) {
+                                showLyricView(true)
+                            } else {
+                                hideLyricView(true)
+                            }
+                        }
+                    }
+                lyricView.view.hideInitially()
 
                 val batteryVisible = MutableStateFlow<Boolean>(true)
                 val clockState =
@@ -216,67 +220,68 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
                 val dynamicIslandUri: Uri =
                     Settings.System.getUriFor(Settings.System.STATUS_BAR_SHOW_DYNAMIC_ISLAND)
 
+                var clockAutoHideEnabled = false
+                var taskStackRegistered = false
+                var autoHideRefreshJob: Job? = null
+
+                fun refreshClockAutoHideAsync() {
+                    if (!clockAutoHideEnabled) {
+                        autoHideRefreshJob?.cancel()
+                        clockState.update { if (it.autoHide) it.copy(autoHide = false) else it }
+                        return
+                    }
+                    autoHideRefreshJob?.cancel()
+                    autoHideRefreshJob = launch(Dispatchers.IO) {
+                        val autoHide = shouldClockAutoHideForCurrentTask()
+                        clockState.update { current ->
+                            val target = clockAutoHideEnabled && autoHide
+                            if (current.autoHide != target) current.copy(autoHide = target) else current
+                        }
+                    }
+                }
+
                 val taskStackListener =
                     object : TaskStackChangeListener {
                         override fun onTaskStackChanged() {
-                            val autoHide = shouldClockAutoHideForCurrentTask()
-
-                            if (clockState.value.autoHide != autoHide) {
-                                clockState.update { it.copy(autoHide = autoHide) }
-                            }
+                            refreshClockAutoHideAsync()
                         }
                     }
 
                 val contentObserver =
                     object : ContentObserver(Handler(Looper.getMainLooper())) {
                         override fun onChange(selfChange: Boolean, uri: Uri?) {
-                            batteryVisible.update { current ->
-                                when (uri) {
-                                    iconHideListUri -> {
-                                        !StatusBarIconController.getIconHideList(
-                                                context,
-                                                Settings.Secure.getString(
-                                                    context.contentResolver,
-                                                    StatusBarIconController.ICON_HIDE_LIST,
-                                                ),
-                                            )
-                                            .contains("battery")
-                                    }
-                                    else -> current
+                            if (uri == iconHideListUri) {
+                                val hideList = StatusBarIconController.getIconHideList(
+                                    context,
+                                    Settings.Secure.getStringForUser(
+                                        context.contentResolver,
+                                        StatusBarIconController.ICON_HIDE_LIST,
+                                        UserHandle.USER_CURRENT,
+                                    ),
+                                )
+                                batteryVisible.value = !hideList.contains("battery")
+                                clockState.update { it.copy(denyListed = hideList.contains("clock")) }
+                                return
+                            }
+
+                            if (uri == clockAutoHideUri) {
+                                val enabled = context.contentResolver.readClockAutoHide() != 0
+                                clockAutoHideEnabled = enabled
+                                if (enabled && !taskStackRegistered) {
+                                    TaskStackChangeListeners.getInstance()
+                                        .registerTaskStackListener(taskStackListener)
+                                    taskStackRegistered = true
+                                } else if (!enabled && taskStackRegistered) {
+                                    TaskStackChangeListeners.getInstance()
+                                        .unregisterTaskStackListener(taskStackListener)
+                                    taskStackRegistered = false
                                 }
+                                refreshClockAutoHideAsync()
+                                return
                             }
 
                             clockState.update { current ->
                                 when (uri) {
-                                    clockAutoHideUri -> {
-                                        val enabled =
-                                            context.contentResolver.readClockAutoHide() != 0
-
-                                        if (enabled) {
-                                            TaskStackChangeListeners.getInstance()
-                                                .registerTaskStackListener(taskStackListener)
-                                        } else {
-                                            TaskStackChangeListeners.getInstance()
-                                                .unregisterTaskStackListener(taskStackListener)
-                                        }
-
-                                        current.copy(
-                                            autoHide =
-                                                enabled && shouldClockAutoHideForCurrentTask()
-                                        )
-                                    }
-                                    iconHideListUri ->
-                                        current.copy(
-                                            denyListed =
-                                                StatusBarIconController.getIconHideList(
-                                                        context,
-                                                        Settings.Secure.getString(
-                                                            context.contentResolver,
-                                                            StatusBarIconController.ICON_HIDE_LIST,
-                                                        ),
-                                                    )
-                                                    .contains("clock")
-                                        )
                                     statusBarClockUri ->
                                         current.copy(
                                             position = context.contentResolver.readClockPosition()
@@ -339,9 +344,13 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
                 val job = coroutineContext[Job]
                 job?.invokeOnCompletion {
                     runCatching {
+                        autoHideRefreshJob?.cancel()
                         context.contentResolver.unregisterContentObserver(contentObserver)
-                        TaskStackChangeListeners.getInstance()
-                            .unregisterTaskStackListener(taskStackListener)
+                        if (taskStackRegistered) {
+                            TaskStackChangeListeners.getInstance()
+                                .unregisterTaskStackListener(taskStackListener)
+                            taskStackRegistered = false
+                        }
                     }
                 }
                 listener?.let { listener ->
@@ -422,7 +431,7 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
 
                     launch {
                         batteryVisible.collect { isVisible ->
-                            batteryView.isVisible = isVisible
+                            batteryView?.isVisible = isVisible
                         }
                     }
 
@@ -512,7 +521,6 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
                 launch {
                     viewModel.isNotificationIconContainerVisible.collect { vis ->
                         notificationIconsArea.adjustVisibility(vis)
-                        batteryBar.adjustVisibility(vis)
                         leftLogo.adjustVisibility(vis)
                     }
                 }
@@ -555,9 +563,19 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
                     UserHandle.USER_ALL,
                 )
                 lyricContentObserver.onChange(false, lyricEnabledUri)
+                val userTracker = runCatching { Dependency.get(UserTracker::class.java) }.getOrNull()
+                val userSwitchCallback = object : UserTracker.Callback {
+                    override fun onUserChanged(newUser: Int, userContext: Context) {
+                        urisToObserve.forEach { uri -> contentObserver.onChange(false, uri) }
+                        lyricContentObserver.onChange(false, lyricEnabledUri)
+                    }
+                }
+                userTracker?.addCallback(userSwitchCallback, context.mainExecutor)
                 job?.invokeOnCompletion {
                     runCatching {
+                        userTracker?.removeCallback(userSwitchCallback)
                         context.contentResolver.unregisterContentObserver(lyricContentObserver)
+                        lyricView.destroy()
                     }
                 }
 
@@ -731,6 +749,7 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
             clock.setBackgroundResource(0)
             clock.setPaddingRelative(padding.start, padding.top, padding.end, padding.bottom)
             clock.setMaskTextMode(false)
+            clock.setStaticColor(false)
             // Reset text color - Clock will handle it via DarkIconDispatcher
         }
 
@@ -845,7 +864,10 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
             clock.setMaskTextMode(true)
         } else {
             clock.setMaskTextMode(false)
-            clock.setStaticColor(false)
+            val blended = ColorUtils.blendARGB(startColor, endColor, 0.5f)
+            val useDarkText = ColorUtils.calculateLuminance(blended) > 0.45
+            clock.setStaticColor(true)
+            clock.setTextColor(if (useDarkText) CHIP_TEXT_DARK else Color.WHITE)
         }
     }
 

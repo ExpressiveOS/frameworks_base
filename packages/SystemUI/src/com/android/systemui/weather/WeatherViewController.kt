@@ -23,6 +23,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.UserHandle
 import android.provider.Settings
+import android.util.Log
 import android.view.View
 import android.widget.ImageView
 import android.widget.TextView
@@ -57,6 +58,7 @@ class WeatherViewController(
 
         override fun onDozingChanged(dozing: Boolean) {
             mDozing = dozing
+            weatherTemp.isSelected = !dozing
             updateIconTint()
         }
     }
@@ -178,10 +180,13 @@ class WeatherViewController(
         }
     }
 
+    private var weatherFetchJob: Job? = null
+
     private fun updateWeather() {
         val settings = weatherSettingsFlow.value
 
         if (!settings.weatherEnabled) {
+            weatherFetchJob?.cancel()
             hideAllViews()
             return
         }
@@ -189,27 +194,42 @@ class WeatherViewController(
         val shouldShow = if (isCustomClock) settings.customClockWeather
                          else !settings.customClockWeather
         if (!shouldShow) {
+            weatherFetchJob?.cancel()
             hideAllViews()
             return
         }
 
-        try {
-            OmniJawsClient.get().queryWeather(context)
-            weatherInfo = OmniJawsClient.get().weatherInfo
-            weatherInfo?.let { info ->
-                weatherIcon.setImageDrawable(
-                    OmniJawsClient.get().getWeatherConditionImage(context, 
-                    info.conditionCode))
+        val activeScope = scope ?: return
+        weatherFetchJob?.cancel()
+        weatherFetchJob = activeScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    val client = OmniJawsClient.get()
+                    client.queryWeather(context)
+                    val info = client.weatherInfo
+                    val icon = info?.let {
+                        client.getWeatherConditionImage(context, it.conditionCode)
+                    }
+                    Pair(info, icon)
+                } catch (e: Exception) {
+                    Log.w("WeatherViewController", "Failed to query weather", e)
+                    null
+                }
+            }
+            if (!isActive) return@launch
+            result?.first?.let { info ->
+                weatherInfo = info
+                weatherIcon.setImageDrawable(result.second)
                 updateIconTint()
                 weatherTemp.text = buildWeatherText(info)
-                weatherTemp.isSelected = true
+                weatherTemp.isSelected = !mDozing
             }
-        } catch (e: Exception) {}
-
-        applyElementVisibility(settings)
+            applyElementVisibility(weatherSettingsFlow.value)
+        }
     }
 
     private fun hideAllViews() {
+        weatherTemp.isSelected = false
         listOf(weatherInfoView, weatherIcon, weatherTemp).forEach {
             it.visibility = View.GONE
         }
@@ -217,9 +237,6 @@ class WeatherViewController(
 
     private fun showAllViews() {
         scope?.launch {
-            listOf(weatherInfoView, weatherIcon, weatherTemp).forEach {
-                it.visibility = View.VISIBLE
-            }
             applyElementVisibility(weatherSettingsFlow.value)
         }
     }
@@ -230,8 +247,12 @@ class WeatherViewController(
             else !settings.customClockWeather
         )
         val visibility = if (show) View.VISIBLE else View.GONE
+        weatherInfoView.visibility = visibility
         weatherIcon.visibility = visibility
         weatherTemp.visibility = visibility
+        if (!show) {
+            weatherTemp.isSelected = false
+        }
     }
 
     private fun buildWeatherText(info: OmniJawsClient.WeatherInfo): String {

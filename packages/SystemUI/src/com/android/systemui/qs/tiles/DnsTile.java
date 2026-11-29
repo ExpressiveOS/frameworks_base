@@ -101,6 +101,12 @@ public class DnsTile extends QSTileImpl<BooleanState> {
     }
 
     @Override
+    protected void handleDestroy() {
+        handleSetListening(false);
+        super.handleDestroy();
+    }
+
+    @Override
     public Intent getLongClickIntent() {
         return new Intent(Settings.ACTION_PRIVATE_DNS_SETTING);
     }

@@ -300,6 +300,10 @@ public final class NotificationPanelViewController implements
              "system:" + Settings.System.STATUS_BAR_CUSTOM_HEADER_HEIGHT;
      private static final String STATUS_BAR_CUSTOM_HEADER_SHADOW =
              "system:" + Settings.System.STATUS_BAR_CUSTOM_HEADER_SHADOW;
+     private static final String LOCK_SCREEN_CUSTOM_CLOCK_STYLE =
+             Settings.Secure.LOCK_SCREEN_CUSTOM_CLOCK_STYLE;
+     private static final String LOCKSCREEN_WIDGETS_ENABLED =
+             "system:lockscreen_widgets_enabled";
 
     private static final Rect M_DUMMY_DIRTY_RECT = new Rect(0, 0, 1, 1);
     private static final Rect EMPTY_RECT = new Rect();
@@ -563,6 +567,8 @@ public final class NotificationPanelViewController implements
 
     private boolean mBrightnessControl;
     private boolean mBrightnessControlLockscreen;
+    private boolean mCustomClockEnabled;
+    private boolean mLockscreenWidgetsEnabled;
 
     private FadingEdgeLayout mQsHeaderLayout;
     private ImageView mQsHeaderImageView;
@@ -933,7 +939,6 @@ public final class NotificationPanelViewController implements
         mAlternateBouncerInteractor = alternateBouncerInteractor;
         mQsHeaderLayout = mView.requireViewById(R.id.layout_header);
         mQsHeaderImageView = mView.requireViewById(R.id.qs_header_image_view);
-        mStatusBarHeaderMachine = new StatusBarHeaderMachine(context);
         dumpManager.registerDumpable(this);
     }
 
@@ -1299,12 +1304,10 @@ public final class NotificationPanelViewController implements
 
     private boolean shouldForceSmallClock() {
         return !isOnAod()
-                // True on small landscape screens
-                && mResources.getBoolean(R.bool.force_small_clock_on_lockscreen) ||
-                (Settings.Secure.getIntForUser(
-                    mContentResolver, Settings.Secure.LOCK_SCREEN_CUSTOM_CLOCK_STYLE, 0, UserHandle.USER_CURRENT) != 0 ||
-                 Settings.System.getIntForUser(
-                    mContentResolver, "lockscreen_widgets_enabled", 0, UserHandle.USER_CURRENT) != 0);
+                // True on small landscape screens or when custom clock / lockscreen widgets active
+                && (mResources.getBoolean(R.bool.force_small_clock_on_lockscreen)
+                        || mCustomClockEnabled
+                        || mLockscreenWidgetsEnabled);
     }
 
     private void updateKeyguardStatusViewAlignment() {
@@ -2033,14 +2036,15 @@ public final class NotificationPanelViewController implements
         updatePanelExpanded();
         updateGestureExclusionRect();
 
-        if (mQsController.isExpandImmediate() && !mQsController.getFullyExpanded()) {
-            mNotificationStackScrollLayoutController.getView().setAlpha(0f);
-        } else {
-            mNotificationStackScrollLayoutController.getView().setAlpha(1f);
+        final float targetNsslAlpha =
+                (mQsController.isExpandImmediate() && !mQsController.getFullyExpanded()) ? 0f : 1f;
+        final View nsslView = mNotificationStackScrollLayoutController.getView();
+        if (nsslView.getAlpha() != targetNsslAlpha) {
+            nsslView.setAlpha(targetNsslAlpha);
         }
 
         if (mHeaderImageEnabled) {
-            mView.post(() -> updateHeaderImage());
+            updateHeaderImage();
         }
 
         if (DEBUG_DRAWABLE) {
@@ -3663,7 +3667,7 @@ public final class NotificationPanelViewController implements
         @Override
         public void onUiModeChanged() {
             // The header provider's picture can have a light and a dark version: ask again
-            if (mHeaderImageEnabled) {
+            if (mHeaderImageEnabled && mStatusBarHeaderMachine != null) {
                 mStatusBarHeaderMachine.updateEnablement();
             }
         }
@@ -3813,13 +3817,12 @@ public final class NotificationPanelViewController implements
             }
             mConfigurationController.addCallback(mConfigurationListener);
 
-            mStatusBarHeaderMachine.addObserver(this);
-            mStatusBarHeaderMachine.updateEnablement();
-
             mTunerService.addTunable(this, DOUBLE_TAP_SLEEP_GESTURE);
             mTunerService.addTunable(this, STATUS_BAR_TRIPLE_TAP_FREEFORM);
             mTunerService.addTunable(this, STATUS_BAR_BRIGHTNESS_CONTROL);
             mTunerService.addTunable(this, STATUS_BAR_BRIGHTNESS_CONTROL_LOCKSCREEN);
+            mTunerService.addTunable(this, LOCK_SCREEN_CUSTOM_CLOCK_STYLE);
+            mTunerService.addTunable(this, LOCKSCREEN_WIDGETS_ENABLED);
             mTunerService.addTunable(this, STATUS_BAR_CUSTOM_HEADER);
             mTunerService.addTunable(this, STATUS_BAR_CUSTOM_HEADER_HEIGHT);
             mTunerService.addTunable(this, STATUS_BAR_CUSTOM_HEADER_SHADOW);
@@ -3839,7 +3842,9 @@ public final class NotificationPanelViewController implements
                     .removeTagListener(QS.TAG, mQsController.getQsFragmentListener());
             mStatusBarStateController.removeCallback(mStatusBarStateListener);
             mConfigurationController.removeCallback(mConfigurationListener);
-            mStatusBarHeaderMachine.removeObserver(this);
+            if (mStatusBarHeaderMachine != null) {
+                mStatusBarHeaderMachine.removeObserver(this);
+            }
             mTunerService.removeTunable(this);
             mFalsingManager.removeTapListener(mFalsingTapListener);
         }
@@ -3865,9 +3870,23 @@ public final class NotificationPanelViewController implements
                     mBrightnessControlLockscreen =
                             TunerService.parseIntegerSwitch(newValue, false);
                     break;
+                case LOCK_SCREEN_CUSTOM_CLOCK_STYLE:
+                    mCustomClockEnabled = TunerService.parseInteger(newValue, 0) != 0;
+                    break;
+                case LOCKSCREEN_WIDGETS_ENABLED:
+                    mLockscreenWidgetsEnabled = TunerService.parseInteger(newValue, 0) != 0;
+                    break;
                 case STATUS_BAR_CUSTOM_HEADER:
                     mHeaderImageEnabled =
                             TunerService.parseIntegerSwitch(newValue, false);
+                    if (mHeaderImageEnabled) {
+                        StatusBarHeaderMachine machine = getOrCreateStatusBarHeaderMachine();
+                        machine.addObserver(this);
+                        machine.updateEnablement();
+                    } else if (mStatusBarHeaderMachine != null) {
+                        mStatusBarHeaderMachine.updateEnablement();
+                        mStatusBarHeaderMachine.removeObserver(this);
+                    }
                     mView.post(() -> updateHeaderImage());
                     break;
                 case STATUS_BAR_CUSTOM_HEADER_HEIGHT:
@@ -4682,7 +4701,17 @@ public final class NotificationPanelViewController implements
         updateHeaderImage();
     }
 
+    private StatusBarHeaderMachine getOrCreateStatusBarHeaderMachine() {
+        if (mStatusBarHeaderMachine == null) {
+            mStatusBarHeaderMachine = new StatusBarHeaderMachine(mView.getContext());
+        }
+        return mStatusBarHeaderMachine;
+    }
+
     private void updateHeaderImage() {
+        if (mQsHeaderLayout == null || mQsHeaderImageView == null) {
+            return;
+        }
         Configuration config = mView.getResources().getConfiguration();
         float shadeHeaderExpansion = mShadeHeaderController.getShadeExpandedFraction();
         if (mHeaderImageEnabled && shadeHeaderExpansion > 0f &&
@@ -4690,6 +4719,9 @@ public final class NotificationPanelViewController implements
             mCurrentBackground != null && mQsHeaderImageView.getDrawable() != null) {
 
             if (mQsHeaderLayout.getVisibility() != View.VISIBLE) {
+                if (mStatusBarHeaderMachine != null) {
+                    mStatusBarHeaderMachine.requestRefreshIfNeeded();
+                }
                 int headerImageHeight = (int) TypedValue.applyDimension(
                         TypedValue.COMPLEX_UNIT_DIP,
                         mHeaderImageHeight,
@@ -4716,8 +4748,11 @@ public final class NotificationPanelViewController implements
 
             startHeaderAnimIfPossible();
         } else {
-            mQsHeaderLayout.setVisibility(View.GONE);
-            stopHeaderAnimIfRunning();
+            mShadeHeaderExpansion = 0f;
+            if (mQsHeaderLayout.getVisibility() != View.GONE) {
+                mQsHeaderLayout.setVisibility(View.GONE);
+                stopHeaderAnimIfRunning();
+            }
         }
     }
 

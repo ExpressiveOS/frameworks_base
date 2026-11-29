@@ -145,7 +145,7 @@ class ChargingAnimationSettingsRepository(context: Context) {
         }
         
         try {
-            resolver.registerContentObserver(uri, false, observer)
+            resolver.registerContentObserver(uri, false, observer, UserHandle.USER_ALL)
             val initialValue = Settings.System.getIntForUser(resolver, key, default, UserHandle.USER_CURRENT)
             trySend(initialValue)
         } catch (e: Exception) {

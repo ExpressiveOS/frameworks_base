@@ -22,16 +22,21 @@ import android.database.ContentObserver
 import android.graphics.Color
 import android.net.Uri
 import android.os.Handler
-import android.os.UserHandle
 import android.os.Looper
+import android.os.UserHandle
 import android.provider.Settings
 import com.android.systemui.dagger.SysUISingleton
-
+import com.android.systemui.dagger.qualifiers.Main
+import com.android.systemui.settings.UserTracker
+import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.Executor
 import javax.inject.Inject
 
 @SysUISingleton
 class PulseSettingsRepository @Inject constructor(
-    private val context: Context
+    private val context: Context,
+    private val userTracker: UserTracker,
+    @Main private val mainExecutor: Executor,
 ) {
 
     companion object {
@@ -53,32 +58,41 @@ class PulseSettingsRepository @Inject constructor(
         private const val DEFAULT_COLOR = "lavalamp"
         private const val DEFAULT_CUSTOM_COLOR = Color.WHITE
         private const val DEFAULT_RENDERER = "solid"
-        private const val DEFAULT_SHOW_ON_AMBIENT = true
+        private const val DEFAULT_SHOW_ON_AMBIENT = false
         private const val DEFAULT_SHOW_ON_MEDIA_PLAYER = false
-        private const val DEFAULT_HEIGHT_MULTIPLIER = 100 // 100 = 1.0x (normal height)
-        private const val DEFAULT_HAPTICS_ENABLED = false
+        private const val DEFAULT_HEIGHT_MULTIPLIER = 100
         private const val DEFAULT_HAPTICS_MODE = 0
         private const val DEFAULT_CAPTURE_MODE = 0
     }
 
     private val handler = Handler(Looper.getMainLooper())
     private var settingsObserver: SettingsObserver? = null
-    private var onSettingsChangedListener: (() -> Unit)? = null
+    private var userTrackerRegistered = false
+    private val listeners = CopyOnWriteArraySet<() -> Unit>()
 
-    private var cachedEnabled: Boolean? = null
-    private var cachedBarCount: Int? = null
-    private var cachedRoundedBars: Boolean? = null
-    private var cachedColorMode: String? = null
-    private var cachedCustomColor: Int? = null
-    private var cachedRenderer: String? = null
-    private var cachedShowOnAmbient: Boolean? = null
-    private var cachedShowOnMediaPlayer: Boolean? = null
-    private var cachedHeightMultiplier: Float? = null
-    private var cachedHapticsEnabled: Boolean? = null
-    private var cachedHapticsMode: Int? = null
-    private var cachedCaptureMode: PulseAudioDataProcessor.CaptureMode? = null
+    private val userChangedCallback = object : UserTracker.Callback {
+        override fun onUserChanged(newUser: Int, userContext: Context) {
+            invalidateCache()
+        }
+    }
+
+    @Volatile private var cachedEnabled: Boolean? = null
+    @Volatile private var cachedBarCount: Int? = null
+    @Volatile private var cachedRoundedBars: Boolean? = null
+    @Volatile private var cachedColorMode: String? = null
+    @Volatile private var cachedCustomColor: Int? = null
+    @Volatile private var cachedRenderer: String? = null
+    @Volatile private var cachedShowOnAmbient: Boolean? = null
+    @Volatile private var cachedShowOnMediaPlayer: Boolean? = null
+    @Volatile private var cachedHeightMultiplier: Float? = null
+    @Volatile private var cachedHapticsMode: Int? = null
+    @Volatile private var cachedCaptureMode: PulseAudioDataProcessor.CaptureMode? = null
 
     fun startObserving() {
+        if (!userTrackerRegistered) {
+            userTracker.addCallback(userChangedCallback, mainExecutor)
+            userTrackerRegistered = true
+        }
         if (settingsObserver != null) return
 
         settingsObserver = SettingsObserver(handler) { invalidateCache() }
@@ -93,111 +107,99 @@ class PulseSettingsRepository @Inject constructor(
             Settings.Secure.getUriFor(PULSE_SHOW_ON_AMBIENT),
             Settings.Secure.getUriFor(PULSE_SHOW_ON_MEDIA_PLAYER),
             Settings.Secure.getUriFor(PULSE_HEIGHT_MULTIPLIER),
-            Settings.Secure.getUriFor(PULSE_RENDERER),
             Settings.Secure.getUriFor(PULSE_BASS_HAPTICS),
             Settings.Secure.getUriFor(PULSE_CAPTURE_MODE)
         ).forEach { uri ->
-            context.contentResolver.registerContentObserver(uri, false,
-                settingsObserver!!, UserHandle.USER_ALL)
+            context.contentResolver.registerContentObserver(
+                uri, false, settingsObserver!!, UserHandle.USER_ALL
+            )
         }
     }
 
     fun stopObserving() {
+        if (listeners.isNotEmpty()) return
         settingsObserver?.let {
             context.contentResolver.unregisterContentObserver(it)
             settingsObserver = null
         }
+        if (userTrackerRegistered) {
+            userTracker.removeCallback(userChangedCallback)
+            userTrackerRegistered = false
+        }
     }
 
     fun setOnSettingsChangedListener(listener: () -> Unit) {
-        onSettingsChangedListener = listener
+        listeners.add(listener)
+    }
+
+    fun removeOnSettingsChangedListener(listener: () -> Unit) {
+        listeners.remove(listener)
     }
 
     fun isPulseEnabled(): Boolean {
-        if (cachedEnabled == null) {
-            cachedEnabled = getSecureSetting(PULSE_ENABLED, DEFAULT_ENABLED)
-        }
-        return cachedEnabled!!
+        cachedEnabled?.let { return it }
+        return getSecureSetting(PULSE_ENABLED, DEFAULT_ENABLED).also { cachedEnabled = it }
     }
 
     fun getBarCount(): Int {
-        if (cachedBarCount == null) {
-            cachedBarCount = getSecureSetting(PULSE_BAR_COUNT, DEFAULT_BAR_COUNT).coerceIn(8, 64)
-        }
-        return cachedBarCount!!
+        cachedBarCount?.let { return it }
+        return getSecureSetting(PULSE_BAR_COUNT, DEFAULT_BAR_COUNT)
+            .coerceIn(8, 64).also { cachedBarCount = it }
     }
 
     fun isRoundedBarsEnabled(): Boolean {
-        if (cachedRoundedBars == null) {
-            cachedRoundedBars = getSecureSetting(PULSE_ROUNDED_BARS, DEFAULT_ROUNDED_BARS)
-        }
-        return cachedRoundedBars!!
+        cachedRoundedBars?.let { return it }
+        return getSecureSetting(PULSE_ROUNDED_BARS, DEFAULT_ROUNDED_BARS).also { cachedRoundedBars = it }
     }
 
     fun getColorMode(): String {
-        if (cachedColorMode == null) {
-            cachedColorMode = getSecureStringSetting(PULSE_COLOR, DEFAULT_COLOR)
-        }
-        return cachedColorMode!!
+        cachedColorMode?.let { return it }
+        return getSecureStringSetting(PULSE_COLOR, DEFAULT_COLOR).also { cachedColorMode = it }
     }
 
     fun getCustomColor(): Int {
-        if (cachedCustomColor == null) {
-            cachedCustomColor = getSecureSetting(PULSE_CUSTOM_COLOR, DEFAULT_CUSTOM_COLOR)
-        }
-        return cachedCustomColor!!
+        cachedCustomColor?.let { return it }
+        return getSecureSetting(PULSE_CUSTOM_COLOR, DEFAULT_CUSTOM_COLOR).also { cachedCustomColor = it }
     }
 
     fun isPulseShowOnAmbient(): Boolean {
-        if (cachedShowOnAmbient == null) {
-            cachedShowOnAmbient = getSecureSetting(PULSE_SHOW_ON_AMBIENT, DEFAULT_SHOW_ON_AMBIENT)
-        }
-        return cachedShowOnAmbient!!
+        cachedShowOnAmbient?.let { return it }
+        return getSecureSetting(PULSE_SHOW_ON_AMBIENT, DEFAULT_SHOW_ON_AMBIENT).also { cachedShowOnAmbient = it }
     }
 
     fun isPulseMediaEnabled(): Boolean {
-        if (cachedShowOnMediaPlayer == null) {
-            cachedShowOnMediaPlayer = getSecureSetting(PULSE_SHOW_ON_MEDIA_PLAYER, DEFAULT_SHOW_ON_MEDIA_PLAYER)
-        }
-        return cachedShowOnMediaPlayer!!
+        cachedShowOnMediaPlayer?.let { return it }
+        return getSecureSetting(PULSE_SHOW_ON_MEDIA_PLAYER, DEFAULT_SHOW_ON_MEDIA_PLAYER)
+            .also { cachedShowOnMediaPlayer = it }
     }
 
     fun getStyleMode(): String {
-        // Valid values: "solid", "fading", "neon", "retro", "minimal",
-        //               "sparkle", "matrix", "particle", "waveform"
-        if (cachedRenderer == null) {
-            val raw = getSecureStringSetting(PULSE_RENDERER, DEFAULT_RENDERER)
-            cachedRenderer = when (raw) {
-                "solid", "fading", "neon", "retro", "minimal",
-                "sparkle", "matrix", "particle", "waveform", "dotwave" -> raw
-                else -> DEFAULT_RENDERER
-            }
+        cachedRenderer?.let { return it }
+        val raw = getSecureStringSetting(PULSE_RENDERER, DEFAULT_RENDERER)
+        val valid = when (raw) {
+            "solid", "fading", "neon", "retro", "minimal",
+            "sparkle", "matrix", "particle", "waveform", "dotwave" -> raw
+            else -> DEFAULT_RENDERER
         }
-        return cachedRenderer!!
+        cachedRenderer = valid
+        return valid
     }
 
     fun getHeightMultiplier(): Float {
-        if (cachedHeightMultiplier == null) {
-            val value = getSecureSetting(PULSE_HEIGHT_MULTIPLIER, DEFAULT_HEIGHT_MULTIPLIER)
-            // Clamp between 25% and 200% (values 25-200)
-            cachedHeightMultiplier = value.coerceIn(25, 200) / 100f
-        }
-        return cachedHeightMultiplier!!
+        cachedHeightMultiplier?.let { return it }
+        val value = getSecureSetting(PULSE_HEIGHT_MULTIPLIER, DEFAULT_HEIGHT_MULTIPLIER)
+        return (value.coerceIn(25, 200) / 100f).also { cachedHeightMultiplier = it }
     }
 
     fun getPulseHapticsMode(): Int {
-        if (cachedHapticsMode == null) {
-            cachedHapticsMode = getSecureSetting(PULSE_BASS_HAPTICS, DEFAULT_HAPTICS_MODE)
-        }
-        return cachedHapticsMode!!
+        cachedHapticsMode?.let { return it }
+        return getSecureSetting(PULSE_BASS_HAPTICS, DEFAULT_HAPTICS_MODE).also { cachedHapticsMode = it }
     }
 
     fun getCaptureMode(): PulseAudioDataProcessor.CaptureMode {
-        if (cachedCaptureMode == null) {
-            val raw = getSecureSetting(PULSE_CAPTURE_MODE, DEFAULT_CAPTURE_MODE)
-            cachedCaptureMode = PulseAudioDataProcessor.CaptureMode.fromInt(raw)
-        }
-        return cachedCaptureMode!!
+        cachedCaptureMode?.let { return it }
+        val raw = getSecureSetting(PULSE_CAPTURE_MODE, DEFAULT_CAPTURE_MODE)
+        return PulseAudioDataProcessor.CaptureMode.fromInt(raw).also { cachedCaptureMode = it }
     }
 
     fun invalidateCache() {
@@ -209,26 +211,28 @@ class PulseSettingsRepository @Inject constructor(
         cachedRenderer = null
         cachedShowOnAmbient = null
         cachedHeightMultiplier = null
-        cachedHapticsEnabled = null
         cachedHapticsMode = null
         cachedCaptureMode = null
         cachedShowOnMediaPlayer = null
-        onSettingsChangedListener?.invoke()
+        listeners.forEach { it.invoke() }
     }
 
     private fun getSecureSetting(key: String, defaultValue: Boolean): Boolean {
-        return Settings.Secure.getIntForUser(context.contentResolver, key,
-            if (defaultValue) 1 else 0, UserHandle.USER_CURRENT) == 1
+        return Settings.Secure.getIntForUser(
+            context.contentResolver, key, if (defaultValue) 1 else 0, userTracker.userId
+        ) == 1
     }
 
     private fun getSecureSetting(key: String, defaultValue: Int): Int {
-        return Settings.Secure.getIntForUser(context.contentResolver, key,
-            defaultValue, UserHandle.USER_CURRENT)
+        return Settings.Secure.getIntForUser(
+            context.contentResolver, key, defaultValue, userTracker.userId
+        )
     }
 
     private fun getSecureStringSetting(key: String, defaultValue: String): String {
-        return Settings.Secure.getStringForUser(context.contentResolver, key,
-            UserHandle.USER_CURRENT) ?: defaultValue
+        return Settings.Secure.getStringForUser(
+            context.contentResolver, key, userTracker.userId
+        ) ?: defaultValue
     }
 
     private inner class SettingsObserver(
@@ -246,7 +250,5 @@ class PulseSettingsRepository @Inject constructor(
     fun getBlockStrokePx(): Float = 4f * context.resources.displayMetrics.density
     fun getFilledBlockSizePx(): Float = 4f * context.resources.displayMetrics.density
     fun getEmptyBlockSizePx(): Float = 1f * context.resources.displayMetrics.density
-
-    /** Raw screen density. Used by renderers that need DP-scaled physics or strokes. */
     fun displayDensity(): Float = context.resources.displayMetrics.density
 }

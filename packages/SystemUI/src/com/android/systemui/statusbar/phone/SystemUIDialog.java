@@ -754,7 +754,15 @@ public class SystemUIDialog extends AlertDialog {
      * opaque fallback whenever Reduce Blur or Battery Saver is enabled.
      */
     public static void applyFrostedDialogBlur(@NonNull Dialog dialog) {
-        attachFrostedDialogBlur(dialog, null, -1f, null);
+        if (dialog instanceof SystemUIDialog sysuiDialog) {
+            if (sysuiDialog.mFrostedBlurController != null) {
+                return;
+            }
+            sysuiDialog.mFrostedBlurController = attachFrostedDialogBlur(
+                    dialog, null, -1f, sysuiDialog.mBlurInteractor);
+        } else {
+            attachFrostedDialogBlur(dialog, null, -1f, null);
+        }
     }
 
     /**
@@ -823,6 +831,8 @@ public class SystemUIDialog extends AlertDialog {
         private View mResolvedSurfaceView;
         @Nullable
         private Drawable mOriginalBackground;
+        @Nullable
+        private BackgroundBlurDrawable mBlurDrawable;
         private boolean mListenersRegistered;
         private boolean mAppliedBlurBehind;
         private final Consumer<Boolean> mCrossWindowBlurListener = enabled -> updateBlurState();
@@ -1003,11 +1013,13 @@ public class SystemUIDialog extends AlertDialog {
                 return;
             }
             try {
+                releaseBlurDrawable();
                 final BackgroundBlurDrawable blurDrawable = vri.createBackgroundBlurDrawable();
                 if (blurDrawable == null) {
                     restoreOpaqueSurface();
                     return;
                 }
+                mBlurDrawable = blurDrawable;
                 final float cornerRadiusPx = resolveCornerRadiusPx(context);
                 final int surfaceBlurRadiusPx = context.getResources().getDimensionPixelSize(
                         R.dimen.volume_dialog_background_surface_blur_radius);
@@ -1032,7 +1044,17 @@ public class SystemUIDialog extends AlertDialog {
             }
         }
 
+        private void releaseBlurDrawable() {
+            if (mBlurDrawable != null) {
+                mBlurDrawable.setBlurRadius(0);
+                mBlurDrawable.setVisible(false, false);
+                mBlurDrawable.setCallback(null);
+                mBlurDrawable = null;
+            }
+        }
+
         private void restoreOpaqueSurface() {
+            releaseBlurDrawable();
             if (mResolvedSurfaceView != null && mOriginalBackground != null) {
                 mResolvedSurfaceView.setBackground(mOriginalBackground);
             }

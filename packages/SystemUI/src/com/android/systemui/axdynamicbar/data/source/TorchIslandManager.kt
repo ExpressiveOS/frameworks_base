@@ -26,9 +26,18 @@ constructor(
     private val _torchEvent = MutableStateFlow<IslandEvent.Torch?>(null)
     val torchEvent: StateFlow<IslandEvent.Torch?> = _torchEvent.asStateFlow()
 
-    private var listening = false
+    @Volatile private var listening = false
     private var levelJob: Job? = null
-    private var isRetainingOffFromSlider = false
+    @Volatile private var isRetainingOffFromSlider = false
+
+    fun clearSliderRetention() {
+        if (isRetainingOffFromSlider) {
+            isRetainingOffFromSlider = false
+            if (!flashlightController.isEnabled) {
+                clear()
+            }
+        }
+    }
 
     val isEnabled: Boolean
         get() = flashlightController.isEnabled
@@ -113,6 +122,7 @@ constructor(
     fun stopListening() {
         if (!listening) return
         listening = false
+        isRetainingOffFromSlider = false
         flashlightController.removeCallback(listener)
         stopLevelObserver()
         _torchEvent.value = null

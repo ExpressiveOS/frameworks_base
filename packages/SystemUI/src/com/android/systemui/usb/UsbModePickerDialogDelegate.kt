@@ -16,6 +16,7 @@
 
 package com.android.systemui.usb
 
+import android.app.ActivityManager
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -28,6 +29,7 @@ import android.os.Handler
 import android.os.HandlerExecutor
 import android.os.UserHandle
 import android.os.UserManager
+import android.util.Log
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bolt
@@ -69,31 +71,47 @@ class UsbModePickerDialogDelegate @Inject constructor(
     private var shownForCurrentSession = false
     private var pendingShow = false
 
-    private val usbManager: UsbManager =
-        context.getSystemService(UsbManager::class.java)!!
-    private val tetheringManager: TetheringManager =
-        context.getSystemService(TetheringManager::class.java)!!
+    private val usbManager: UsbManager? =
+        context.getSystemService(UsbManager::class.java)
+    private val tetheringManager: TetheringManager? =
+        context.getSystemService(TetheringManager::class.java)
     private val midiSupported = context.packageManager
         .hasSystemFeature(PackageManager.FEATURE_MIDI)
-    private val tetheringSupported = tetheringManager.isTetheringSupported
-    private val isAdminUser = userManager.isAdminUser
-    private val fileTransferRestricted = userManager.hasBaseUserRestriction(
-        UserManager.DISALLOW_USB_FILE_TRANSFER, UserHandle.of(UserHandle.myUserId()),
-    )
-    private val tetheringRestricted = userManager.hasBaseUserRestriction(
-        UserManager.DISALLOW_CONFIG_TETHERING, UserHandle.of(UserHandle.myUserId()),
-    )
+    private val tetheringSupported: Boolean
+        get() = tetheringManager?.isTetheringSupported == true
+
+    private val pendingShowRunnable = Runnable { showDialog() }
+
+    private fun currentActiveUserId(): Int = ActivityManager.getCurrentUser()
+
+    private fun isCurrentUserAdmin(): Boolean =
+        userManager.isUserAdmin(currentActiveUserId())
+
+    private fun isFileTransferRestrictedForCurrentUser(): Boolean {
+        val user = UserHandle.of(currentActiveUserId())
+        return userManager.hasUserRestrictionForUser(UserManager.DISALLOW_USB_FILE_TRANSFER, user)
+    }
+
+    private fun isTetheringRestrictedForCurrentUser(): Boolean {
+        val user = UserHandle.of(currentActiveUserId())
+        return userManager.hasUserRestrictionForUser(UserManager.DISALLOW_CONFIG_TETHERING, user)
+    }
 
     private val keyguardCallback = object : KeyguardStateController.Callback {
         override fun onUnlockedChanged() {
             if (keyguardStateController.isUnlocked && pendingShow) {
                 pendingShow = false
-                mainHandler.postDelayed({ showDialog() }, UNLOCK_SHOW_DELAY_MS)
+                mainHandler.removeCallbacks(pendingShowRunnable)
+                mainHandler.postDelayed(pendingShowRunnable, UNLOCK_SHOW_DELAY_MS)
             }
         }
     }
 
     override fun start() {
+        if (usbManager == null) {
+            Log.w(TAG, "UsbManager unavailable; skipping UsbModePickerDialogDelegate startup")
+            return
+        }
         keyguardStateController.addCallback(keyguardCallback)
 
         broadcastDispatcher.registerReceiver(
@@ -113,6 +131,7 @@ class UsbModePickerDialogDelegate @Inject constructor(
                     } else {
                         shownForCurrentSession = false
                         pendingShow = false
+                        mainHandler.removeCallbacks(pendingShowRunnable)
                         dismissDialog()
                     }
                 }
@@ -122,7 +141,14 @@ class UsbModePickerDialogDelegate @Inject constructor(
     }
 
     fun showDialog() {
-        showDialog(usbManager.currentFunctions)
+        val mgr = usbManager ?: return
+        val functions = try {
+            mgr.currentFunctions
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Failed to read current USB functions", e)
+            return
+        }
+        showDialog(functions)
     }
 
     private fun showDialog(functions: Long) {
@@ -133,14 +159,19 @@ class UsbModePickerDialogDelegate @Inject constructor(
 
         val statusText = resolveStatusText(modes)
 
-        currentDialog = sysuiDialogFactory.createBottomSheet(
+        val dialog = sysuiDialogFactory.createBottomSheet(
             context = shadeDialogContextInteractor.context,
-            content = { dialog ->
-                UsbModePickerBottomSheet(dialog, modes, statusText, functions)
+            content = { d ->
+                UsbModePickerBottomSheet(d, modes, statusText, functions)
             },
         )
-
-        currentDialog?.show()
+        dialog.setOnDismissListener {
+            if (currentDialog === dialog) {
+                currentDialog = null
+            }
+        }
+        currentDialog = dialog
+        dialog.show()
     }
 
     @Composable
@@ -201,18 +232,32 @@ class UsbModePickerDialogDelegate @Inject constructor(
     }
 
     private fun applyUsbFunction(function: Long, previousFunction: Long) {
+        val mgr = usbManager ?: return
         if (function == UsbManager.FUNCTION_RNDIS || function == UsbManager.FUNCTION_NCM) {
-            tetheringManager.startTethering(
-                TetheringManager.TETHERING_USB,
-                HandlerExecutor(mainHandler),
-                object : TetheringManager.StartTetheringCallback {
-                    override fun onTetheringFailed(error: Int) {
-                        usbManager.currentFunctions = previousFunction
-                    }
-                },
-            )
+            val tetherMgr = tetheringManager ?: return
+            try {
+                tetherMgr.startTethering(
+                    TetheringManager.TETHERING_USB,
+                    HandlerExecutor(mainHandler),
+                    object : TetheringManager.StartTetheringCallback {
+                        override fun onTetheringFailed(error: Int) {
+                            try {
+                                mgr.currentFunctions = previousFunction
+                            } catch (e: RuntimeException) {
+                                Log.w(TAG, "Failed to restore previous USB function", e)
+                            }
+                        }
+                    },
+                )
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "Failed to start USB tethering", e)
+            }
         } else {
-            usbManager.currentFunctions = function
+            try {
+                mgr.currentFunctions = function
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "Failed to set USB function=$function", e)
+            }
         }
     }
 
@@ -260,16 +305,16 @@ class UsbModePickerDialogDelegate @Inject constructor(
         if (!midiSupported && (function and UsbManager.FUNCTION_MIDI) != 0L) return false
         if (!tetheringSupported && (function and UsbManager.FUNCTION_RNDIS) != 0L) return false
         if (isDisallowedBySystem(function)) return false
-        if (!isAdminUser && (function and UsbManager.FUNCTION_RNDIS) != 0L) return false
+        if (!isCurrentUserAdmin() && (function and UsbManager.FUNCTION_RNDIS) != 0L) return false
         return true
     }
 
     private fun isDisallowedBySystem(function: Long): Boolean {
-        if (fileTransferRestricted && ((function and UsbManager.FUNCTION_MTP) != 0L
+        if (isFileTransferRestrictedForCurrentUser() && ((function and UsbManager.FUNCTION_MTP) != 0L
                     || (function and UsbManager.FUNCTION_PTP) != 0L)) return true
-        if (tetheringRestricted && (function and UsbManager.FUNCTION_RNDIS) != 0L) return true
-        if (!usbManager.isUvcGadgetSupportEnabled()
-            && (function and UsbManager.FUNCTION_UVC) != 0L) return true
+        if (isTetheringRestrictedForCurrentUser() && (function and UsbManager.FUNCTION_RNDIS) != 0L) return true
+        val uvcEnabled = usbManager?.isUvcGadgetSupportEnabled() == true
+        if (!uvcEnabled && (function and UsbManager.FUNCTION_UVC) != 0L) return true
         return false
     }
 
@@ -286,10 +331,14 @@ class UsbModePickerDialogDelegate @Inject constructor(
         pw.println("  dialogShowing=${currentDialog != null}")
         pw.println("  pendingShow=$pendingShow")
         pw.println("  shownForCurrentSession=$shownForCurrentSession")
-        pw.println("  currentFunctions=${usbManager.currentFunctions}")
+        val currentFns = usbManager?.let {
+            try { it.currentFunctions } catch (_: RuntimeException) { -1L }
+        }
+        pw.println("  currentFunctions=$currentFns")
     }
 
     companion object {
+        private const val TAG = "UsbModePickerDialog"
         private const val UNLOCK_SHOW_DELAY_MS = 500L
 
         private val USB_MODES = listOf(

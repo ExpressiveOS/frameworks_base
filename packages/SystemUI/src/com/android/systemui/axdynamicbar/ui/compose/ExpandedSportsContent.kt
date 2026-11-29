@@ -75,10 +75,14 @@ internal fun SportsExpanded(event: IslandEvent.Sports, interactor: IslandActions
         if (event.team2Name.isNotEmpty()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                horizontalArrangement = Arrangement.spacedBy(SpaceSm),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TeamColumn(event.team1Name, event.team1Icon?.toSquareScaledBitmap(TeamCrestSize))
+                TeamColumn(
+                    event.team1Name,
+                    event.team1Icon?.toSquareScaledBitmap(TeamCrestSize),
+                    modifier = Modifier.weight(1f),
+                )
                 if (event.score1.isNotEmpty()) {
                     ScoreDisplay(event.score1, event.score2, accent)
                 } else {
@@ -87,9 +91,15 @@ internal fun SportsExpanded(event: IslandEvent.Sports, interactor: IslandActions
                         color = SubtleGray,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Light,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
-                TeamColumn(event.team2Name, event.team2Icon?.toSquareScaledBitmap(TeamCrestSize))
+                TeamColumn(
+                    event.team2Name,
+                    event.team2Icon?.toSquareScaledBitmap(TeamCrestSize),
+                    modifier = Modifier.weight(1f),
+                )
             }
         } else {
             Text(
@@ -199,11 +209,12 @@ private fun CompactTeamBadge(name: String, icon: Drawable?, accent: Color) {
 private fun TeamColumn(
     name: String,
     icon: ImageBitmap?,
+    modifier: Modifier = Modifier,
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(SpaceXs),
-        modifier = Modifier.width(TeamColumnWidth),
+        modifier = modifier,
     ) {
         if (icon != null) {
             Image(
@@ -230,7 +241,7 @@ private fun TeamColumn(
             name,
             color = OnCardText,
             style = MaterialTheme.typography.labelSmall,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
         )
@@ -249,12 +260,15 @@ private fun ScoreDisplay(score1: String, score2: String, accent: Color) {
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
+            softWrap = false,
         )
         Text(
             "-",
             color = SubtleGray,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Light,
+            maxLines = 1,
+            softWrap = false,
         )
         Text(
             score2,
@@ -262,6 +276,7 @@ private fun ScoreDisplay(score1: String, score2: String, accent: Color) {
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
+            softWrap = false,
         )
     }
 }
@@ -286,7 +301,14 @@ private fun StatusBadge(status: IslandEvent.GameStatus, accent: Color) {
             if (status == IslandEvent.GameStatus.LIVE) {
                 PulsingDot(color = accent, size = 6.dp)
             }
-            Text(label, color = accent, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+            Text(
+                label,
+                color = accent,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

@@ -208,20 +208,21 @@ object BiometricViewBinder {
             subtitleView.text = viewModel.subtitle.first()
             descriptionView.text = viewModel.description.first()
 
-            var udfpsAnimController: UdfpsPromptAnimationController? = null
-
-            if (modalities.hasUdfps) {
-                val udfpsGuidanceViewStub =
-                    view.findViewById<ViewStub>(R.id.biometric_prompt_udfps_accessibility_overlay)
-                if (udfpsGuidanceViewStub != null) {
-                    UdfpsAccessibilityOverlayBinder.bind(
-                        udfpsGuidanceViewStub.inflate() as UdfpsAccessibilityOverlay,
-                        viewModel.udfpsAccessibilityOverlayViewModel,
-                    )
+            val udfpsAnimController: UdfpsPromptAnimationController? =
+                if (modalities.hasUdfps) {
+                    val udfpsGuidanceViewStub =
+                        view.findViewById<ViewStub>(R.id.biometric_prompt_udfps_accessibility_overlay)
+                    if (udfpsGuidanceViewStub != null) {
+                        UdfpsAccessibilityOverlayBinder.bind(
+                            udfpsGuidanceViewStub.inflate() as UdfpsAccessibilityOverlay,
+                            viewModel.udfpsAccessibilityOverlayViewModel,
+                        )
+                    }
+                    val udfpsAnimView = view.requireViewById<ImageView>(R.id.biometric_prompt_udfps_anim)
+                    UdfpsPromptAnimationBinder.bind(udfpsAnimView, viewModel)
+                } else {
+                    null
                 }
-                val udfpsAnimView = view.requireViewById<ImageView>(R.id.biometric_prompt_udfps_anim)
-                udfpsAnimController = UdfpsPromptAnimationBinder.bind(udfpsAnimView, viewModel)
-            }
 
             BiometricCustomizedViewBinder.bind(
                 customizedViewContainer,
@@ -230,10 +231,6 @@ object BiometricViewBinder {
             )
 
             // set button listeners
-            iconView.onTouchListener { _: View, event: MotionEvent ->
-                udfpsAnimController?.onTouchEvent(event)
-                viewModel.onOverlayTouch(event)
-            }
 
             closeButton.setOnClickListener { legacyCallback.onUserCanceled() }
             cancelButton.setOnClickListener { legacyCallback.onUserCanceled() }
@@ -399,6 +396,27 @@ object BiometricViewBinder {
                                 credentialFallbackButton.visibility = View.GONE
                                 fallbackButton.visibility = View.GONE
                             }
+                        }
+                    }
+                }
+
+                // reuse the icon as a confirm button (or forward UDFPS prompt animation touches)
+                launch {
+                    viewModel.isIconConfirmButton.collect { isButton ->
+                        if (accessibilityManager.isTouchExplorationEnabled) {
+                            iconView.setOnTouchListener(null)
+                        } else if (isButton && !accessibilityManager.isEnabled) {
+                            iconView.onTouchListener { _: View, event: MotionEvent ->
+                                udfpsAnimController?.onTouchEvent(event)
+                                viewModel.onOverlayTouch(event)
+                            }
+                        } else if (udfpsAnimController != null) {
+                            iconView.onTouchListener { _: View, event: MotionEvent ->
+                                udfpsAnimController.onTouchEvent(event)
+                                false
+                            }
+                        } else {
+                            iconView.setOnTouchListener(null)
                         }
                     }
                 }

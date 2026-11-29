@@ -143,8 +143,11 @@ object MobileIconBinderKairos {
         val networkTypeView = view.requireViewById<ImageView>(R.id.mobile_type)
         val networkTypeContainer = view.requireViewById<FrameLayout>(R.id.mobile_type_container)
         val iconView = view.requireViewById<ImageView>(R.id.mobile_signal)
-        val roamingView = view.requireViewById<ImageView>(R.id.mobile_roaming)
-        val roamingSpace = view.requireViewById<Space>(R.id.mobile_roaming_space)
+        val mobileHdView = view.findViewById<ImageView>(R.id.mobile_hd)
+        val mobileHdSpace = view.findViewById<Space>(R.id.mobile_hd_space)
+        val endSideRoamingView = view.findViewById<ImageView>(R.id.mobile_roaming_updated)
+        val roamingView = view.findViewById<ImageView>(R.id.mobile_roaming)
+        val roamingSpace = view.findViewById<Space>(R.id.mobile_roaming_space)
         val dotView = view.requireViewById<StatusBarIconView>(R.id.status_bar_dot)
 
         val isVisible = viewModel.isVisible.sample()
@@ -162,8 +165,6 @@ object MobileIconBinderKairos {
             }
             mobileGroupView.invalidate()
         }
-        ThemeIconController.registerRefreshCallback(refreshCallbackKairos)
-
         effect(name = nameTag("MobileIconBinderKairos.viewIsVisibleInitEffect")) {
             view.isVisible = isVisible
             iconView.isVisible = true
@@ -173,6 +174,15 @@ object MobileIconBinderKairos {
             view,
             nameTag { "MobileIconBinderKairos.repeatWhenAttachedToWindow" },
         ) {
+            launchEffect(name = nameTag { "MobileIconBinderKairos.themeRefreshCallback" }) {
+                ThemeIconController.registerRefreshCallback(refreshCallbackKairos)
+                try {
+                    awaitCancellation()
+                } finally {
+                    ThemeIconController.unregisterRefreshCallback(refreshCallbackKairos)
+                }
+            }
+
             // isVisible controls the visibility state of the outer group, and thus it needs
             // to run in the CREATED lifecycle so it can continue to watch while invisible
             // See (b/291031862) for details
@@ -202,8 +212,6 @@ object MobileIconBinderKairos {
                 } finally {
                     binding.isCollecting = false
                     logger.logCollectionStopped(view, viewModel)
-                    ThemeIconController.unregisterRefreshCallback(
-                        refreshCallbackKairos)
                 }
             }
 
@@ -321,17 +329,45 @@ object MobileIconBinderKairos {
                     } else {
                         networkTypeView.imageTintList = tint
                     }
-                    roamingView.imageTintList = tint
+                    endSideRoamingView?.imageTintList = tint
+                    mobileHdView?.imageTintList = tint
+                    roamingView?.imageTintList = tint
                     activityIn.imageTintList = tint
                     activityOut.imageTintList = tint
                     dotView.setDecorColor(colors.tint)
                 }
 
+            // Set the mobile HD indicator (VoLTE/VoNR)
+            val showVoWifi =
+                combine(
+                    viewModel.iconInteractor.isVoWifi,
+                    viewModel.iconInteractor.isVoWifiForceHidden,
+                ) { isVoWifi, isHidden ->
+                    isVoWifi && !isHidden
+                }
+            val showHd =
+                combine(
+                    combine(
+                        viewModel.iconInteractor.isMobileHd,
+                        viewModel.iconInteractor.isMobileHdForceHidden,
+                    ) { isHd, isHidden ->
+                        isHd && !isHidden
+                    },
+                    showVoWifi,
+                ) { hdAllowed, voWifi ->
+                    hdAllowed && !voWifi
+                }
+            showHd.observe(name = nameTag { "MobileIconBinderKairos.showHd" }) { isHd ->
+                mobileHdView?.isVisible = isHd
+                mobileHdSpace?.isVisible = isHd
+            }
+
             // Set the roaming indicator
-            viewModel.roaming.observe(name = nameTag { "MobileIconBinderKairos.roaming" }) {
+            viewModel.isRoamingVisible.observe(name = nameTag { "MobileIconBinderKairos.roaming" }) {
                 isRoaming ->
-                roamingView.isVisible = isRoaming
-                roamingSpace.isVisible = isRoaming
+                endSideRoamingView?.isVisible = isRoaming
+                roamingView?.isVisible = isRoaming
+                roamingSpace?.isVisible = isRoaming
             }
 
             // Set the activity indicators

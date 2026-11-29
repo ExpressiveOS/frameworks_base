@@ -34,6 +34,6 @@ constructor(
 ) : CoreStartable {
 
     override fun start() {
-        bgScope.launch { mediaControlChipInteractor.initialize() }
+        // Retired: legacy quickactions Dynamic Island boot daemon superseded by axdynamicbar.
     }
 }

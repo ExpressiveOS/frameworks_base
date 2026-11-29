@@ -155,6 +155,9 @@ public class NumPadKey extends ViewGroup implements NumPadAnimationListener, Num
                 final int len = klondike.length();
                 if (len > 0) {
                     mKlondikeText.setText(klondike);
+                    if (mKlondikeText.getVisibility() != View.GONE) {
+                        mKlondikeText.setVisibility(View.VISIBLE);
+                    }
                 } else if (mKlondikeText.getVisibility() != View.GONE) {
                     mKlondikeText.setVisibility(View.INVISIBLE);
                 }

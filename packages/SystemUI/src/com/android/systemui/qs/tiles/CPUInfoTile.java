@@ -20,12 +20,13 @@ package com.android.systemui.qs.tiles;
 import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
-import android.provider.Settings;
 import android.provider.Settings.Secure;
 import android.service.quicksettings.Tile;
 
 import androidx.annotation.Nullable;
 
+import com.android.internal.logging.MetricsLogger;
+import com.android.internal.logging.nano.MetricsProto.MetricsEvent;
 import com.android.systemui.animation.Expandable;
 import com.android.systemui.dagger.qualifiers.Background;
 import com.android.systemui.dagger.qualifiers.Main;
@@ -35,14 +36,11 @@ import com.android.systemui.plugins.qs.QSTile.BooleanState;
 import com.android.systemui.plugins.statusbar.StatusBarStateController;
 import com.android.systemui.qs.QSHost;
 import com.android.systemui.qs.QsEventLogger;
+import com.android.systemui.qs.UserSettingObserver;
 import com.android.systemui.qs.logging.QSLogger;
 import com.android.systemui.qs.tileimpl.QSTileImpl;
 import com.android.systemui.res.R;
-import com.android.systemui.util.settings.SettingObserver;
 import com.android.systemui.util.settings.SecureSettings;
-
-import com.android.internal.logging.MetricsLogger;
-import com.android.internal.logging.nano.MetricsProto.MetricsEvent;
 
 import javax.inject.Inject;
 
@@ -51,7 +49,7 @@ public class CPUInfoTile extends QSTileImpl<BooleanState> {
 
     public static final String TILE_SPEC = "cpuinfo";
 
-    private final SettingObserver mSetting;
+    private final UserSettingObserver mSetting;
     private final Icon mIcon = ResourceIcon.get(R.drawable.ic_qs_cpu_info);
 
     @Inject
@@ -69,7 +67,8 @@ public class CPUInfoTile extends QSTileImpl<BooleanState> {
         super(host, uiEventLogger, backgroundLooper, mainHandler, falsingManager, metricsLogger,
                 statusBarStateController, activityStarter, qsLogger);
 
-        mSetting = new SettingObserver(secureSettings, mHandler, Secure.SHOW_CPU_OVERLAY, getHost().getUserId()) {
+        mSetting = new UserSettingObserver(
+                secureSettings, mHandler, Secure.SHOW_CPU_OVERLAY, getHost().getUserId(), 0) {
             @Override
             protected void handleValueChanged(int value, boolean observedChange) {
                 handleRefreshState(value);
@@ -86,16 +85,17 @@ public class CPUInfoTile extends QSTileImpl<BooleanState> {
 
     @Override
     protected void handleClick(@Nullable Expandable expandable) {
-        mSetting.setValue(mState.value ? 0 : 1);
-        refreshState();
-        toggleState();
+        final int next = mState.value ? 0 : 1;
+        mSetting.setValue(next);
+        refreshState(next);
+        toggleState(next != 0);
     }
 
-    protected void toggleState() {
+    protected void toggleState(boolean enabled) {
         Intent service = (new Intent())
                 .setClassName("com.android.systemui",
-                "com.android.systemui.CPUInfoService");
-        if (mSetting.getValue() == 0) {
+                        "com.android.systemui.CPUInfoService");
+        if (!enabled) {
             mContext.stopService(service);
         } else {
             mContext.startService(service);
@@ -110,18 +110,14 @@ public class CPUInfoTile extends QSTileImpl<BooleanState> {
     @Override
     protected void handleUpdateState(BooleanState state, Object arg) {
         if (mSetting == null) return;
-        final int value = arg instanceof Integer ? (Integer)arg : mSetting.getValue();
+        final int value = arg instanceof Integer ? (Integer) arg : mSetting.getValue();
         final boolean cpuInfoEnabled = value != 0;
         state.value = cpuInfoEnabled;
         state.label = mContext.getString(R.string.quick_settings_cpuinfo_label);
         state.icon = mIcon;
-        state.contentDescription =  mContext.getString(
+        state.contentDescription = mContext.getString(
                 R.string.quick_settings_cpuinfo_label);
-        if (cpuInfoEnabled) {
-            state.state = Tile.STATE_ACTIVE;
-        } else {
-            state.state = Tile.STATE_INACTIVE;
-        }
+        state.state = cpuInfoEnabled ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE;
     }
 
     @Override
@@ -136,6 +132,13 @@ public class CPUInfoTile extends QSTileImpl<BooleanState> {
 
     @Override
     public void handleSetListening(boolean listening) {
-        // Do nothing
+        super.handleSetListening(listening);
+        mSetting.setListening(listening);
+    }
+
+    @Override
+    protected void handleUserSwitch(int newUserId) {
+        mSetting.setUserId(newUserId);
+        handleRefreshState(mSetting.getValue());
     }
 }

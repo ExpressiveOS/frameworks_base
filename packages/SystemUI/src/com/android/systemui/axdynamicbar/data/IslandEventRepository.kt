@@ -211,11 +211,13 @@ constructor(
                 appTracking.appSwitchEvent,
                 notification.audioRecordingEvent,
                 smartspace.nowPlayingEvent,
-            ) { a, appSwitch, audioRec, nowPlaying ->
+                notification.nowPlayingEvent,
+            ) { a, appSwitch, audioRec, qlNowPlaying, notifNowPlaying ->
+                val nowPlaying = qlNowPlaying ?: notifNowPlaying
                 a + listOfNotNull(
                     appSwitch?.takeIf { isTypeEnabled("app_switch") },
                     audioRec?.takeIf { isTypeEnabled("audio_recording") },
-                    nowPlaying?.takeIf { isTypeEnabled("media") },
+                    nowPlaying?.takeIf { isTypeEnabled("media") && isTypeEnabled("now_playing") },
                 )
             }
         val transientGroup = combine(midGroup, lowGroup) { mid, low -> mid + low }
@@ -244,7 +246,8 @@ constructor(
         }
 
         return allEvents.map { events ->
-            events.sorted()
+            val nowMs = System.currentTimeMillis()
+            events.sortedByDescending { it.priorityAt(nowMs) }
         }.distinctUntilChanged { old, new ->
             old.size == new.size && old.indices.all { i ->
                 old[i].withoutDrawables() == new[i].withoutDrawables()

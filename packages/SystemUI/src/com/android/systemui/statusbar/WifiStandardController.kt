@@ -25,6 +25,8 @@ import android.net.wifi.ScanResult
 import android.net.wifi.WifiInfo
 import android.os.UserHandle
 import android.provider.Settings
+import com.android.systemui.Dependency
+import com.android.systemui.settings.UserTracker
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.awaitClose
@@ -45,6 +47,11 @@ object WifiStandardController {
     // Wi-Fi refreshes the network's WifiInfo, standard included, on every association and roam.
     private fun connectedWifiStandardFlow(context: Context): Flow<Int> = callbackFlow {
         val connectivityManager = context.getSystemService(ConnectivityManager::class.java)
+        if (connectivityManager == null) {
+            trySend(ScanResult.WIFI_STANDARD_UNKNOWN)
+            close()
+            return@callbackFlow
+        }
         val callback = object : ConnectivityManager.NetworkCallback() {
             private var current: Network? = null
 
@@ -68,8 +75,14 @@ object WifiStandardController {
             .build()
 
         trySend(ScanResult.WIFI_STANDARD_UNKNOWN)
-        connectivityManager.registerNetworkCallback(request, callback)
-        awaitClose { connectivityManager.unregisterNetworkCallback(callback) }
+        val registered = runCatching {
+            connectivityManager.registerNetworkCallback(request, callback)
+        }.isSuccess
+        awaitClose {
+            if (registered) {
+                runCatching { connectivityManager.unregisterNetworkCallback(callback) }
+            }
+        }
     }
 
     private fun wifiStandardEnabledFlow(context: Context): Flow<Boolean> = callbackFlow {
@@ -79,13 +92,26 @@ object WifiStandardController {
                 trySend(isWifiStandardEnabled(context))
             }
         }
+        val userTracker = runCatching { Dependency.get(UserTracker::class.java) }.getOrNull()
+        val userCallback = object : UserTracker.Callback {
+            override fun onUserChanged(newUser: Int, userContext: Context) {
+                trySend(isWifiStandardEnabled(context))
+            }
+        }
 
         contentResolver.registerContentObserver(
-            Settings.System.getUriFor(Settings.System.WIFI_STANDARD_ICON), false, observer
+            Settings.System.getUriFor(Settings.System.WIFI_STANDARD_ICON),
+            false,
+            observer,
+            UserHandle.USER_ALL
         )
+        userTracker?.addCallback(userCallback, context.mainExecutor)
         send(isWifiStandardEnabled(context))
 
-        awaitClose { contentResolver.unregisterContentObserver(observer) }
+        awaitClose {
+            contentResolver.unregisterContentObserver(observer)
+            userTracker?.removeCallback(userCallback)
+        }
     }.distinctUntilChanged()
 
     private fun isWifiStandardEnabled(context: Context): Boolean {

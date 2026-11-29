@@ -70,9 +70,7 @@ class SmartPixelDialogDelegate @Inject constructor(
     @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Composable
     private fun SmartPixelDialogContent(dialog: SystemUIDialog) {
-        val isCurrentlyInDarkTheme = isSystemInDarkTheme()
-        val cachedDarkTheme = remember { isCurrentlyInDarkTheme }
-        PlatformTheme(isDarkTheme = cachedDarkTheme) {
+        PlatformTheme(isDarkTheme = isSystemInDarkTheme()) {
             AlertDialogContent(
                 title = { Text(stringResource(R.string.quick_settings_smart_pixels_label)) },
                 content = { SmartPixelControls() },

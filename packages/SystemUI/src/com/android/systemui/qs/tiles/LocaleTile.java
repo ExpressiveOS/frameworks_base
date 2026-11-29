@@ -169,6 +169,13 @@ public class LocaleTile extends QSTileImpl<State> {
         }
     }
 
+    @Override
+    protected void handleDestroy() {
+        mHandler.removeCallbacks(applyLocale);
+        handleSetListening(false);
+        super.handleDestroy();
+    }
+
     private final BroadcastReceiver mReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
@@ -188,9 +195,9 @@ public class LocaleTile extends QSTileImpl<State> {
         updateLocaleList();
         if (mLocaleList.size() <= 1) {
             handleLongClick(null);
-            Toast.makeText(mContext,
+            mUiHandler.post(() -> Toast.makeText(mContext,
                     mContext.getString(R.string.quick_settings_locale_more_locales_toast),
-                    Toast.LENGTH_LONG).show();
+                    Toast.LENGTH_LONG).show());
             return true;
         } else {
             return false;

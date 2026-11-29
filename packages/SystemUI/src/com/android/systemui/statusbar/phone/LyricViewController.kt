@@ -50,6 +50,12 @@ abstract class LyricViewController(
     private val lyricsFetcher: LyricsFetcher
     private val lyricsCallback: LyricsFetcher.Callback
     private var mediaLyricsActive = false
+    private var destroyed = false
+    private val restoreLyricRunnable = Runnable {
+        if (!destroyed && started) {
+            showLyricView(true)
+        }
+    }
 
     init {
         val animationIn = AnimationUtils.loadAnimation(context, com.android.internal.R.anim.push_up_in)
@@ -60,8 +66,9 @@ abstract class LyricViewController(
 
         lyricContainer.setOnTouchListener { v, event ->
             if (event.action == MotionEvent.ACTION_DOWN) {
+                v.removeCallbacks(restoreLyricRunnable)
                 hideLyricView(true)
-                v.postDelayed({ showLyricView(true) }, HIDE_LYRIC_DELAY.toLong())
+                v.postDelayed(restoreLyricRunnable, HIDE_LYRIC_DELAY.toLong())
             }
             false
         }
@@ -166,10 +173,18 @@ abstract class LyricViewController(
     override fun onNotificationsInitialized() {}
 
     fun destroy() {
+        if (destroyed) return
+        destroyed = true
+        enabled = false
+        lyricContainer.removeCallbacks(restoreLyricRunnable)
+        lyricContainer.setOnTouchListener(null)
         if (lyricsCallbackRegistered) {
             lyricsCallbackRegistered = false
             lyricsFetcher.removeCallback(lyricsCallback)
         }
+        stopLyric()
+        Dependency.get(DarkIconDispatcher::class.java).removeDarkReceiver(this)
+        Dependency.get(NotificationListener::class.java).removeNotificationHandler(this)
     }
 
     fun startLyric() {
@@ -180,6 +195,7 @@ abstract class LyricViewController(
     }
 
     fun stopLyric() {
+        lyricContainer.removeCallbacks(restoreLyricRunnable)
         if (started) {
             started = false
             hideLyricView(true)
@@ -200,8 +216,8 @@ abstract class LyricViewController(
     override fun onDarkChanged(area: ArrayList<Rect>?, darkIntensity: Float, tint: Int) {
         val tintColor = DarkIconDispatcher.getTint(area ?: ArrayList(), lyricContainer, tint)
 
-        (textSwitcher.currentView as TextView).setTextColor(tintColor)
-        (textSwitcher.nextView as TextView).setTextColor(tintColor)
+        (textSwitcher.currentView as? TextView)?.setTextColor(tintColor)
+        (textSwitcher.nextView as? TextView)?.setTextColor(tintColor)
     }
 
     companion object {

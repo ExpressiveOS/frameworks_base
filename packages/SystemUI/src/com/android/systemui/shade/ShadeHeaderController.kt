@@ -274,7 +274,7 @@ constructor(
         View.OnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
             val newPivot = if (v.isLayoutRtl) v.width.toFloat() else 0f
             v.pivotX = newPivot
-            v.pivotY = v.height.toFloat() / 2
+            v.pivotY = 0f
         }
 
     private var singleCarrier = false

@@ -29,6 +29,8 @@ import android.graphics.PathMeasure
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.SweepGradient
+import android.view.RoundedCorner
+import android.view.WindowInsets
 import android.widget.FrameLayout
 import androidx.core.view.isVisible
 import com.android.systemui.res.R
@@ -201,6 +203,14 @@ class EdgeLightView(context: Context) : FrameLayout(context) {
         }
 
         edgePaint.strokeWidth = userStrokeWidth * resources.displayMetrics.density
+    }
+
+    override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
+        val topLeft = insets.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius ?: 0
+        if (topLeft > 0) {
+            cornerRadius = topLeft.toFloat()
+        }
+        return super.onApplyWindowInsets(insets)
     }
 
     private fun resolveGlowBase(color: Int): Int {

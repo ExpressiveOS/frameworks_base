@@ -1,5 +1,6 @@
 package com.android.systemui.axdynamicbar.ui.compose
 
+import android.animation.ValueAnimator
 import android.graphics.drawable.Drawable
 import android.media.AudioManager
 import androidx.compose.ui.platform.LocalContext
@@ -31,7 +32,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -57,6 +57,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -92,7 +93,9 @@ import kotlin.math.cos
 import kotlin.math.roundToLong
 import kotlin.math.sin
 import java.lang.Math.toRadians
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private val CircleChipSize = 28.dp
 private val CircleChipStroke = 2.5.dp
@@ -165,7 +168,8 @@ internal fun PillEventIcon(
     tint: Color? = null,
     animated: Boolean = true,
 ) {
-    if (!animated) {
+    val allowAnim = animated && LocalAxAnimationsAllowed.current
+    if (!allowAnim) {
         StaticPillEventIcon(event, tint)
         return
     }
@@ -276,14 +280,18 @@ private fun AospChipPillIcon(
                 )
             }
             is OngoingActivityChipModel.ChipIcon.StatusBarNotificationIcon -> {
-                val drawable = remember(event.active.managingPackageName) {
-                    event.active.managingPackageName?.let { pkg ->
-                        try { context.packageManager.getApplicationIcon(pkg) } catch (_: Exception) { null }
-                    }
+                val pkg = event.active.managingPackageName
+                val drawable by produceState<Drawable?>(initialValue = null, key1 = pkg, key2 = context) {
+                    value = if (pkg != null) {
+                        withContext(Dispatchers.IO) {
+                            runCatching { context.packageManager.getApplicationIcon(pkg) }.getOrNull()
+                        }
+                    } else null
                 }
-                if (drawable != null) {
+                val loaded = drawable
+                if (loaded != null) {
                     Image(
-                        bitmap = drawable.toScaledBitmap(SizeBadge),
+                        bitmap = loaded.toScaledBitmap(SizeBadge),
                         contentDescription = null,
                         modifier = Modifier.size(SizeBadge),
                     )
@@ -1297,13 +1305,16 @@ private fun AospChipTimerText(content: OngoingActivityChipModel.Content.Timer, c
 
 @Composable
 private fun AospChipDeltaText(content: OngoingActivityChipModel.Content.ShortTimeDelta, color: Color, modifier: Modifier) {
+    val animationsAllowed = LocalAxAnimationsAllowed.current
     var deltaMs by remember(content.time) {
         mutableLongStateOf(System.currentTimeMillis() - content.time)
     }
-    LaunchedEffect(content.time) {
+    LaunchedEffect(content.time, animationsAllowed) {
+        deltaMs = System.currentTimeMillis() - content.time
+        if (!animationsAllowed) return@LaunchedEffect
         while (true) {
-            deltaMs = System.currentTimeMillis() - content.time
             delay(30_000)
+            deltaMs = System.currentTimeMillis() - content.time
         }
     }
     MarqueeLabel(aospShortDeltaText(deltaMs), color, modifier)
@@ -1322,13 +1333,14 @@ private fun aospShortDeltaText(deltaMs: Long): String {
 
 @Composable
 private fun MarqueeLabel(text: String, color: Color, modifier: Modifier = Modifier) {
+    val animationsAllowed = LocalAxAnimationsAllowed.current
     Text(
         text,
         color = color,
         style = PillPrimary,
         maxLines = 1,
-        overflow = TextOverflow.Clip,
-        modifier = modifier.basicMarquee(iterations = 1),
+        overflow = if (animationsAllowed) TextOverflow.Clip else TextOverflow.Ellipsis,
+        modifier = modifier.then(if (animationsAllowed) Modifier.basicMarquee(iterations = 1) else Modifier),
     )
 }
 
@@ -1365,21 +1377,21 @@ private fun AudioRecordingPillIcon(event: IslandEvent.AudioRecording, tint: Colo
 
 @Composable
 private fun AudioRecText(event: IslandEvent.AudioRecording, modifier: Modifier, overrideColor: Color? = null) {
+    val animationsAllowed = LocalAxAnimationsAllowed.current
     when (event.state) {
         RecordingState.RECORDING, RecordingState.PAUSED -> {
             var elapsedMs by remember { mutableLongStateOf(0L) }
-            LaunchedEffect(event.startTimeMs, event.state, event.pausedDurationMs) {
-                if (event.state == RecordingState.RECORDING) {
+            LaunchedEffect(event.startTimeMs, event.state, event.pausedDurationMs, animationsAllowed) {
+                elapsedMs =
+                    (System.currentTimeMillis() - event.startTimeMs - event.pausedDurationMs)
+                        .coerceAtLeast(0L)
+                if (event.state == RecordingState.RECORDING && animationsAllowed) {
                     while (true) {
+                        delay(1000)
                         elapsedMs =
                             (System.currentTimeMillis() - event.startTimeMs - event.pausedDurationMs)
                                 .coerceAtLeast(0L)
-                        delay(1000)
                     }
-                } else {
-                    elapsedMs =
-                        (System.currentTimeMillis() - event.startTimeMs - event.pausedDurationMs)
-                            .coerceAtLeast(0L)
                 }
             }
             val color = overrideColor ?: eventStyleFor(event).accent
@@ -1391,8 +1403,9 @@ private fun AudioRecText(event: IslandEvent.AudioRecording, modifier: Modifier, 
 
 @Composable
 private fun MediaTitleText(event: IslandEvent.Media, modifier: Modifier, overrideColor: Color? = null) {
+    val animationsAllowed = LocalAxAnimationsAllowed.current
     val color = (overrideColor ?: toneFor(event).tint).copy(
-        alpha = if (event.isPlaying) 1f else AlphaHint
+        alpha = if (event.isPlaying) 1f else AlphaSecondary
     )
     val title = event.track.ifEmpty {
         event.artist.ifEmpty { "Music" }
@@ -1402,12 +1415,16 @@ private fun MediaTitleText(event: IslandEvent.Media, modifier: Modifier, overrid
         color = color,
         style = PillPrimary,
         maxLines = 1,
-        overflow = TextOverflow.Clip,
+        overflow = if (animationsAllowed) TextOverflow.Clip else TextOverflow.Ellipsis,
         modifier = modifier
             .widthIn(max = 90.dp)
-            .basicMarquee(
-                initialDelayMillis = 3_000,
-                repeatDelayMillis = 5_000,
+            .then(
+                if (animationsAllowed) {
+                    Modifier.basicMarquee(
+                        initialDelayMillis = 3_000,
+                        repeatDelayMillis = 5_000,
+                    )
+                } else Modifier
             ),
     )
 }
@@ -1426,14 +1443,15 @@ private fun BluetoothArtworkIcon(image: Drawable) {
 private fun BtText(event: IslandEvent.Bluetooth, modifier: Modifier, overrideColor: Color? = null) {
     val color = overrideColor ?: toneFor(event).tint
     val summary = event.batterySummary()
+    val animationsAllowed = LocalAxAnimationsAllowed.current
     if (summary != null) {
         Text(
             "${event.deviceName.take(8)} $summary",
             color = color,
             style = MaterialTheme.typography.labelSmall,
             maxLines = 1,
-            overflow = TextOverflow.Clip,
-            modifier = modifier.basicMarquee(iterations = 1),
+            overflow = if (animationsAllowed) TextOverflow.Clip else TextOverflow.Ellipsis,
+            modifier = modifier.then(if (animationsAllowed) Modifier.basicMarquee(iterations = 1) else Modifier),
         )
     } else {
         MarqueeLabel(event.deviceName.take(12), color, modifier)
@@ -1533,8 +1551,9 @@ private fun rememberChronometerText(
         remember(chronometer, formatter, timeSource) {
             ChronometerState(timeSource, formatter, chronometer)
         }
-    if (chronometer is Chronometer.Running) {
-        LaunchedEffect(state) { state.run(chronometer) }
+    val animationsAllowed = LocalAxAnimationsAllowed.current
+    if (chronometer is Chronometer.Running && animationsAllowed) {
+        LaunchedEffect(state, chronometer) { state.run(chronometer) }
     }
     val text = state.currentTimeText
     if (freezeKey != null && chronometer is Chronometer.Running) {
@@ -1613,8 +1632,9 @@ fun BadgedContactIcon(
 
 @Composable
 fun PulsingDot(color: Color, size: Dp = 8.dp, durationMs: Int = 600, minAlpha: Float = AlphaDisabled) {
-    val transition = rememberInfiniteTransition(label = "pulse_${color.value}")
-    val alpha by
+    val animationsAllowed = LocalAxAnimationsAllowed.current && ValueAnimator.areAnimatorsEnabled()
+    val alphaState = if (animationsAllowed) {
+        val transition = rememberInfiniteTransition(label = "pulse_${color.value}")
         transition.animateFloat(
             initialValue = 1f,
             targetValue = minAlpha,
@@ -1622,13 +1642,19 @@ fun PulsingDot(color: Color, size: Dp = 8.dp, durationMs: Int = 600, minAlpha: F
                 infiniteRepeatable(tween(durationMs, easing = FastOutSlowInEasing), RepeatMode.Reverse),
             label = "pulse_alpha",
         )
-    Box(modifier = Modifier.size(size).clip(CircleShape).background(color.copy(alpha = alpha)))
+    } else {
+        null
+    }
+    Canvas(modifier = Modifier.size(size)) {
+        drawCircle(color = color.copy(alpha = alphaState?.value ?: 1f))
+    }
 }
 
 @Composable
 fun WaveformAnimation(color: Color, modifier: Modifier = Modifier.size(34.dp, 20.dp), isAnimating: Boolean = true, barCount: Int = 4) {
+    val shouldAnimate = isAnimating && LocalAxAnimationsAllowed.current
     val phaseState: State<Float>?
-    if (isAnimating) {
+    if (shouldAnimate) {
         val transition = rememberInfiniteTransition(label = "waveform")
         phaseState =
             transition.animateFloat(
@@ -1645,11 +1671,11 @@ fun WaveformAnimation(color: Color, modifier: Modifier = Modifier.size(34.dp, 20
         val phase = phaseState?.value ?: 0f
         val barW = size.width / (barCount * 2.8f)
         val maxH = size.height * 0.82f
-        val staticH = if (!isAnimating) maxH * 0.35f else 0f
+        val staticH = if (!shouldAnimate) maxH * 0.35f else 0f
         val gap = (size.width - barCount * barW) / (barCount + 1)
         for (i in 0 until barCount) {
             val x = gap + i * (barW + gap) + barW / 2f
-            val h = if (isAnimating) maxH * (0.22f + 0.78f * ((sin(phase + i * 0.9f) + 1f) / 2f)) else staticH
+            val h = if (shouldAnimate) maxH * (0.22f + 0.78f * ((sin(phase + i * 0.9f) + 1f) / 2f)) else staticH
             val y = (size.height - h) / 2f
             drawLine(
                 color = color,

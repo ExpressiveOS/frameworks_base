@@ -52,10 +52,17 @@ public class BatteryBarController extends LinearLayout implements TunerService.T
     protected final static int CURRENT_LOC = 1;
 
     private boolean mAttached = false;
+    private boolean mReceiverRegistered = false;
     private int mBatteryLevel = 0;
     private boolean mBatteryCharging = false;
 
     boolean isVertical = false;
+
+    private final Runnable mConfigChangedRunnable = () -> {
+        if (mAttached && mLocation > 0) {
+            addBars();
+        }
+    };
 
     private static final String STATUSBAR_BATTERY_BAR =
             "system:" + Settings.System.STATUSBAR_BATTERY_BAR;
@@ -77,11 +84,8 @@ public class BatteryBarController extends LinearLayout implements TunerService.T
 
         mAttached = true;
 
-        isVertical = (getLayoutParams().height == LayoutParams.MATCH_PARENT);
-
-        IntentFilter filter = new IntentFilter();
-        filter.addAction(Intent.ACTION_BATTERY_CHANGED);
-        getContext().registerReceiver(mIntentReceiver, filter);
+        ViewGroup.LayoutParams lp = getLayoutParams();
+        isVertical = (lp != null && lp.height == LayoutParams.MATCH_PARENT);
 
         Dependency.get(TunerService.class).addTunable(this,
                 STATUSBAR_BATTERY_BAR,
@@ -89,15 +93,42 @@ public class BatteryBarController extends LinearLayout implements TunerService.T
                 STATUSBAR_BATTERY_BAR_THICKNESS);
     }
 
+    private void updateBatteryStateFromIntent(Intent intent) {
+        if (intent == null) return;
+        int level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+        int scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+        if (level >= 0 && scale > 0) {
+            mBatteryLevel = (level * 100) / scale;
+        }
+        mBatteryCharging = intent.getIntExtra(BatteryManager.EXTRA_STATUS, 0)
+                == BatteryManager.BATTERY_STATUS_CHARGING;
+    }
+
+    private void updateReceiverRegistration() {
+        boolean shouldRegister = mAttached && mLocation > 0;
+        if (shouldRegister && !mReceiverRegistered) {
+            IntentFilter filter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
+            Intent sticky = getContext().registerReceiver(mIntentReceiver, filter);
+            if (sticky != null) {
+                updateBatteryStateFromIntent(sticky);
+            } else {
+                mBatteryLevel = Prefs.getLastBatteryLevel(getContext());
+            }
+            mReceiverRegistered = true;
+        } else if (!shouldRegister && mReceiverRegistered) {
+            try {
+                getContext().unregisterReceiver(mIntentReceiver);
+            } catch (IllegalArgumentException ignored) {
+            }
+            mReceiverRegistered = false;
+        }
+    }
+
     private final BroadcastReceiver mIntentReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            String action = intent.getAction();
-
-            if (Intent.ACTION_BATTERY_CHANGED.equals(action)) {
-                mBatteryLevel = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, 0);
-                mBatteryCharging = intent.getIntExtra(BatteryManager.EXTRA_STATUS, 0) == BatteryManager.BATTERY_STATUS_CHARGING;
-                Prefs.setLastBatteryLevel(context, mBatteryLevel);
+            if (intent != null && Intent.ACTION_BATTERY_CHANGED.equals(intent.getAction())) {
+                updateBatteryStateFromIntent(intent);
             }
         }
     };
@@ -110,41 +141,33 @@ public class BatteryBarController extends LinearLayout implements TunerService.T
             return;
 
         mAttached = false;
+        removeCallbacks(mConfigChangedRunnable);
 
         Dependency.get(TunerService.class).removeTunable(this);
-        getContext().unregisterReceiver(mIntentReceiver);
+        updateReceiverRegistration();
     }
 
     @Override
     protected void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        if (mAttached) {
-            getHandler().postDelayed(new Runnable() {
-                @Override
-                public void run() {
-                    addBars();
-                }
-            }, 500);
+        if (mAttached && mLocation > 0) {
+            removeCallbacks(mConfigChangedRunnable);
+            postDelayed(mConfigChangedRunnable, 500);
         }
     }
 
     public void configThickness() {
+        ViewGroup.LayoutParams params = getLayoutParams();
+        if (params == null) {
+            return;
+        }
         DisplayMetrics metrics = getContext().getResources().getDisplayMetrics();
-        int pixels = (int) ((metrics.density * mThickness) + 0.5);
-
-        ViewGroup.LayoutParams params = (ViewGroup.LayoutParams) getLayoutParams();
+        int pixels = Math.max(1, (int) ((metrics.density * mThickness) + 0.5));
 
         if (isVertical)
             params.width = pixels;
         else
             params.height = pixels;
-        setLayoutParams(params);
-
-        if (isVertical)
-            params.width = pixels;
-        else
-            params.height = pixels;
-
         setLayoutParams(params);
     }
 
@@ -155,8 +178,6 @@ public class BatteryBarController extends LinearLayout implements TunerService.T
             return;
 
         configThickness();
-
-        mBatteryLevel = Prefs.getLastBatteryLevel(getContext());
         if (mStyle == STYLE_REGULAR) {
             addView(new BatteryBar(mContext, mBatteryCharging, mBatteryLevel, isVertical),
                     new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,
@@ -190,18 +211,16 @@ public class BatteryBarController extends LinearLayout implements TunerService.T
     public void onTuningChanged(String key, String newValue) {
         switch (key) {
             case STATUSBAR_BATTERY_BAR:
-                mLocation =
-                        newValue == null ? 0 : Integer.parseInt(newValue);
+                mLocation = TunerService.parseInteger(newValue, 0);
+                updateReceiverRegistration();
                 addBars();
                 break;
             case STATUSBAR_BATTERY_BAR_STYLE:
-                mStyle =
-                        newValue == null ? STYLE_REGULAR : Integer.parseInt(newValue);
+                mStyle = TunerService.parseInteger(newValue, STYLE_REGULAR);
                 addBars();
                 break;
             case STATUSBAR_BATTERY_BAR_THICKNESS:
-                mThickness =
-                        newValue == null ? 2 : Integer.parseInt(newValue);
+                mThickness = Math.max(1, TunerService.parseInteger(newValue, 2));
                 configThickness();
                 break;
             default:

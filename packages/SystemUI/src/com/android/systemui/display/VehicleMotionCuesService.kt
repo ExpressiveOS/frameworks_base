@@ -16,6 +16,7 @@
 
 package com.android.systemui.display
 
+import android.animation.ValueAnimator
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -38,7 +39,11 @@ import com.android.systemui.CoreStartable
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.dagger.qualifiers.Main
+import com.android.systemui.plugins.statusbar.StatusBarStateController
 import javax.inject.Inject
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.combine
@@ -51,17 +56,21 @@ class VehicleMotionCuesService @Inject constructor(
     @Application private val applicationScope: CoroutineScope,
     @Main private val mainDispatcher: CoroutineDispatcher,
     private val settings: VehicleMotionCuesSettings,
+    private val statusBarStateController: StatusBarStateController,
 ) : CoreStartable, SensorEventListener {
 
-    private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-    private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
-    private val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-    private val linearAccelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+    private val windowManager = context.getSystemService(WindowManager::class.java)
+    private val sensorManager = context.getSystemService(SensorManager::class.java)
+    private val powerManager = context.getSystemService(PowerManager::class.java)
+    private val linearAccelerometer =
+        sensorManager?.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
 
     private var motionCuesView: MotionCuesView? = null
     private var isSensorRegistered = false
-    private var isScreenOn = powerManager.isInteractive
-    private var isServiceStarted = false
+    private var isReceiverRegistered = false
+    private var isDozeListenerRegistered = false
+    private var isScreenOn = powerManager?.isInteractive ?: true
+    private var isDozing = statusBarStateController.isDozing
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context, intent: Intent?) {
@@ -78,15 +87,17 @@ class VehicleMotionCuesService @Inject constructor(
         }
     }
 
+    private val dozeStateListener = object : StatusBarStateController.StateListener {
+        override fun onDozingChanged(dozing: Boolean) {
+            if (isDozing != dozing) {
+                isDozing = dozing
+                updateSensorRegistration()
+            }
+        }
+    }
+
     override fun start() {
         settings.init()
-        
-        val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_SCREEN_ON)
-            addAction(Intent.ACTION_SCREEN_OFF)
-        }
-        context.registerReceiver(screenReceiver, filter)
-        isServiceStarted = true
 
         combine(
             settings.isEnabled,
@@ -105,8 +116,24 @@ class VehicleMotionCuesService @Inject constructor(
     }
 
     private fun startCues(dotSize: Float, sensitivity: Float, dotCount: Int) {
+        val wm = windowManager ?: return
+        if (!isReceiverRegistered) {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
+            }
+            context.registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            isReceiverRegistered = true
+        }
+        if (!isDozeListenerRegistered) {
+            isDozing = statusBarStateController.isDozing
+            statusBarStateController.addCallback(dozeStateListener)
+            isDozeListenerRegistered = true
+        }
+        isScreenOn = powerManager?.isInteractive ?: true
+
         if (motionCuesView == null) {
-            motionCuesView = MotionCuesView(context)
+            val view = MotionCuesView(context)
             val lp = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -117,11 +144,12 @@ class VehicleMotionCuesService @Inject constructor(
                         WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 PixelFormat.TRANSLUCENT
             )
-            lp.privateFlags = lp.privateFlags or 
-                0x20000000 or
+            lp.privateFlags = lp.privateFlags or
+                WindowManager.LayoutParams.PRIVATE_FLAG_TRUSTED_OVERLAY or
                 WindowManager.LayoutParams.SYSTEM_FLAG_SHOW_FOR_ALL_USERS
-            runCatching {
-                windowManager.addView(motionCuesView, lp)
+            val added = runCatching { wm.addView(view, lp) }.isSuccess
+            if (added) {
+                motionCuesView = view
             }
         }
 
@@ -131,31 +159,41 @@ class VehicleMotionCuesService @Inject constructor(
 
     private fun stopCues() {
         if (isSensorRegistered) {
-            sensorManager.unregisterListener(this)
+            sensorManager?.unregisterListener(this)
             isSensorRegistered = false
+        }
+        if (isReceiverRegistered) {
+            runCatching { context.unregisterReceiver(screenReceiver) }
+            isReceiverRegistered = false
+        }
+        if (isDozeListenerRegistered) {
+            statusBarStateController.removeCallback(dozeStateListener)
+            isDozeListenerRegistered = false
         }
 
         motionCuesView?.let { view ->
-            runCatching {
-                windowManager.removeView(view)
-            }
+            view.setAnimationEnabled(false)
+            runCatching { windowManager?.removeView(view) }
             motionCuesView = null
         }
     }
 
     private fun updateSensorRegistration() {
         val enabled = settings.isEnabled.value
+        val active = enabled && isScreenOn && !isDozing && ValueAnimator.areAnimatorsEnabled()
 
-        if (enabled && isScreenOn) {
+        if (active) {
             if (!isSensorRegistered && linearAccelerometer != null) {
-                sensorManager.registerListener(this, linearAccelerometer, SensorManager.SENSOR_DELAY_UI)
+                sensorManager?.registerListener(
+                    this, linearAccelerometer, SensorManager.SENSOR_DELAY_UI
+                )
                 isSensorRegistered = true
             }
             motionCuesView?.visibility = View.VISIBLE
             motionCuesView?.setAnimationEnabled(true)
         } else {
             if (isSensorRegistered) {
-                sensorManager.unregisterListener(this)
+                sensorManager?.unregisterListener(this)
                 isSensorRegistered = false
             }
             motionCuesView?.visibility = View.GONE
@@ -165,25 +203,30 @@ class VehicleMotionCuesService @Inject constructor(
 
     override fun onSensorChanged(event: SensorEvent?) {
         val values = event?.values ?: return
-        
-        val display = motionCuesView?.display ?: windowManager.defaultDisplay
+        if (values.size < 2) return
+        if (!isScreenOn || isDozing || !ValueAnimator.areAnimatorsEnabled()) {
+            updateSensorRegistration()
+            return
+        }
+
+        val display = motionCuesView?.display ?: context.display
         val rotation = display?.rotation ?: Surface.ROTATION_0
-        
+
         val rawX = values[0]
         val rawY = values[1]
-        
+
         val angleRad = when (rotation) {
             Surface.ROTATION_90 -> -Math.PI / 2.0
             Surface.ROTATION_180 -> Math.PI
             Surface.ROTATION_270 -> Math.PI / 2.0
             else -> 0.0
         }
-        val cos = kotlin.math.cos(angleRad).toFloat()
-        val sin = kotlin.math.sin(angleRad).toFloat()
-        
-        val rotatedX = rawX * cos - rawY * sin
-        val rotatedY = rawX * sin + rawY * cos
-        
+        val c = cos(angleRad).toFloat()
+        val s = sin(angleRad).toFloat()
+
+        val rotatedX = rawX * c - rawY * s
+        val rotatedY = rawX * s + rawY * c
+
         motionCuesView?.updateSensorTarget(rotatedX, rotatedY)
     }
 
@@ -191,19 +234,26 @@ class VehicleMotionCuesService @Inject constructor(
     }
 
     private class MotionCuesView(context: Context) : View(context) {
-        private val dotPaint = Paint().apply {
-            color = Color.WHITE
-            alpha = 110
+        private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            alpha = 95
             style = Paint.Style.FILL
-            isAntiAlias = true
+        }
+
+        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            alpha = 185
+            style = Paint.Style.FILL
         }
 
         private var dotRadius = 10f
         private var scaleFactor = 15f
         private var isAnimationEnabled = true
         private var activeDotCount = 14
+        private var isAnimating = false
 
         private val density = context.resources.displayMetrics.density
+        private val haloStrokePx = 1.5f * density
         private val hMarginPx = 16f * density
         private val topMarginPx = 48f * density
         private val bottomMarginPx = 48f * density
@@ -212,7 +262,7 @@ class VehicleMotionCuesService @Inject constructor(
         private var displacementY = 0f
         private var velocityX = 0f
         private var velocityY = 0f
-        
+
         private var targetX = 0f
         private var targetY = 0f
         private var lastTime = 0L
@@ -220,18 +270,14 @@ class VehicleMotionCuesService @Inject constructor(
         private val physicsK = 15.0f
         private val physicsC = 5.0f
 
-        // Pre-allocate coordinates to avoid runtime allocations
         private val dots = Array(24) { PointF() }
 
-        init {
-            setLayerType(LAYER_TYPE_HARDWARE, null)
-        }
-
         fun updatePreferences(radius: Float, sensitivity: Float, count: Int) {
-            dotRadius = radius * density
-            scaleFactor = sensitivity * density
-            activeDotCount = count.coerceIn(0, 24)
-            
+            dotRadius = radius.coerceAtLeast(1f) * density
+            scaleFactor = sensitivity.coerceAtLeast(0f) * density
+            // Always pair left/right columns evenly so no odd dot is stranded at (0,0)
+            activeDotCount = (count.coerceIn(0, 24) / 2) * 2
+
             recalculateDots()
             invalidate()
         }
@@ -242,16 +288,40 @@ class VehicleMotionCuesService @Inject constructor(
                 if (enabled) {
                     lastTime = SystemClock.elapsedRealtime()
                     invalidate()
+                } else {
+                    isAnimating = false
+                    displacementX = 0f
+                    displacementY = 0f
+                    velocityX = 0f
+                    velocityY = 0f
+                    targetX = 0f
+                    targetY = 0f
                 }
             }
         }
 
         fun updateSensorTarget(x: Float, y: Float) {
-            targetX = -x * scaleFactor
-            targetY = y * scaleFactor
-            if (isAnimationEnabled) {
-                invalidate()
+            val deadzone = 0.15f
+            val newTargetX = if (abs(x) < deadzone) 0f else -x * scaleFactor
+            val newTargetY = if (abs(y) < deadzone) 0f else y * scaleFactor
+            val targetChanged = abs(newTargetX - targetX) > 0.1f || abs(newTargetY - targetY) > 0.1f
+            targetX = newTargetX
+            targetY = newTargetY
+            val hasMotion = targetChanged || !isAtRest()
+            if (isAnimationEnabled && hasMotion && !isAnimating) {
+                lastTime = SystemClock.elapsedRealtime()
+                isAnimating = true
+                postInvalidateOnAnimation()
             }
+        }
+
+        private fun isAtRest(): Boolean {
+            return abs(targetX) < 0.25f &&
+                abs(targetY) < 0.25f &&
+                abs(displacementX) < 0.25f &&
+                abs(displacementY) < 0.25f &&
+                abs(velocityX) < 0.5f &&
+                abs(velocityY) < 0.5f
         }
 
         private fun recalculateDots() {
@@ -262,10 +332,11 @@ class VehicleMotionCuesService @Inject constructor(
             val dotsPerSide = activeDotCount / 2
             if (dotsPerSide <= 0) return
 
-            val usableHeight = h.toFloat() - topMarginPx - bottomMarginPx
+            val usableHeight = (h.toFloat() - topMarginPx - bottomMarginPx).coerceAtLeast(0f)
             for (i in 0 until dotsPerSide) {
-                val py = topMarginPx + usableHeight * (i.toFloat() / (dotsPerSide - 1).coerceAtLeast(1))
-                
+                val py = topMarginPx +
+                    usableHeight * (i.toFloat() / (dotsPerSide - 1).coerceAtLeast(1))
+
                 dots[i].set(hMarginPx, py)
                 dots[i + dotsPerSide].set(w.toFloat() - hMarginPx, py)
             }
@@ -281,12 +352,15 @@ class VehicleMotionCuesService @Inject constructor(
             val w = width.toFloat()
             val h = height.toFloat()
 
-            if (w <= 0 || h <= 0 || activeDotCount <= 0) return
+            if (w <= 0 || h <= 0 || activeDotCount <= 0) {
+                isAnimating = false
+                return
+            }
 
             val now = SystemClock.elapsedRealtime()
             val dt = if (lastTime == 0L) 0.016f else (now - lastTime) / 1000f
             lastTime = now
-            val cappedDt = dt.coerceAtMost(0.033f)
+            val cappedDt = dt.coerceIn(0.001f, 0.033f)
 
             val forceX = targetX - displacementX
             val forceY = targetY - displacementY
@@ -299,25 +373,28 @@ class VehicleMotionCuesService @Inject constructor(
             displacementX += velocityX * cappedDt
             displacementY += velocityY * cappedDt
 
-            val time = SystemClock.uptimeMillis() / 1000f
-            val driftAmplitude = 6f * density
-
-            for (i in 0 until activeDotCount) {
-                val dot = dots[i]
-                
-                val driftX = kotlin.math.sin(time * 1.5f + i) * driftAmplitude
-                val driftY = kotlin.math.cos(time * 1.0f + i * 1.5f) * driftAmplitude
-
-                canvas.drawCircle(
-                    dot.x + displacementX + driftX,
-                    dot.y + displacementY + driftY,
-                    dotRadius,
-                    dotPaint
-                )
+            val atRest = isAtRest()
+            if (atRest) {
+                displacementX = 0f
+                displacementY = 0f
+                velocityX = 0f
+                velocityY = 0f
             }
 
-            if (isAnimationEnabled) {
+            val haloRadius = dotRadius + haloStrokePx
+            for (i in 0 until activeDotCount) {
+                val dot = dots[i]
+                val cx = dot.x + displacementX
+                val cy = dot.y + displacementY
+                canvas.drawCircle(cx, cy, haloRadius, haloPaint)
+                canvas.drawCircle(cx, cy, dotRadius, dotPaint)
+            }
+
+            if (isAnimationEnabled && !atRest && ValueAnimator.areAnimatorsEnabled()) {
+                isAnimating = true
                 postInvalidateOnAnimation()
+            } else {
+                isAnimating = false
             }
         }
     }

@@ -45,6 +45,7 @@ import android.hardware.camera2.params.StreamConfigurationMap;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.UserHandle;
 import android.provider.Settings;
 import android.util.Log;
 import android.util.Size;
@@ -80,6 +81,7 @@ public class OnTheGoService extends Service {
     public static final String ACTION_TOGGLE_CAMERA  = "toggle_camera";
     public static final String ACTION_TOGGLE_OPTIONS = "toggle_options";
     public static final String EXTRA_ALPHA           = "extra_alpha";
+    public static final String ACTION_STATE_CHANGED  = "com.android.systemui.expressiveos.onthego.ACTION_STATE_CHANGED";
 
     private static final int CAMERA_BACK  = 0;
     private static final int CAMERA_FRONT = 1;
@@ -105,8 +107,10 @@ public class OnTheGoService extends Service {
     private CameraDevice mCameraDevice;
     private CameraCaptureSession mCaptureSession;
     private CaptureRequest.Builder mPreviewRequestBuilder;
+    private Surface mPreviewSurface;
     private String mCameraId;
     private TextureView mTextureView;
+    private boolean mReceiversRegistered = false;
 
     // Preview geometry, resolved once a camera is selected.
     private Size[] mPreviewChoices;
@@ -122,25 +126,51 @@ public class OnTheGoService extends Service {
     @Override
     public void onDestroy() {
         super.onDestroy();
+        mHandler.removeCallbacks(mRestartRunnable);
         unregisterReceivers();
         resetViews();
         stopForeground(STOP_FOREGROUND_REMOVE);
+        notifyStateChanged();
     }
 
     private void registerReceivers() {
+        if (mReceiversRegistered) return;
         final IntentFilter alphaFilter = new IntentFilter(ACTION_TOGGLE_ALPHA);
         registerReceiver(mAlphaReceiver, alphaFilter, Context.RECEIVER_NOT_EXPORTED);
         final IntentFilter cameraFilter = new IntentFilter(ACTION_TOGGLE_CAMERA);
         registerReceiver(mCameraReceiver, cameraFilter, Context.RECEIVER_NOT_EXPORTED);
+        final IntentFilter screenOffFilter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+        registerReceiver(mScreenOffReceiver, screenOffFilter, Context.RECEIVER_NOT_EXPORTED);
+        mReceiversRegistered = true;
     }
 
     private void unregisterReceivers() {
+        if (!mReceiversRegistered) return;
+        mReceiversRegistered = false;
         try {
             unregisterReceiver(mAlphaReceiver);
         } catch (Exception ignored) { }
         try {
             unregisterReceiver(mCameraReceiver);
         } catch (Exception ignored) { }
+        try {
+            unregisterReceiver(mScreenOffReceiver);
+        } catch (Exception ignored) { }
+    }
+
+    private final BroadcastReceiver mScreenOffReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
+                stopOnTheGo(false);
+            }
+        }
+    };
+
+    private void notifyStateChanged() {
+        final Intent intent = new Intent(ACTION_STATE_CHANGED);
+        intent.setPackage(getPackageName());
+        sendBroadcast(intent);
     }
 
     private final BroadcastReceiver mAlphaReceiver = new BroadcastReceiver() {
@@ -156,8 +186,8 @@ public class OnTheGoService extends Service {
         public void onReceive(Context context, Intent intent) {
             synchronized (mRestartObject) {
                 final ContentResolver resolver = getContentResolver();
-                final boolean restartService = Settings.System.getInt(resolver,
-                        Settings.System.ON_THE_GO_SERVICE_RESTART, 0) == 1;
+                final boolean restartService = Settings.System.getIntForUser(resolver,
+                        Settings.System.ON_THE_GO_SERVICE_RESTART, 0, UserHandle.USER_CURRENT) == 1;
                 if (restartService) {
                     restartOnTheGo();
                 } else {
@@ -207,9 +237,11 @@ public class OnTheGoService extends Service {
         setupViews(false);
 
         createNotification(NOTIFICATION_STARTED);
+        notifyStateChanged();
     }
 
     private void stopOnTheGo(boolean shouldRestart) {
+        mHandler.removeCallbacks(mRestartRunnable);
         unregisterReceivers();
         resetViews();
 
@@ -217,10 +249,9 @@ public class OnTheGoService extends Service {
         // dismissible follow-up.
         stopForeground(STOP_FOREGROUND_REMOVE);
 
-        // Cancel notification
+        // Cancel notification without deleting the channel so user preferences persist.
         if (mNotificationManager != null) {
             mNotificationManager.cancel(ONTHEGO_NOTIFICATION_ID);
-            mNotificationManager.deleteNotificationChannel(ONTHEGO_CHANNEL_ID);
             mNotificationManager = null;
         }
 
@@ -228,6 +259,7 @@ public class OnTheGoService extends Service {
             createNotification(NOTIFICATION_RESTART);
         }
 
+        notifyStateChanged();
         stopSelf();
     }
 
@@ -247,16 +279,16 @@ public class OnTheGoService extends Service {
     };
 
     private void toggleOnTheGoAlpha() {
-        final float alpha = Settings.System.getFloat(getContentResolver(),
+        final float alpha = Settings.System.getFloatForUser(getContentResolver(),
                 Settings.System.ON_THE_GO_ALPHA,
-                0.5f);
+                0.5f, UserHandle.USER_CURRENT);
         toggleOnTheGoAlpha(alpha);
     }
 
     private void toggleOnTheGoAlpha(float alpha) {
-        Settings.System.putFloat(getContentResolver(),
+        Settings.System.putFloatForUser(getContentResolver(),
                 Settings.System.ON_THE_GO_ALPHA,
-                alpha);
+                alpha, UserHandle.USER_CURRENT);
 
         if (mOverlay != null) {
             mOverlay.setAlpha(alpha);
@@ -276,8 +308,8 @@ public class OnTheGoService extends Service {
                 if (lensFacing == null) {
                     continue;
                 }
-                int preferredFacing = Settings.System.getInt(getContentResolver(),
-                        Settings.System.ON_THE_GO_CAMERA, 0);
+                int preferredFacing = Settings.System.getIntForUser(getContentResolver(),
+                        Settings.System.ON_THE_GO_CAMERA, 0, UserHandle.USER_CURRENT);
 
                 if ((preferredFacing == 1 && lensFacing == CameraCharacteristics.LENS_FACING_FRONT) ||
                     (preferredFacing == 0 && lensFacing == CameraCharacteristics.LENS_FACING_BACK)) {
@@ -374,6 +406,10 @@ public class OnTheGoService extends Service {
             manager.openCamera(mCameraId, new CameraDevice.StateCallback() {
                 @Override
                 public void onOpened(@NonNull CameraDevice camera) {
+                    if (!isOverlayAdded) {
+                        camera.close();
+                        return;
+                    }
                     mCameraDevice = camera;
                     startCameraPreview();
                 }
@@ -382,6 +418,7 @@ public class OnTheGoService extends Service {
                 public void onDisconnected(@NonNull CameraDevice camera) {
                     camera.close();
                     mCameraDevice = null;
+                    stopOnTheGo(true);
                 }
 
                 @Override
@@ -393,12 +430,17 @@ public class OnTheGoService extends Service {
                     stopOnTheGo(true);
                 }
             }, mHandler);
-        } catch (CameraAccessException e) {
+        } catch (CameraAccessException | SecurityException e) {
             logDebug("Failed to open camera: " + e.getMessage());
+            createNotification(NOTIFICATION_ERROR);
+            stopOnTheGo(true);
         }
     }
 
     private void startCameraPreview() {
+        if (mCameraDevice == null || mTextureView == null) {
+            return;
+        }
         try {
             SurfaceTexture texture = mTextureView.getSurfaceTexture();
             if (texture == null) {
@@ -418,32 +460,44 @@ public class OnTheGoService extends Service {
 
             texture.setDefaultBufferSize(mPreviewSize.getWidth(), mPreviewSize.getHeight());
 
-            Surface surface = new Surface(texture);
+            if (mPreviewSurface != null) {
+                mPreviewSurface.release();
+            }
+            mPreviewSurface = new Surface(texture);
             mPreviewRequestBuilder = mCameraDevice.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
-            mPreviewRequestBuilder.addTarget(surface);
+            mPreviewRequestBuilder.addTarget(mPreviewSurface);
 
             mCameraDevice.createCaptureSession(
-                Arrays.asList(surface),
+                Arrays.asList(mPreviewSurface),
                 new CameraCaptureSession.StateCallback() {
                     @Override
                     public void onConfigured(@NonNull CameraCaptureSession session) {
+                        if (mCameraDevice == null || mPreviewRequestBuilder == null) {
+                            session.close();
+                            return;
+                        }
                         mCaptureSession = session;
                         try {
                             mCaptureSession.setRepeatingRequest(mPreviewRequestBuilder.build(),
                                     null, mHandler);
-                        } catch (CameraAccessException e) {
+                        } catch (CameraAccessException | IllegalStateException e) {
                             logDebug("Preview session error: " + e.getMessage());
+                            stopOnTheGo(true);
                         }
                     }
 
                     @Override
                     public void onConfigureFailed(@NonNull CameraCaptureSession session) {
                         logDebug("CaptureSession configuration failed");
+                        createNotification(NOTIFICATION_ERROR);
+                        stopOnTheGo(true);
                     }
                 }, mHandler);
 
-        } catch (CameraAccessException e) {
+        } catch (CameraAccessException | IllegalStateException e) {
             logDebug("CameraAccessException in preview: " + e.getMessage());
+            createNotification(NOTIFICATION_ERROR);
+            stopOnTheGo(true);
         }
     }
 
@@ -492,13 +546,22 @@ public class OnTheGoService extends Service {
 
     private void closeCamera() {
         if (mCaptureSession != null) {
-            mCaptureSession.close();
+            try {
+                mCaptureSession.close();
+            } catch (Exception ignored) { }
             mCaptureSession = null;
         }
         if (mCameraDevice != null) {
-            mCameraDevice.close();
+            try {
+                mCameraDevice.close();
+            } catch (Exception ignored) { }
             mCameraDevice = null;
         }
+        if (mPreviewSurface != null) {
+            mPreviewSurface.release();
+            mPreviewSurface = null;
+        }
+        mPreviewRequestBuilder = null;
     }
 
     private void resetViews() {
@@ -506,12 +569,15 @@ public class OnTheGoService extends Service {
         WindowManager wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         if (mOverlay != null) {
             if (isOverlayAdded) {
-                wm.removeView(mOverlay);
+                try {
+                    wm.removeView(mOverlay);
+                } catch (Exception ignored) { }
                 isOverlayAdded = false;
             }
             mOverlay.removeAllViews();
             mOverlay = null;
         }
+        mTextureView = null;
     }
 
     private void createNotification(final int type) {
@@ -540,11 +606,8 @@ public class OnTheGoService extends Service {
                 .setOngoing(!(type == 1 || type == 2));
 
         if (type == 1 || type == 2) {
-            final ComponentName cn = new ComponentName("com.android.systemui",
-                    "com.android.systemui.crdroid.onthego.OnTheGoService");
-            final Intent startIntent = new Intent();
-            startIntent.setComponent(cn);
-            startIntent.setAction(ACTION_START);
+            final Intent startIntent = new Intent(this, OnTheGoService.class)
+                    .setAction(ACTION_START);
             final PendingIntent startPendIntent = PendingIntent.getService(this, 0, startIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 

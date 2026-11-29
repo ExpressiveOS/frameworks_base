@@ -13,6 +13,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -160,7 +162,7 @@ internal fun PromotedOngoingExpanded(
     SbnContentView(sbn, fallback = { PromotedOngoingFallback(event, interactor) })
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun PromotedOngoingFallback(
     event: IslandEvent.PromotedOngoing,
@@ -217,10 +219,10 @@ private fun PromotedOngoingFallback(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            // Text and short status share the caption line.
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            // Text and short status share the caption line, wrapping at large font scales.
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(SpaceSm),
+                verticalArrangement = Arrangement.spacedBy(SpaceXs),
             ) {
                 if (event.shortText.isNotEmpty()) {
                     StatusChip(event.shortText, tint)
@@ -247,9 +249,16 @@ private fun PromotedOngoingFallback(
         actions = if (hasProgress || (!inline && usableActions.isNotEmpty())) {
             {
                 if (hasProgress) {
-                    if (event.isIndeterminate) {
+                    if (event.isIndeterminate && LocalAxAnimationsAllowed.current) {
                         // The determinate overload pinned at 0 drew an empty bar for "working…".
                         LinearWavyProgressIndicator(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = tint,
+                            trackColor = tint.copy(alpha = AlphaTrack),
+                        )
+                    } else if (event.isIndeterminate) {
+                        LinearWavyProgressIndicator(
+                            progress = { 0.5f },
                             modifier = Modifier.fillMaxWidth(),
                             color = tint,
                             trackColor = tint.copy(alpha = AlphaTrack),
@@ -264,9 +273,10 @@ private fun PromotedOngoingFallback(
                     }
                 }
                 if (!inline && usableActions.isNotEmpty()) {
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(SpaceSm),
+                        verticalArrangement = Arrangement.spacedBy(SpaceXs),
                     ) { actionButtons() }
                 }
             }
@@ -305,7 +315,13 @@ internal fun RowScope.CompactPromotedOngoingRow(event: IslandEvent.PromotedOngoi
             else ""
         }
         if (subLabel.isNotEmpty()) {
-            Text(subLabel, color = IslandTone.ACCENT.tint, style = MaterialTheme.typography.labelSmall)
+            Text(
+                subLabel,
+                color = IslandTone.ACCENT.tint,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

@@ -122,6 +122,7 @@ import com.android.systemui.res.R
 import kotlin.math.abs
 import platform.test.motion.compose.values.MotionTestValueKey
 import platform.test.motion.compose.values.motionTestValues
+import androidx.compose.ui.draw.drawWithCache
 
 private const val TEST_TAG_TILE_ICON = "qs_tile_icon"
 private const val TEST_TAG_TOGGLE = "qs_tile_toggle_target"
@@ -203,17 +204,24 @@ fun ClassicTileContent(
                         }
                 }
                 .thenIf(overlayPath != null) {
-                    Modifier.drawWithContent {
-                        drawContent()
-                        overlayPath?.let { path ->
-                            val scaledPath = Path(path)
-                            val matrix = Matrix()
-                            matrix.setScale(size.width / 100f, size.height / 100f)
-                            scaledPath.transform(matrix)
-                            drawPath(
-                                path = scaledPath.asComposePath(),
-                                color = animatedOutlineColor,
-                            )
+                    Modifier.drawWithCache {
+                        val basePath = overlayPath
+                        val composePath =
+                            basePath?.let { path ->
+                                val scaledPath = Path(path)
+                                val matrix = Matrix()
+                                matrix.setScale(size.width / 100f, size.height / 100f)
+                                scaledPath.transform(matrix)
+                                scaledPath.asComposePath()
+                            }
+                        onDrawWithContent {
+                            drawContent()
+                            composePath?.let {
+                                drawPath(
+                                    path = it,
+                                    color = animatedOutlineColor,
+                                )
+                            }
                         }
                     }
                 },
@@ -247,6 +255,7 @@ fun ClassicTileContent(
                     textAlign = TextAlign.Center,
                     hyphens = Hyphens.Auto,
                 ),
+                useEllipsis = true,
                 modifier = Modifier
                     .padding(top = 4.dp)
                     .fillMaxWidth(),
@@ -260,6 +269,7 @@ fun ClassicTileContent(
                         textAlign = TextAlign.Center,
                         hyphens = Hyphens.Auto,
                     ),
+                    useEllipsis = true,
                     modifier = Modifier
                         .fillMaxWidth(),
                 )

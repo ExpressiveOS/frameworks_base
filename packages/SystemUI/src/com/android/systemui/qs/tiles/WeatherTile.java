@@ -104,7 +104,7 @@ public class WeatherTile extends QSTileImpl<BooleanState> implements OmniJawsCli
 
         if (listening) {
             OmniJawsClient.get().addObserver(mContext, this);
-            queryAndUpdateWeather();
+            mHandler.post(this::queryAndUpdateWeather);
         } else {
             OmniJawsClient.get().removeObserver(mContext, this);
         }
@@ -113,7 +113,7 @@ public class WeatherTile extends QSTileImpl<BooleanState> implements OmniJawsCli
     @Override
     public void weatherUpdated() {
         if (DEBUG) Log.d(TAG, "weatherUpdated");
-        queryAndUpdateWeather();
+        mHandler.post(this::queryAndUpdateWeather);
     }
 
     @Override
@@ -149,6 +149,9 @@ public class WeatherTile extends QSTileImpl<BooleanState> implements OmniJawsCli
                     Intent intent = pm.getLaunchIntentForPackage(app);
                     if (intent != null) {
                         mActivityStarter.postStartActivityDismissingKeyguard(intent, 0);
+                        mEnabled = OmniJawsClient.get().isOmniJawsEnabled(mContext);
+                        refreshState();
+                        return;
                     }
                 }
             }
@@ -208,25 +211,32 @@ public class WeatherTile extends QSTileImpl<BooleanState> implements OmniJawsCli
             if (mEnabled) {
                 OmniJawsClient.get().queryWeather(mContext);
                 mWeatherData = OmniJawsClient.get().getWeatherInfo();
-                mFormattedCondition = mWeatherData.condition;
-                if (mFormattedCondition.toLowerCase().contains("clouds")) {
-                    mFormattedCondition = mContext.getResources().getString(R.string.weather_condition_clouds);
-                } else if (mFormattedCondition.toLowerCase().contains("rain")) {
-                    mFormattedCondition = mContext.getResources().getString(R.string.weather_condition_rain);
-                } else if (mFormattedCondition.toLowerCase().contains("clear")) {
-                    mFormattedCondition = mContext.getResources().getString(R.string.weather_condition_clear);
-                } else if (mFormattedCondition.toLowerCase().contains("storm")) {
-                    mFormattedCondition = mContext.getResources().getString(R.string.weather_condition_storm);
-                } else if (mFormattedCondition.toLowerCase().contains("snow")) {
-                    mFormattedCondition = mContext.getResources().getString(R.string.weather_condition_snow);
-                } else if (mFormattedCondition.toLowerCase().contains("wind")) {
-                    mFormattedCondition = mContext.getResources().getString(R.string.weather_condition_wind);
-                } else if (mFormattedCondition.toLowerCase().contains("mist")) {
-                    mFormattedCondition = mContext.getResources().getString(R.string.weather_condition_mist);
-                }
                 if (mWeatherData != null) {
-                    mWeatherImage = OmniJawsClient.get().getWeatherConditionImage(mContext, mWeatherData.conditionCode);
-                    mWeatherImage = mWeatherImage.mutate();
+                    String condition = mWeatherData.condition != null ? mWeatherData.condition : "";
+                    String lower = condition.toLowerCase(java.util.Locale.ROOT);
+                    if (lower.contains("clouds")) {
+                        mFormattedCondition = mContext.getResources().getString(R.string.weather_condition_clouds);
+                    } else if (lower.contains("rain")) {
+                        mFormattedCondition = mContext.getResources().getString(R.string.weather_condition_rain);
+                    } else if (lower.contains("clear")) {
+                        mFormattedCondition = mContext.getResources().getString(R.string.weather_condition_clear);
+                    } else if (lower.contains("storm")) {
+                        mFormattedCondition = mContext.getResources().getString(R.string.weather_condition_storm);
+                    } else if (lower.contains("snow")) {
+                        mFormattedCondition = mContext.getResources().getString(R.string.weather_condition_snow);
+                    } else if (lower.contains("wind")) {
+                        mFormattedCondition = mContext.getResources().getString(R.string.weather_condition_wind);
+                    } else if (lower.contains("mist")) {
+                        mFormattedCondition = mContext.getResources().getString(R.string.weather_condition_mist);
+                    } else {
+                        mFormattedCondition = condition;
+                    }
+                    Drawable img = OmniJawsClient.get().getWeatherConditionImage(
+                            mContext, mWeatherData.conditionCode);
+                    mWeatherImage = img != null ? img.mutate() : null;
+                } else {
+                    mFormattedCondition = "";
+                    mWeatherImage = null;
                 }
             }
         } catch(Exception e) {

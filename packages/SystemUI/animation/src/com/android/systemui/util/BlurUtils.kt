@@ -34,10 +34,40 @@ class BlurUtils(
 ) {
     val minBlurRadius = resources.getDimensionPixelSize(R.dimen.min_window_blur_radius)
     val maxBlurRadius = resources.getDimensionPixelSize(R.dimen.max_window_blur_radius)
+    private val blurEnabledByDefault = SystemProperties.getBoolean("ro.custom.blur.enable", false)
+    private var cachedBlursSupported: Boolean? = null
     private var lastAppliedBlur = 0
     private var earlyWakeupEnabled = false
     private val earlyWakeupInfo = EarlyWakeupInfo().apply {
         trace = "BlurUtils"
+    }
+
+    /**
+     * Refreshes the cached blur-support decision. Call once at transition start so per-frame
+     * [applyBlur] ticks avoid synchronous Settings/SystemProperties IPCs.
+     */
+    fun refreshBlurSupported(): Boolean {
+        val supported = CROSS_WINDOW_BLUR_SUPPORTED &&
+                ActivityManager.isHighEndGfx() &&
+                !SystemProperties.getBoolean("persist.sysui.disableBlur", false) &&
+                !areBlursDisabled()
+        cachedBlursSupported = supported
+        return supported
+    }
+
+    /**
+     * Guarantees SurfaceFlinger early-wakeup is ended even when an exit animation is skipped,
+     * cancelled, or the surface becomes invalid before radius returns to 0.
+     */
+    fun endEarlyWakeup() {
+        if (earlyWakeupEnabled) {
+            createTransaction().use {
+                it.setEarlyWakeupEnd(earlyWakeupInfo)
+                it.apply()
+            }
+            earlyWakeupEnabled = false
+        }
+        lastAppliedBlur = 0
     }
 
     /**
@@ -86,6 +116,9 @@ class BlurUtils(
      */
     fun applyBlur(viewRootImpl: ViewRootImpl?, radius: Int, opaque: Boolean) {
         if (viewRootImpl == null || !viewRootImpl.surfaceControl.isValid) {
+            if (radius == 0) {
+                endEarlyWakeup()
+            }
             return
         }
         createTransaction().use {
@@ -95,11 +128,15 @@ class BlurUtils(
                     it.setEarlyWakeupStart(earlyWakeupInfo)
                     earlyWakeupEnabled = true
                 }
-                if (earlyWakeupEnabled && lastAppliedBlur != 0 && radius == 0) {
+                if (earlyWakeupEnabled && radius == 0) {
                     it.setEarlyWakeupEnd(earlyWakeupInfo)
                     earlyWakeupEnabled = false
                 }
                 lastAppliedBlur = radius
+            } else if (earlyWakeupEnabled) {
+                it.setEarlyWakeupEnd(earlyWakeupInfo)
+                earlyWakeupEnabled = false
+                lastAppliedBlur = 0
             }
             it.setOpaque(viewRootImpl.surfaceControl, opaque)
             it.apply()
@@ -115,16 +152,10 @@ class BlurUtils(
      * @return {@code true} when supported.
      */
     fun supportsBlursOnWindows(): Boolean {
-        return CROSS_WINDOW_BLUR_SUPPORTED &&
-                ActivityManager.isHighEndGfx() &&
-                !SystemProperties.getBoolean("persist.sysui.disableBlur", false) &&
-                !areBlursDisabled()
+        return cachedBlursSupported ?: refreshBlurSupported()
     }
 
     private fun areBlursDisabled(): Boolean {
-        val blurEnabledByDefault = SystemProperties.getBoolean(
-            "ro.custom.blur.enable", false
-        )
         val defaultSetting = if (blurEnabledByDefault) 0 else 1
         return Settings.Global.getInt(contentResolver,
                 Settings.Global.DISABLE_WINDOW_BLURS, defaultSetting) == 1

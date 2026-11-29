@@ -26,6 +26,8 @@ import com.android.systemui.util.ScrimUtils
 import com.android.systemui.util.WallpaperDepthUtils
 import javax.inject.Inject
 import kotlinx.coroutines.DisposableHandle
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -64,13 +66,26 @@ constructor(
     private var bindHandle: DisposableHandle? = null
     private var expansionHandle: DisposableHandle? = null
     private var enforceAction: Runnable? = null
+    private var cachedHiddenTargets: List<View> = emptyList()
+    private var cachedTargetsRoot: View? = null
+    private var viewsCurrentlyHidden = false
 
     override fun addViews(constraintLayout: ConstraintLayout) {
+        cachedHiddenTargets = emptyList()
+        cachedTargetsRoot = null
         val composeView = AxComposeView(context).apply { id = chipViewId }
         constraintLayout.addView(composeView)
     }
 
     override fun bindData(constraintLayout: ConstraintLayout) {
+        // Dispose any prior binding handles before re-binding to prevent duplicate collectors.
+        bindHandle?.dispose()
+        bindHandle = null
+        expansionHandle?.dispose()
+        expansionHandle = null
+        cachedHiddenTargets = emptyList()
+        cachedTargetsRoot = null
+
         val composeView: AxComposeView = constraintLayout.requireViewById(chipViewId)
 
         if (viewModel.isEnabled.value && viewModel.isKeyguardEnabled.value && viewModel.isOnKeyguard.value) {
@@ -87,18 +102,25 @@ constructor(
             repeatOnLifecycle(Lifecycle.State.CREATED) {
                 combine(viewModel.isOnKeyguard, viewModel.isEnabled, viewModel.isKeyguardEnabled) { onKg, enabled, kgEnabled ->
                     onKg && enabled && kgEnabled
-                }.collect { indicationController.setSuppressIndication(it) }
+                }.collect { active ->
+                    indicationController.setSuppressIndication(active)
+                    if (!active) {
+                        restoreAllLockscreenViews(constraintLayout, composeView)
+                    }
+                }
             }
         }
 
         expansionHandle = composeView.repeatWhenAttached {
             repeatOnLifecycle(Lifecycle.State.CREATED) {
                 val scope = this
+                var collapseFallbackJob: Job? = null
                 scope.launch {
                     viewModel.keyguardExpansion.collapseSettled.collect {
                         if (!viewModel.keyguardExpansion.isExpanded.value) {
-                            applyCollapsedLp(composeView, viewModel.isLowUdfps.value)
-                            setHiddenViewsVisibility(constraintLayout, View.VISIBLE)
+                            collapseFallbackJob?.cancel()
+                            collapseFallbackJob = null
+                            restoreAllLockscreenViews(constraintLayout, composeView)
                         }
                     }
                 }
@@ -124,10 +146,34 @@ constructor(
                 combine(viewModel.isKeyguardExpanded, viewModel.isLowUdfps) { expanded, lowUdfps ->
                     expanded to lowUdfps
                 }.collect { (expanded, lowUdfps) ->
+                    collapseFallbackJob?.cancel()
+                    collapseFallbackJob = null
                     onExpandedStateChanged(constraintLayout, composeView, expanded, lowUdfps)
+                    if (!expanded && viewsCurrentlyHidden) {
+                        if (!viewModel.isOnKeyguard.value || !viewModel.isEnabled.value) {
+                            restoreAllLockscreenViews(constraintLayout, composeView)
+                        } else {
+                            // Safety fallback in case unlock/recomposition interrupts collapseSettled.
+                            collapseFallbackJob =
+                                scope.launch {
+                                    delay(600L)
+                                    if (!viewModel.keyguardExpansion.isExpanded.value && viewsCurrentlyHidden) {
+                                        restoreAllLockscreenViews(constraintLayout, composeView)
+                                    }
+                                }
+                        }
+                    }
                 }
             }
         }
+    }
+
+    private fun restoreAllLockscreenViews(constraintLayout: ConstraintLayout, composeView: View?) {
+        rebindPreDrawAction(constraintLayout, expanded = false)
+        WallpaperDepthUtils.get()?.setDynamicBarExpanded(false)
+        composeView?.let { applyCollapsedLp(it, viewModel.isLowUdfps.value) }
+        setHiddenViewsVisibility(constraintLayout, View.VISIBLE)
+        viewsCurrentlyHidden = false
     }
 
     private fun onExpandedStateChanged(
@@ -140,6 +186,7 @@ constructor(
         rebindPreDrawAction(constraintLayout, expanded)
         TransitionManager.endTransitions(constraintLayout)
         if (expanded) {
+            viewsCurrentlyHidden = true
             setHiddenViewsVisibility(constraintLayout, View.INVISIBLE)
             applyExpandedLp(composeView)
         }
@@ -154,15 +201,26 @@ constructor(
         } else null
     }
 
-    private fun hiddenTargets(constraintLayout: ConstraintLayout): List<View> =
-        HIDDEN_VIEW_IDS.mapNotNull { constraintLayout.rootView.findViewById<View>(it) }
+    private fun hiddenTargets(constraintLayout: ConstraintLayout): List<View> {
+        val root = constraintLayout.rootView
+        if (cachedTargetsRoot === root &&
+            cachedHiddenTargets.isNotEmpty() &&
+            cachedHiddenTargets.all { it.isAttachedToWindow }
+        ) {
+            return cachedHiddenTargets
+        }
+        val resolved = HIDDEN_VIEW_IDS.mapNotNull { root.findViewById<View>(it) }
+        cachedTargetsRoot = root
+        cachedHiddenTargets = resolved
+        return resolved
+    }
 
     private fun setHiddenViewsVisibility(constraintLayout: ConstraintLayout, visibility: Int) {
         hiddenTargets(constraintLayout).forEach { v ->
             v.alpha = 1f
             if (v.visibility != visibility) v.visibility = visibility
         }
-         WallpaperDepthUtils.get()?.let {
+        WallpaperDepthUtils.get()?.let {
             if (visibility == View.INVISIBLE) it.hideDepthWallpaper()
             else it.updateDepthWallpaperVisibility()
         }
@@ -172,7 +230,6 @@ constructor(
         hiddenTargets(constraintLayout).forEach { v ->
             if (v.visibility != View.INVISIBLE) v.visibility = View.INVISIBLE
         }
-        WallpaperDepthUtils.get()?.hideDepthWallpaper()
     }
 
     override fun applyConstraints(constraintSet: ConstraintSet) {
@@ -260,12 +317,16 @@ constructor(
         TransitionManager.endTransitions(constraintLayout)
         enforceAction?.let { ScrimUtils.get().removeKeyguardPreDrawAction(it) }
         enforceAction = null
+        setHiddenViewsVisibility(constraintLayout, View.VISIBLE)
+        viewsCurrentlyHidden = false
         WallpaperDepthUtils.get()?.setDynamicBarExpanded(false)
         MediaViewController.getOrNull()?.setExpandedMusicOpen(false)
         expansionHandle?.dispose()
         expansionHandle = null
         bindHandle?.dispose()
         bindHandle = null
+        cachedHiddenTargets = emptyList()
+        cachedTargetsRoot = null
         indicationController.setSuppressIndication(false)
         constraintLayout.removeView(chipViewId)
     }

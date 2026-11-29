@@ -46,7 +46,6 @@ open class LaunchableFAB : ExtendedFloatingActionButton, LaunchableView {
     }
 
     override fun setVisibility(visibility: Int) {
-        super.setVisibility(visibility)
         delegate.setVisibility(visibility)
     }
 }

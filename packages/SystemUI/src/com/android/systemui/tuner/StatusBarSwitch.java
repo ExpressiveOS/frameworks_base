@@ -67,6 +67,9 @@ public class StatusBarSwitch extends SwitchPreferenceCompat implements Tunable {
 
     @Override
     protected boolean persistBoolean(boolean value) {
+        if (mHideList == null) {
+            return false;
+        }
         if (!value) {
             // If not enabled add to hideList.
             if (!mHideList.contains(getKey())) {
@@ -90,7 +93,7 @@ public class StatusBarSwitch extends SwitchPreferenceCompat implements Tunable {
             TypedArray a = getContext().obtainStyledAttributes(new int[]{android.R.attr.textColorPrimary});
             int color = a.getColor(0, 0);
             a.recycle();
-            Drawable wrappedIcon = DrawableCompat.wrap(icon);
+            Drawable wrappedIcon = DrawableCompat.wrap(icon.mutate());
             DrawableCompat.setTint(wrappedIcon, color);
             setIcon(wrappedIcon);
         }

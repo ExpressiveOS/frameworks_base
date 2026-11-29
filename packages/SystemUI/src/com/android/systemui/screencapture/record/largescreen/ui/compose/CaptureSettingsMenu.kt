@@ -51,6 +51,9 @@ import com.android.systemui.screencapture.common.ui.compose.LoadingIcon
 import com.android.systemui.screencapture.common.ui.compose.StyledTooltip
 import com.android.systemui.screencapture.common.ui.compose.loadIcon
 import com.android.systemui.screencapture.record.largescreen.ui.viewmodel.PreCaptureToolbarViewModel
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -181,7 +184,7 @@ fun CaptureSettingsMenu(viewModel: PreCaptureToolbarViewModel, screenRecordingSe
                 enabled = screenRecordingSelected,
             )
 
-            if (hasHevcHwEncoder()) {
+            if (rememberHasHevcHwEncoder()) {
                 val hevcIcon by
                     loadIcon(
                         viewModel = viewModel,
@@ -235,7 +238,21 @@ private fun SettingsMenuItem(
     )
 }
 
-private fun hasHevcHwEncoder(): Boolean {
+@Volatile private var cachedHasHevcHwEncoder: Boolean? = null
+
+@Composable
+private fun rememberHasHevcHwEncoder(): Boolean {
+    val cached = cachedHasHevcHwEncoder
+    if (cached != null) return cached
+    val result by produceState(initialValue = false) {
+        value = withContext(Dispatchers.IO) {
+            queryHasHevcHwEncoder().also { cachedHasHevcHwEncoder = it }
+        }
+    }
+    return result
+}
+
+private fun queryHasHevcHwEncoder(): Boolean {
     val mediaCodecList = MediaCodecList(MediaCodecList.REGULAR_CODECS)
     for (codecInfo in mediaCodecList.codecInfos) {
         if (!codecInfo.isEncoder || !codecInfo.isHardwareAccelerated) {

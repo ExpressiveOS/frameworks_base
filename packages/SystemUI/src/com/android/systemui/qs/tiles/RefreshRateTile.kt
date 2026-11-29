@@ -78,8 +78,8 @@ class RefreshRateTile @Inject constructor(
     private val autoModeLabel: String
     private val defaultPeakRefreshRate: Float
 
-    private var ignoreSettingsChange = false
-    private var refreshRateMode = Mode.MIN
+    @Volatile private var ignoreSettingsChange = false
+    @Volatile private var refreshRateMode = Mode.MIN
     private var peakRefreshRate = DEFAULT_REFRESH_RATE
 
     init {
@@ -126,7 +126,21 @@ class RefreshRateTile @Inject constructor(
     override protected fun handleInitialize() {
         logD("handleInitialize")
         updateMode()
-        settingsObserver.observe()
+    }
+
+    override fun handleSetListening(listening: Boolean) {
+        super.handleSetListening(listening)
+        if (listening) {
+            updateMode()
+            settingsObserver.observe()
+        } else {
+            settingsObserver.unobserve()
+        }
+    }
+
+    override protected fun handleDestroy() {
+        settingsObserver.unobserve()
+        super.handleDestroy()
     }
 
     override protected fun handleClick(expandable: Expandable?) {
@@ -159,11 +173,10 @@ class RefreshRateTile @Inject constructor(
         val maxRate = systemSettings.getFloat(PEAK_REFRESH_RATE, defaultPeakRefreshRate)
         logD("minRate = $minRate, maxRate = $maxRate")
 
-        if (minRate == maxRate) {
-            if (minRate == DEFAULT_REFRESH_RATE) refreshRateMode = Mode.MIN
-            else refreshRateMode = Mode.MAX
-        } else {
-            refreshRateMode = Mode.AUTO
+        refreshRateMode = when {
+            maxRate <= DEFAULT_REFRESH_RATE -> Mode.MIN
+            minRate >= peakRefreshRate -> Mode.MAX
+            else -> Mode.AUTO
         }
         logD("refreshRateMode = $refreshRateMode")
     }
@@ -217,7 +230,7 @@ class RefreshRateTile @Inject constructor(
         AUTO,
     }
 
-    private inner class SettingsObserver: ContentObserver(mainHandler) {
+    private inner class SettingsObserver: ContentObserver(mHandler) {
         private var isObserving = false
 
         override fun onChange(selfChange: Boolean, uri: Uri?) {

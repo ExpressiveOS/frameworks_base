@@ -132,6 +132,16 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
 import platform.test.motion.compose.values.MotionTestValueKey
 import platform.test.motion.compose.values.motionTestValues
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 private val TileViewModel.traceName
     get() = spec.toString().takeLast(Trace.MAX_SECTION_NAME_LEN)
@@ -287,14 +297,15 @@ fun ContentScope.Tile(
                     modifier
                         .then(surfaceRevealModifier)
                         .thenIf(!wantCircle) {
-                            modifier.borderOnFocus(
+                            Modifier.borderOnFocus(
                                 color = focusBorderColor,
                                 outerShape.topEnd,
                             )
                         }
                         .sysuiResTag("tile_expandable")
                         .fillMaxWidth()
-                        .height(tileHeight)
+                        .thenIf(classicStyle && !labelHide) { Modifier.heightIn(min = tileHeight) }
+                        .thenIf(!classicStyle || labelHide) { Modifier.height(tileHeight) }
                         .tileToggleAnimation(animationStyle, uiState.visualState)
                         .bounceable(
                             currentBounceableInfo.bounceable,
@@ -365,15 +376,14 @@ fun ContentScope.Tile(
                             }
                     }
                 if (wantCircle || classicStyle) {
-                    val interaction = remember { MutableInteractionSource() }
-
                     Box(Modifier.fillMaxSize()) {
                         Box(
                             modifier = Modifier
-                                .thenIf(classicStyle) { 
+                                .thenIf(classicStyle) {
                                     Modifier
-                                        .fillMaxSize() 
+                                        .fillMaxSize()
                                         .align(Alignment.TopCenter)
+                                        .clip(RoundedCornerShape(16.dp))
                                 }
                                 .thenIf(!classicStyle) {
                                     Modifier
@@ -386,7 +396,6 @@ fun ContentScope.Tile(
                                             } ?: Modifier.background(animatedColor)
                                         )
                                 }
-                                .indication(interaction, LocalIndication.current)
                                 .tileCombinedClickable(
                                     onClick = { click?.invoke() ?: Unit },
                                     onLongClick = { longClick?.invoke() },
@@ -664,84 +673,158 @@ fun Modifier.tileCombinedClickable(
         }
 }
 
+internal object QsTileSettingsStore {
+    private val lock = Any()
+    @Volatile private var initialized = false
+    private lateinit var appContext: Context
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private val _shapeMode = MutableStateFlow(0)
+    private val _tileHaptic = MutableStateFlow(true)
+    private val _classicStyle = MutableStateFlow(false)
+    private val _labelHide = MutableStateFlow(false)
+    private val _iconShapeKey = MutableStateFlow("circle")
+    private val _animationStyle = MutableStateFlow(0)
+
+    private fun readInt(key: String, default: Int): Int =
+        try {
+            Settings.System.getIntForUser(
+                appContext.contentResolver,
+                key,
+                default,
+                UserHandle.USER_CURRENT,
+            )
+        } catch (_: Throwable) {
+            default
+        }
+
+    private fun readString(key: String, default: String): String =
+        try {
+            Settings.System.getStringForUser(
+                appContext.contentResolver,
+                key,
+                UserHandle.USER_CURRENT,
+            ) ?: default
+        } catch (_: Throwable) {
+            default
+        }
+
+    private fun refreshAll() {
+        _shapeMode.value = readInt(Settings.System.QS_TILE_SHAPE, 0)
+        _tileHaptic.value = readInt(Settings.System.QS_TILE_HAPTIC, 1) != 0
+        _classicStyle.value = readInt(Settings.System.QS_PANEL_STYLE, 0) != 0
+        _labelHide.value = readInt(Settings.System.QS_TILE_LABEL_HIDE, 0) != 0
+        _iconShapeKey.value = readString(Settings.System.QS_TILE_ICON_SHAPE, "circle")
+        _animationStyle.value = readInt(Settings.System.QS_TILE_ANIMATION_STYLE, 0)
+    }
+
+    private fun ensureInitialized(context: Context) {
+        if (initialized) return
+        synchronized(lock) {
+            if (initialized) return
+            appContext = context.applicationContext ?: context
+            refreshAll()
+            val observer =
+                object : ContentObserver(mainHandler) {
+                    override fun onChange(selfChange: Boolean, uri: android.net.Uri?) {
+                        when (uri?.lastPathSegment) {
+                            Settings.System.QS_TILE_SHAPE ->
+                                _shapeMode.value = readInt(Settings.System.QS_TILE_SHAPE, 0)
+                            Settings.System.QS_TILE_HAPTIC ->
+                                _tileHaptic.value = readInt(Settings.System.QS_TILE_HAPTIC, 1) != 0
+                            Settings.System.QS_PANEL_STYLE ->
+                                _classicStyle.value =
+                                    readInt(Settings.System.QS_PANEL_STYLE, 0) != 0
+                            Settings.System.QS_TILE_LABEL_HIDE ->
+                                _labelHide.value =
+                                    readInt(Settings.System.QS_TILE_LABEL_HIDE, 0) != 0
+                            Settings.System.QS_TILE_ICON_SHAPE ->
+                                _iconShapeKey.value =
+                                    readString(Settings.System.QS_TILE_ICON_SHAPE, "circle")
+                            Settings.System.QS_TILE_ANIMATION_STYLE ->
+                                _animationStyle.value =
+                                    readInt(Settings.System.QS_TILE_ANIMATION_STYLE, 0)
+                            else -> refreshAll()
+                        }
+                    }
+                }
+            val resolver = appContext.contentResolver
+            listOf(
+                    Settings.System.QS_TILE_SHAPE,
+                    Settings.System.QS_TILE_HAPTIC,
+                    Settings.System.QS_PANEL_STYLE,
+                    Settings.System.QS_TILE_LABEL_HIDE,
+                    Settings.System.QS_TILE_ICON_SHAPE,
+                    Settings.System.QS_TILE_ANIMATION_STYLE,
+                )
+                .forEach { key ->
+                    runCatching {
+                        resolver.registerContentObserver(
+                            Settings.System.getUriFor(key),
+                            false,
+                            observer,
+                            UserHandle.USER_ALL,
+                        )
+                    }
+                }
+            runCatching {
+                appContext.registerReceiver(
+                    object : BroadcastReceiver() {
+                        override fun onReceive(c: Context?, intent: Intent?) {
+                            refreshAll()
+                        }
+                    },
+                    IntentFilter(Intent.ACTION_USER_SWITCHED),
+                    Context.RECEIVER_NOT_EXPORTED,
+                )
+            }
+            initialized = true
+        }
+    }
+
+    fun shapeMode(context: Context): StateFlow<Int> {
+        ensureInitialized(context)
+        return _shapeMode.asStateFlow()
+    }
+
+    fun tileHaptic(context: Context): StateFlow<Boolean> {
+        ensureInitialized(context)
+        return _tileHaptic.asStateFlow()
+    }
+
+    fun classicStyle(context: Context): StateFlow<Boolean> {
+        ensureInitialized(context)
+        return _classicStyle.asStateFlow()
+    }
+
+    fun labelHide(context: Context): StateFlow<Boolean> {
+        ensureInitialized(context)
+        return _labelHide.asStateFlow()
+    }
+
+    fun iconShapeKey(context: Context): StateFlow<String> {
+        ensureInitialized(context)
+        return _iconShapeKey.asStateFlow()
+    }
+
+    fun animationStyle(context: Context): StateFlow<Int> {
+        ensureInitialized(context)
+        return _animationStyle.asStateFlow()
+    }
+}
+
 @Composable
 fun rememberTileShapeMode(): Int {
     val context = LocalContext.current
-    val contentResolver = context.contentResolver
-
-    fun readShapeMode(): Int {
-        return try {
-            Settings.System.getIntForUser(
-                contentResolver, Settings.System.QS_TILE_SHAPE, 0,
-                UserHandle.USER_CURRENT
-            )
-        } catch (_: Throwable) {
-            0
-        }
-    }
-
-    var shapeMode by remember { mutableIntStateOf(readShapeMode()) }
-
-    DisposableEffect(contentResolver) {
-        val observer = object : ContentObserver(null) {
-            override fun onChange(selfChange: Boolean) {
-                context.mainExecutor.execute {
-                    shapeMode = readShapeMode()
-                }
-            }
-        }
-
-        contentResolver.registerContentObserver(
-            Settings.System.getUriFor(Settings.System.QS_TILE_SHAPE),
-            false, observer, UserHandle.USER_ALL
-        )
-
-        onDispose {
-            contentResolver.unregisterContentObserver(observer)
-        }
-    }
-
-    return shapeMode
+    val value by remember { QsTileSettingsStore.shapeMode(context) }.collectAsState()
+    return value
 }
 
 @Composable
 fun rememberTileHaptic(): Boolean {
     val context = LocalContext.current
-    val contentResolver = context.contentResolver
-
-    fun readHapticEnabled(): Boolean {
-        return try {
-            Settings.System.getIntForUser(
-                contentResolver, Settings.System.QS_TILE_HAPTIC, 1,
-                UserHandle.USER_CURRENT
-            ) != 0
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
-    var hapticEnabled by remember { mutableStateOf(readHapticEnabled()) }
-
-    DisposableEffect(contentResolver) {
-        val observer = object : ContentObserver(null) {
-            override fun onChange(selfChange: Boolean) {
-                context.mainExecutor.execute {
-                    hapticEnabled = readHapticEnabled()
-                }
-            }
-        }
-
-        contentResolver.registerContentObserver(
-            Settings.System.getUriFor(Settings.System.QS_TILE_HAPTIC),
-            false, observer, UserHandle.USER_ALL
-        )
-
-        onDispose {
-            contentResolver.unregisterContentObserver(observer)
-        }
-    }
-
-    return hapticEnabled
+    val value by remember { QsTileSettingsStore.tileHaptic(context) }.collectAsState()
+    return value
 }
 
 @Composable
@@ -756,120 +839,21 @@ fun rememberQSTileGradient(): Brush? {
 @Composable
 fun rememberQSPanelStyle(): Boolean {
     val context = LocalContext.current
-    val contentResolver = context.contentResolver
-
-    fun readPanelStyleEnabled(): Boolean {
-        return try {
-            Settings.System.getIntForUser(
-                contentResolver, Settings.System.QS_PANEL_STYLE, 0,
-                UserHandle.USER_CURRENT
-            ) != 0
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
-    var classicStyleEnabled by remember { mutableStateOf(readPanelStyleEnabled()) }
-
-    DisposableEffect(contentResolver) {
-        val observer = object : ContentObserver(null) {
-            override fun onChange(selfChange: Boolean) {
-                context.mainExecutor.execute {
-                    classicStyleEnabled = readPanelStyleEnabled()
-                }
-            }
-        }
-
-        contentResolver.registerContentObserver(
-            Settings.System.getUriFor(Settings.System.QS_PANEL_STYLE),
-            false, observer, UserHandle.USER_ALL
-        )
-
-        onDispose {
-            contentResolver.unregisterContentObserver(observer)
-        }
-    }
-
-    return classicStyleEnabled
+    val value by remember { QsTileSettingsStore.classicStyle(context) }.collectAsState()
+    return value
 }
 
 @Composable
 fun rememberQSTileLabelHide(): Boolean {
     val context = LocalContext.current
-    val contentResolver = context.contentResolver
-
-    fun readLabelHideEnabled(): Boolean {
-        return try {
-            Settings.System.getIntForUser(
-                contentResolver, Settings.System.QS_TILE_LABEL_HIDE, 0,
-                UserHandle.USER_CURRENT
-            ) != 0
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
-    var labelHideEnabled by remember { mutableStateOf(readLabelHideEnabled()) }
-
-    DisposableEffect(contentResolver) {
-        val observer = object : ContentObserver(null) {
-            override fun onChange(selfChange: Boolean) {
-                context.mainExecutor.execute {
-                    labelHideEnabled = readLabelHideEnabled()
-                }
-            }
-        }
-
-        contentResolver.registerContentObserver(
-            Settings.System.getUriFor(Settings.System.QS_TILE_LABEL_HIDE),
-            false, observer, UserHandle.USER_ALL
-        )
-
-        onDispose {
-            contentResolver.unregisterContentObserver(observer)
-        }
-    }
-
-    return labelHideEnabled
+    val value by remember { QsTileSettingsStore.labelHide(context) }.collectAsState()
+    return value
 }
 
 @Composable
 fun rememberQSTileIconShapeKey(): String {
     val context = LocalContext.current
-    val contentResolver = context.contentResolver
-
-    fun readValue(): String {
-        return try {
-            Settings.System.getStringForUser(
-                contentResolver, Settings.System.QS_TILE_ICON_SHAPE,
-                UserHandle.USER_CURRENT
-            ) ?: "circle"
-        } catch (_: Throwable) {
-            "circle"
-        }
-    }
-
-    var value by remember { mutableStateOf(readValue()) }
-
-    DisposableEffect(contentResolver) {
-        val observer = object : ContentObserver(null) {
-            override fun onChange(selfChange: Boolean) {
-                context.mainExecutor.execute {
-                    value = readValue()
-                }
-            }
-        }
-
-        contentResolver.registerContentObserver(
-            Settings.System.getUriFor(Settings.System.QS_TILE_ICON_SHAPE),
-            false, observer, UserHandle.USER_ALL
-        )
-
-        onDispose {
-            contentResolver.unregisterContentObserver(observer)
-        }
-    }
-
+    val value by remember { QsTileSettingsStore.iconShapeKey(context) }.collectAsState()
     return value
 }
 

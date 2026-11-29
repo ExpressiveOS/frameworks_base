@@ -82,7 +82,8 @@ public class StatusIconContainer extends AlphaOptimizedLinearLayout {
     private Configuration mConfiguration;
 
     private final String mSlotNetworkTraffic;
-    private int mNetworkTrafficColor = -1;
+    private int mNetworkTrafficColor;
+    private boolean mHasNetworkTrafficColor = false;
 
     public StatusIconContainer(Context context) {
         this(context, null);
@@ -108,10 +109,10 @@ public class StatusIconContainer extends AlphaOptimizedLinearLayout {
     public void setIsUsingQs(boolean value) {
         for (int i = 0; i < getChildCount(); i++) {
             View child = getChildAt(i);
-            if (child instanceof StatusIconDisplayable) {
+            if (child instanceof StatusIconDisplayable && child instanceof NetworkTraffic) {
                 StatusIconDisplayable icon = (StatusIconDisplayable) child;
 
-                if (mSlotNetworkTraffic.equals(icon.getSlot())) { 
+                if (mSlotNetworkTraffic.equals(icon.getSlot())) {
                     NetworkTraffic trafficView = (NetworkTraffic) child;
                     trafficView.setIsUsingQs(value);
                 }
@@ -121,12 +122,13 @@ public class StatusIconContainer extends AlphaOptimizedLinearLayout {
 
     public void setNetworkTrafficColor(int color) {
         mNetworkTrafficColor = color;
+        mHasNetworkTrafficColor = true;
         for (int i = 0; i < getChildCount(); i++) {
             View child = getChildAt(i);
-            if (child instanceof StatusIconDisplayable) {
+            if (child instanceof StatusIconDisplayable && child instanceof NetworkTraffic) {
                 StatusIconDisplayable icon = (StatusIconDisplayable) child;
 
-                if (mSlotNetworkTraffic.equals(icon.getSlot())) { 
+                if (mSlotNetworkTraffic.equals(icon.getSlot())) {
                     NetworkTraffic trafficView = (NetworkTraffic) child;
                     trafficView.setTextColor(color);
                 }
@@ -268,13 +270,13 @@ public class StatusIconContainer extends AlphaOptimizedLinearLayout {
         vs.justAdded = true;
         child.setTag(R.id.status_bar_view_state_tag, vs);
 
-        if (child instanceof StatusIconDisplayable) {
+        if (child instanceof StatusIconDisplayable && child instanceof NetworkTraffic) {
             StatusIconDisplayable icon = (StatusIconDisplayable) child;
 
             if (mSlotNetworkTraffic.equals(icon.getSlot())) {
                 NetworkTraffic trafficView = (NetworkTraffic) child;
 
-                if (mNetworkTrafficColor != -1) {
+                if (mHasNetworkTrafficColor) {
                     trafficView.setTextColor(mNetworkTrafficColor);
                 }
             }

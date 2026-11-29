@@ -62,30 +62,30 @@ class MediaViewController @Inject constructor(
     private var scrimState = STATE_SCRIM_HIDDEN
 
     private var listening = false
-    private var featureEnabled = false
-    private var statusBarAboveArt = false
+    @Volatile private var featureEnabled = false
+    @Volatile private var statusBarAboveArt = false
 
     /** Invoked on the main thread when "status bar above media art" changes. */
     var onStatusBarAboveArtChanged: ((Boolean) -> Unit)? = null
-    private var aodEnabled = false
-    private var artworkDrawable: Drawable? = null
-    private var isMediaPlaying = false
-    private var bouncerShowing = false
-    private var keyguardGoingAway = false
-    private var keyguardFadingAway = false
+    @Volatile private var aodEnabled = false
+    @Volatile private var artworkDrawable: Drawable? = null
+    @Volatile private var isMediaPlaying = false
+    @Volatile private var bouncerShowing = false
+    @Volatile private var keyguardGoingAway = false
+    @Volatile private var keyguardFadingAway = false
     // 1f = bouncer fully hidden, 0f = bouncer fully showing
     private var bouncerExpansion = 1f
     private val keyguardDismissing: Boolean
         get() = keyguardGoingAway || keyguardFadingAway
-    private var isGlanceableHubShowing = false
+    @Volatile private var isGlanceableHubShowing = false
 
-    private var mediaFilter = 0
-    private var mediaFadeLevel = 40
-    private var mediaBlurLevel = 90
-    private var pixelSize = 20
-    private var aodDimLevel = 35
+    @Volatile private var mediaFilter = 0
+    @Volatile private var mediaFadeLevel = 40
+    @Volatile private var mediaBlurLevel = 90
+    @Volatile private var pixelSize = 20
+    @Volatile private var aodDimLevel = 35
 
-    private var expandedMusicOpen = false
+    @Volatile private var expandedMusicOpen = false
 
     private val EXPANDED_MUSIC_BLUR_LEVEL = 120
     private val EXPANDED_MUSIC_FADE_LEVEL = 50
@@ -106,8 +106,8 @@ class MediaViewController @Inject constructor(
     }
 
     private var mediaArtJob: Job? = null
-    private var isAlbumArtVisible = false
-    private var dismissingKeyguard = false
+    @Volatile private var isAlbumArtVisible = false
+    @Volatile private var dismissingKeyguard = false
     private var retryRunnable: Runnable? = null
     private var coalesceJob: Job? = null
     
@@ -122,46 +122,24 @@ class MediaViewController @Inject constructor(
 
     init {
         INSTANCE = this
-        context.contentResolver.registerContentObserver(
-            Settings.System.getUriFor(Settings.System.LS_MEDIA_ART_ENABLED),
-            false,
-            settingsObserver
+        val uris = arrayOf(
+            Settings.System.LS_MEDIA_ART_ENABLED,
+            Settings.System.LS_MEDIA_ART_AOD_ENABLED,
+            Settings.System.LS_MEDIA_ART_FILTER,
+            Settings.System.LS_MEDIA_ART_FADE_LEVEL,
+            Settings.System.LS_MEDIA_ART_BLUR_LEVEL,
+            Settings.System.LS_MEDIA_ART_PIXEL_SIZE,
+            Settings.System.LS_MEDIA_ART_AOD_DIM_LEVEL,
+            Settings.System.LS_MEDIA_ART_STATUS_BAR_ABOVE
         )
-        context.contentResolver.registerContentObserver(
-            Settings.System.getUriFor(Settings.System.LS_MEDIA_ART_AOD_ENABLED),
-            false,
-            settingsObserver
-        )
-        context.contentResolver.registerContentObserver(
-            Settings.System.getUriFor(Settings.System.LS_MEDIA_ART_FILTER),
-            false,
-            settingsObserver
-        )
-        context.contentResolver.registerContentObserver(
-            Settings.System.getUriFor(Settings.System.LS_MEDIA_ART_FADE_LEVEL),
-            false,
-            settingsObserver
-        )
-        context.contentResolver.registerContentObserver(
-            Settings.System.getUriFor(Settings.System.LS_MEDIA_ART_BLUR_LEVEL),
-            false,
-            settingsObserver
-        )
-        context.contentResolver.registerContentObserver(
-            Settings.System.getUriFor(Settings.System.LS_MEDIA_ART_PIXEL_SIZE),
-            false,
-            settingsObserver
-        )
-        context.contentResolver.registerContentObserver(
-            Settings.System.getUriFor(Settings.System.LS_MEDIA_ART_AOD_DIM_LEVEL),
-            false,
-            settingsObserver
-        )
-        context.contentResolver.registerContentObserver(
-            Settings.System.getUriFor(Settings.System.LS_MEDIA_ART_STATUS_BAR_ABOVE),
-            false,
-            settingsObserver
-        )
+        for (key in uris) {
+            context.contentResolver.registerContentObserver(
+                Settings.System.getUriFor(key),
+                false,
+                settingsObserver,
+                UserHandle.USER_ALL
+            )
+        }
 
         updateSettings()
     }
@@ -431,11 +409,15 @@ class MediaViewController @Inject constructor(
         if (!featureEnabled && !expandedMusicOpen) return@withContext LayerDrawable(arrayOf())
         val drawable = artworkDrawable ?: return@withContext LayerDrawable(arrayOf())
 
+        val sharedOriginal = (drawable as? BitmapDrawable)?.bitmap
         val bitmap = drawableToBitmap(drawable)
-        val resizedBitmap = getResizedBitmap(bitmap)
+        val resizedBitmap = getResizedBitmap(bitmap, sharedOriginal)
+        if (resizedBitmap !== bitmap && bitmap !== sharedOriginal && !bitmap.isRecycled) {
+            bitmap.recycle()
+        }
 
         val processedBitmap = if (effectiveMediaFilter == 7) {
-            applyPixelation(resizedBitmap)
+            applyPixelation(resizedBitmap, canRecycleSource = resizedBitmap !== sharedOriginal)
         } else {
             resizedBitmap
         }
@@ -465,10 +447,17 @@ class MediaViewController @Inject constructor(
         }
     }
 
-    private fun applyPixelation(source: Bitmap): Bitmap {
-        val width = source.width
-        val height = source.height
-        val config = source.config ?: Bitmap.Config.ARGB_8888
+    private fun applyPixelation(source: Bitmap, canRecycleSource: Boolean): Bitmap {
+        val readable = if (source.config == Bitmap.Config.HARDWARE) {
+            source.copy(Bitmap.Config.ARGB_8888, false) ?: source
+        } else {
+            source
+        }
+        val width = readable.width
+        val height = readable.height
+        val step = pixelSize.coerceAtLeast(1)
+        val config = readable.config?.takeUnless { it == Bitmap.Config.HARDWARE }
+            ?: Bitmap.Config.ARGB_8888
         val pixelated = Bitmap.createBitmap(width, height, config)
         val canvas = Canvas(pixelated)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -479,16 +468,16 @@ class MediaViewController @Inject constructor(
         while (y < height) {
             var x = 0
             while (x < width) {
-                val blockWidth = min(pixelSize, width - x)
-                val blockHeight = min(pixelSize, height - y)
-                
+                val blockWidth = min(step, width - x)
+                val blockHeight = min(step, height - y)
+
                 val sampleX = x + blockWidth / 2
                 val sampleY = y + blockHeight / 2
-                val color = source.getPixel(
+                val color = readable.getPixel(
                     min(sampleX, width - 1),
                     min(sampleY, height - 1)
                 )
-                
+
                 paint.color = color
                 canvas.drawRect(
                     x.toFloat(),
@@ -497,13 +486,16 @@ class MediaViewController @Inject constructor(
                     (y + blockHeight).toFloat(),
                     paint
                 )
-                
-                x += pixelSize
+
+                x += step
             }
-            y += pixelSize
+            y += step
         }
 
-        if (source != pixelated && !source.isRecycled) {
+        if (readable !== source && !readable.isRecycled) {
+            readable.recycle()
+        }
+        if (canRecycleSource && source !== pixelated && !source.isRecycled) {
             source.recycle()
         }
 
@@ -532,7 +524,7 @@ class MediaViewController @Inject constructor(
         return bitmap
     }
 
-    private fun getResizedBitmap(bitmap: Bitmap): Bitmap {
+    private fun getResizedBitmap(bitmap: Bitmap, sharedOriginal: Bitmap?): Bitmap {
         val displayBounds = context.getSystemService(WindowManager::class.java)
             .currentWindowMetrics.bounds
 
@@ -565,7 +557,7 @@ class MediaViewController @Inject constructor(
             cropWidth,
             cropHeight
         )
-        if (scaledBitmap != cropped && !scaledBitmap.isRecycled) {
+        if (scaledBitmap !== cropped && scaledBitmap !== bitmap && scaledBitmap !== sharedOriginal && !scaledBitmap.isRecycled) {
             scaledBitmap.recycle()
         }
         return cropped
@@ -772,6 +764,8 @@ class MediaViewController @Inject constructor(
     fun isStatusBarAboveArt() = statusBarAboveArt
 
     fun albumArtVisible() = isAlbumArtVisible
+
+    fun isExpandedMusicOpen() = expandedMusicOpen
 
     fun setSubjectAlpha(alpha: Float) {
         mediaScrim.post {

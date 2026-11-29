@@ -21,8 +21,11 @@ import static com.android.systemui.statusbar.phone.CentralSurfaces.CLOSE_PANEL_W
 import static com.android.systemui.statusbar.phone.CentralSurfaces.DEBUG;
 
 import android.app.KeyguardManager;
+import android.app.Notification;
+import android.app.role.RoleManager;
 import android.content.Context;
 import android.database.ContentObserver;
+import android.os.AsyncTask;
 import android.os.PowerManager;
 import android.os.RemoteException;
 import android.os.ServiceManager;
@@ -78,9 +81,8 @@ import com.android.systemui.statusbar.notification.stack.NotificationListContain
 import com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayoutController;
 import com.android.systemui.statusbar.policy.KeyguardStateController;
 
-import java.util.Arrays;
-import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 import javax.inject.Inject;
@@ -113,12 +115,15 @@ class StatusBarNotificationPresenter implements NotificationPresenter, CommandQu
     private final NotificationListContainer mNotifListContainer;
     private final DeviceUnlockedInteractor mDeviceUnlockedInteractor;
     private final QuickSettingsController mQsController;
+    private final Context mContext;
     private final NTForbiddenSwipeDownQSController mNTForbiddenSwipeDownQSController;
     private final TelecomManager mTm;
-    private final List<String> mHeadsUpWhitelistPackages = new ArrayList<>();
+    private final RoleManager mRoleManager;
 
     protected boolean mVrMode;
-    private boolean mLessBoringHeadsUp;
+    private volatile boolean mLessBoringHeadsUp;
+    private volatile String mDefaultDialerPackage = "";
+    private volatile String mDefaultSmsPackage = "";
 
     @Inject
     StatusBarNotificationPresenter(
@@ -177,8 +182,10 @@ class StatusBarNotificationPresenter implements NotificationPresenter, CommandQu
                 ServiceManager.getService(Context.STATUS_BAR_SERVICE));
         mNotifListContainer = notificationListContainer;
         mDeviceUnlockedInteractor = deviceUnlockedInteractor;
+        mContext = context;
         mNTForbiddenSwipeDownQSController = forbiddenSwipeDownQSController;
         mTm = (TelecomManager) context.getSystemService(Context.TELECOM_SERVICE);
+        mRoleManager = context.getSystemService(RoleManager.class);
 
         IVrManager vrManager = IVrManager.Stub.asInterface(ServiceManager.getService(
                 Context.VR_SERVICE));
@@ -211,43 +218,72 @@ class StatusBarNotificationPresenter implements NotificationPresenter, CommandQu
         ContentObserver headsUpObserver = new ContentObserver(null) {
             @Override
             public void onChange(boolean selfChange) {
-                mLessBoringHeadsUp = Settings.System.getIntForUser(
-                        context.getContentResolver(),
-                        Settings.System.LESS_BORING_HEADS_UP,
-                        0, UserHandle.USER_CURRENT) == 1;
+                refreshLessBoringSetting();
             }
         };
         context.getContentResolver().registerContentObserver(
                 Settings.System.getUriFor(Settings.System.LESS_BORING_HEADS_UP),
-                true,
-                headsUpObserver);
-        headsUpObserver.onChange(true); // set up
+                false,
+                headsUpObserver,
+                UserHandle.USER_ALL);
+        refreshLessBoringSetting();
 
-        String defaultDialerPackage = getDefaultDialerPackage(mTm);
-        if (defaultDialerPackage != null && !defaultDialerPackage.isEmpty()) {
-            mHeadsUpWhitelistPackages.add(defaultDialerPackage.toLowerCase());
+        if (mRoleManager != null) {
+            try {
+                mRoleManager.addOnRoleHoldersChangedListenerAsUser(
+                        AsyncTask.THREAD_POOL_EXECUTOR,
+                        (roleName, user) -> {
+                            if (RoleManager.ROLE_DIALER.equals(roleName)
+                                    || RoleManager.ROLE_SMS.equals(roleName)) {
+                                updateDefaultCommunicationPackages(
+                                        mLockscreenUserManager.getCurrentUserId());
+                            }
+                        },
+                        UserHandle.ALL);
+            } catch (SecurityException e) {
+                Log.w(TAG, "Unable to register role holders listener", e);
+            }
         }
-
-        String defaultSmsPackage = getDefaultSmsPackage(context);
-        if (defaultSmsPackage != null && !defaultSmsPackage.isEmpty()) {
-            mHeadsUpWhitelistPackages.add(defaultSmsPackage.toLowerCase());
-        }
-
-        mHeadsUpWhitelistPackages.addAll(Arrays.asList(
-            "dialer",
-            "messaging",
-            "messenger",
-            "clock"
-        ));
+        AsyncTask.THREAD_POOL_EXECUTOR.execute(() ->
+                updateDefaultCommunicationPackages(mLockscreenUserManager.getCurrentUserId()));
     }
 
-    private static String getDefaultSmsPackage(Context ctx) {
-        // for reference, there's also a new RoleManager api with getDefaultSmsPackage(context, userid) 
-        return Sms.getDefaultSmsPackage(ctx);
+    private void refreshLessBoringSetting() {
+        mLessBoringHeadsUp = Settings.System.getIntForUser(
+                mContext.getContentResolver(),
+                Settings.System.LESS_BORING_HEADS_UP,
+                0,
+                UserHandle.USER_CURRENT) == 1;
     }
 
-    private static String getDefaultDialerPackage(TelecomManager tm) {
-        return tm != null ? tm.getDefaultDialerPackage() : "";
+    private void updateDefaultCommunicationPackages(int userId) {
+        final UserHandle userHandle = UserHandle.of(userId);
+        String dialer = "";
+        String sms = "";
+        if (mRoleManager != null) {
+            try {
+                List<String> dialerHolders =
+                        mRoleManager.getRoleHoldersAsUser(RoleManager.ROLE_DIALER, userHandle);
+                if (dialerHolders != null && !dialerHolders.isEmpty()) {
+                    dialer = dialerHolders.get(0);
+                }
+                List<String> smsHolders =
+                        mRoleManager.getRoleHoldersAsUser(RoleManager.ROLE_SMS, userHandle);
+                if (smsHolders != null && !smsHolders.isEmpty()) {
+                    sms = smsHolders.get(0);
+                }
+            } catch (SecurityException e) {
+                Log.w(TAG, "Unable to query role holders", e);
+            }
+        }
+        if ((dialer == null || dialer.isEmpty()) && mTm != null) {
+            dialer = mTm.getDefaultDialerPackage(userHandle);
+        }
+        if (sms == null || sms.isEmpty()) {
+            sms = Sms.getDefaultSmsPackage(mContext);
+        }
+        mDefaultDialerPackage = dialer != null ? dialer.toLowerCase(Locale.ROOT) : "";
+        mDefaultSmsPackage = sms != null ? sms.toLowerCase(Locale.ROOT) : "";
     }
 
     /** Called when the shade has been emptied to attempt to close the shade */
@@ -285,6 +321,8 @@ class StatusBarNotificationPresenter implements NotificationPresenter, CommandQu
         // End old BaseStatusBar.userSwitched
         mCommandQueue.animateCollapsePanels();
         mMediaManager.clearCurrentMediaNotification();
+        refreshLessBoringSetting();
+        AsyncTask.THREAD_POOL_EXECUTOR.execute(() -> updateDefaultCommunicationPackages(newUserId));
     }
 
     @Override
@@ -454,8 +492,39 @@ class StatusBarNotificationPresenter implements NotificationPresenter, CommandQu
 
         @Override
         public boolean suppressAwakeHeadsUp(NotificationEntry entry) {
-            if (!mLessBoringHeadsUp) return false;
-            return !mHeadsUpWhitelistPackages.contains(entry.getSbn().getPackageName().toLowerCase());
+            if (!mLessBoringHeadsUp || entry == null) return false;
+            final StatusBarNotification sbn = entry.getSbn();
+            if (sbn == null) return false;
+
+            final Notification notification = sbn.getNotification();
+            if (notification != null) {
+                final String category = notification.category;
+                if (Notification.CATEGORY_CALL.equals(category)
+                        || Notification.CATEGORY_MISSED_CALL.equals(category)
+                        || Notification.CATEGORY_ALARM.equals(category)
+                        || Notification.CATEGORY_MESSAGE.equals(category)
+                        || notification.isStyle(Notification.CallStyle.class)
+                        || notification.isStyle(Notification.MessagingStyle.class)) {
+                    return false;
+                }
+            }
+
+            final String pkg = sbn.getPackageName();
+            if (pkg == null) return false;
+            final String pkgLower = pkg.toLowerCase(Locale.ROOT);
+            final String dialer = mDefaultDialerPackage;
+            final String sms = mDefaultSmsPackage;
+            if ((dialer != null && !dialer.isEmpty() && dialer.equals(pkgLower))
+                    || (sms != null && !sms.isEmpty() && sms.equals(pkgLower))) {
+                return false;
+            }
+            if (pkgLower.contains("dialer")
+                    || pkgLower.contains("messaging")
+                    || pkgLower.contains("messenger")
+                    || pkgLower.contains("clock")) {
+                return false;
+            }
+            return true;
         }
     };
 }

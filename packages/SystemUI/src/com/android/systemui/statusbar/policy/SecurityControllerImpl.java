@@ -24,6 +24,7 @@ import android.app.AppOpsManager;
 import android.app.admin.DeviceAdminInfo;
 import android.app.admin.DevicePolicyManager;
 import android.app.supervision.SupervisionManager;
+import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
@@ -74,6 +75,7 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.Executor;
 
@@ -259,12 +261,19 @@ public class SecurityControllerImpl implements SecurityController {
 
     @Override
     public List<VpnProfile> getConfiguredLegacyVpns() {
-        return Arrays.asList(mVpnManager.getAllLegacyVpns());
+        if (mVpnManager == null) {
+            return Collections.emptyList();
+        }
+        VpnProfile[] profiles = mVpnManager.getAllLegacyVpns();
+        return profiles != null ? Arrays.asList(profiles) : Collections.emptyList();
     }
 
     @Override
     public List<String> getVpnAppPackageNames() {
         List<String> result = new ArrayList<>();
+        if (mAppOpsManager == null) {
+            return result;
+        }
         List<AppOpsManager.PackageOps> apps = mAppOpsManager.getPackagesForOps(
                 new int[] {AppOpsManager.OP_ACTIVATE_VPN});
         if (apps != null) {
@@ -292,15 +301,21 @@ public class SecurityControllerImpl implements SecurityController {
 
     @Override
     public void connectLegacyVpn(VpnProfile profile) {
+        if (mVpnManager == null || profile == null) {
+            return;
+        }
         try {
             mVpnManager.startLegacyVpn(profile);
-        } catch (IllegalStateException e) {
+        } catch (IllegalStateException | SecurityException e) {
             Log.e(TAG, "Failed to connect", e);
         }
     }
 
     @Override
     public void launchVpnApp(String packageName) {
+        if (packageName == null) {
+            return;
+        }
         try {
             UserHandle user = UserHandle.of(mCurrentUserId);
             Context userContext = mContext.createPackageContextAsUser(
@@ -310,13 +325,16 @@ public class SecurityControllerImpl implements SecurityController {
             if (appIntent != null) {
                 userContext.startActivityAsUser(appIntent, user);
             }
-        } catch (NameNotFoundException nnfe) {
-            Log.w(TAG, "VPN provider does not exist: " + packageName, nnfe);
+        } catch (NameNotFoundException | ActivityNotFoundException | SecurityException e) {
+            Log.w(TAG, "Unable to launch VPN provider: " + packageName, e);
         }
     }
 
     @Override
     public void disconnectPrimaryVpn() {
+        if (mVpnManager == null) {
+            return;
+        }
         VpnConfig cfg = mCurrentVpns.get(mVpnUserId);
         if (cfg != null) {
             final String user = cfg.legacy ? VpnConfig.LEGACY_VPN : cfg.user;

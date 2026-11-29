@@ -17,7 +17,6 @@
 package com.android.systemui.util
 
 import android.content.Context
-import android.content.res.Configuration
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
@@ -27,13 +26,18 @@ import android.media.session.MediaSessionLegacyHelper
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.SystemClock
+import android.os.UserHandle
 import android.provider.Settings
-import android.text.TextUtils
+import android.util.Log
 import android.view.KeyEvent
-import android.view.View
-
-import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.*
+import java.util.concurrent.CopyOnWriteArraySet
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 
 class MediaSessionManagerHelper private constructor(private val context: Context) {
 
@@ -42,89 +46,52 @@ class MediaSessionManagerHelper private constructor(private val context: Context
         fun onPlaybackStateChanged() {}
     }
 
+    private val appContext: Context = context.applicationContext ?: context
     private val _mediaMetadata = MutableStateFlow<MediaMetadata?>(null)
     val mediaMetadata: StateFlow<MediaMetadata?> = _mediaMetadata
 
     private val _playbackState = MutableStateFlow<PlaybackState?>(null)
     val playbackState: StateFlow<PlaybackState?> = _playbackState
 
-    private val scope = CoroutineScope(Dispatchers.Main)
-    private var collectJob: Job? = null
+    private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val bgExecutor = Dispatchers.IO.asExecutor()
 
+    @Volatile
     private var lastSavedPackageName: String? = null
-    private val mediaSessionManager: MediaSessionManager = context.getSystemService(MediaSessionManager::class.java)!!
+    private val mediaSessionManager: MediaSessionManager? =
+        appContext.getSystemService(MediaSessionManager::class.java)
+
+    @Volatile
     private var activeController: MediaController? = null
-    private val listeners = mutableSetOf<MediaMetadataListener>()
+    private val observedControllers = mutableMapOf<MediaController, MediaController.Callback>()
+    private val listeners = CopyOnWriteArraySet<MediaMetadataListener>()
+    private var sessionListenerRegistered = false
 
-    private val mediaControllerCallback = object : MediaController.Callback() {
-        override fun onMetadataChanged(metadata: MediaMetadata?) {
-            _mediaMetadata.value = metadata
+    private val activeSessionsListener =
+        MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
+            mainScope.launch {
+                if (listeners.isEmpty()) return@launch
+                updateObservedControllers(controllers.orEmpty())
+            }
         }
-
-        override fun onPlaybackStateChanged(state: PlaybackState?) {
-            _playbackState.value = state
-        }
-    }
-
-    private val tickerFlow = flow {
-        while (true) {
-            emit(Unit)
-            delay(1000)
-        }
-    }.flowOn(Dispatchers.Default)
 
     init {
-        lastSavedPackageName = Settings.System.getString(
-            context.contentResolver,
-            Settings.System.MEDIA_SESSION_LAST_PACKAGE_NAME
-        )
-
-        scope.launch {
-            tickerFlow
-                .map { fetchActiveController() }
-                .distinctUntilChanged { old, new -> sameSessions(old, new) }
-                .collect { controller ->
-                    activeController?.unregisterCallback(mediaControllerCallback)
-                    activeController = controller
-                    controller?.registerCallback(mediaControllerCallback)
-                    _mediaMetadata.value = controller?.metadata
-                    _playbackState.value = controller?.playbackState
-                    saveLastNonNullPackageName()
-                }
+        mainScope.launch(Dispatchers.IO) {
+            lastSavedPackageName = runCatching {
+                Settings.System.getStringForUser(
+                    appContext.contentResolver,
+                    Settings.System.MEDIA_SESSION_LAST_PACKAGE_NAME,
+                    UserHandle.USER_CURRENT
+                )
+            }.getOrNull()
         }
-    }
-
-    private suspend fun fetchActiveController(): MediaController? = withContext(Dispatchers.IO) {
-        var localController: MediaController? = null
-        val remoteSessions = mutableSetOf<String>()
-        
-        mediaSessionManager.getActiveSessions(null)
-            .filter { controller ->
-                controller.playbackState?.state == PlaybackState.STATE_PLAYING &&
-                controller.playbackInfo != null
-            }
-            .forEach { controller ->
-                when (controller.playbackInfo?.playbackType) {
-                    MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE -> {
-                        remoteSessions.add(controller.packageName)
-                        if (localController?.packageName == controller.packageName) {
-                            localController = null
-                        }
-                    }
-                    MediaController.PlaybackInfo.PLAYBACK_TYPE_LOCAL -> {
-                        if (!remoteSessions.contains(controller.packageName)) {
-                            localController = localController ?: controller
-                        }
-                    }
-                }
-            }
-        localController
     }
 
     fun addMediaMetadataListener(listener: MediaMetadataListener) {
+        val wasEmpty = listeners.isEmpty()
         listeners.add(listener)
-        if (listeners.size == 1) {
-            startCollecting()
+        if (wasEmpty && listeners.isNotEmpty()) {
+            startObservingSessions()
         }
         listener.onMediaMetadataChanged()
         listener.onPlaybackStateChanged()
@@ -133,20 +100,147 @@ class MediaSessionManagerHelper private constructor(private val context: Context
     fun removeMediaMetadataListener(listener: MediaMetadataListener) {
         listeners.remove(listener)
         if (listeners.isEmpty()) {
-            stopCollecting()
+            stopObservingSessions()
         }
     }
 
-    private fun startCollecting() {
-        collectJob = scope.launch {
-            launch { mediaMetadata.collect { notifyListeners { onMediaMetadataChanged() } } }
-            launch { playbackState.collect { notifyListeners { onPlaybackStateChanged() } } }
+    private fun startObservingSessions() {
+        mainScope.launch {
+            if (sessionListenerRegistered || listeners.isEmpty()) return@launch
+            val msm = mediaSessionManager ?: return@launch
+            val registered = runCatching {
+                msm.addOnActiveSessionsChangedListener(
+                    null,
+                    UserHandle.ALL,
+                    bgExecutor,
+                    activeSessionsListener
+                )
+                true
+            }.getOrElse { e ->
+                Log.w(TAG, "Failed to register active sessions listener", e)
+                false
+            }
+            if (!registered) return@launch
+            sessionListenerRegistered = true
+
+            bgExecutor.execute {
+                val initial = runCatching {
+                    msm.getActiveSessionsForUser(null, UserHandle.ALL)
+                }.getOrElse {
+                    runCatching { msm.getActiveSessions(null) }.getOrDefault(emptyList())
+                }
+                mainScope.launch {
+                    if (listeners.isNotEmpty() && sessionListenerRegistered) {
+                        updateObservedControllers(initial)
+                    }
+                }
+            }
         }
     }
 
-    private fun stopCollecting() {
-        collectJob?.cancel()
-        collectJob = null
+    private fun stopObservingSessions() {
+        mainScope.launch {
+            if (listeners.isNotEmpty()) return@launch
+            if (sessionListenerRegistered) {
+                runCatching {
+                    mediaSessionManager?.removeOnActiveSessionsChangedListener(activeSessionsListener)
+                }
+                sessionListenerRegistered = false
+            }
+            clearObservedControllers()
+            activeController = null
+        }
+    }
+
+    private fun clearObservedControllers() {
+        observedControllers.forEach { (controller, cb) ->
+            runCatching { controller.unregisterCallback(cb) }
+        }
+        observedControllers.clear()
+    }
+
+    private fun updateObservedControllers(controllers: List<MediaController>) {
+        // Unregister controllers that are no longer active
+        val toRemove = observedControllers.keys.filter { existing ->
+            controllers.none { sameSessions(existing, it) }
+        }
+        for (stale in toRemove) {
+            observedControllers.remove(stale)?.let { cb ->
+                runCatching { stale.unregisterCallback(cb) }
+            }
+        }
+
+        // Register callbacks on newly active controllers
+        for (controller in controllers) {
+            if (observedControllers.keys.none { sameSessions(it, controller) }) {
+                val cb = object : MediaController.Callback() {
+                    override fun onMetadataChanged(metadata: MediaMetadata?) {
+                        mainScope.launch {
+                            if (sameSessions(activeController, controller)) {
+                                _mediaMetadata.value = metadata
+                                notifyListeners { onMediaMetadataChanged() }
+                            }
+                        }
+                    }
+
+                    override fun onPlaybackStateChanged(state: PlaybackState?) {
+                        mainScope.launch {
+                            if (sameSessions(activeController, controller)) {
+                                _playbackState.value = state
+                                notifyListeners { onPlaybackStateChanged() }
+                            }
+                            selectActiveController(observedControllers.keys.toList())
+                        }
+                    }
+
+                    override fun onSessionDestroyed() {
+                        mainScope.launch {
+                            observedControllers.remove(controller)
+                            selectActiveController(observedControllers.keys.toList())
+                        }
+                    }
+                }
+                observedControllers[controller] = cb
+                runCatching { controller.registerCallback(cb) }
+            }
+        }
+
+        selectActiveController(controllers)
+    }
+
+    private fun selectActiveController(controllers: List<MediaController>) {
+        val selected = pickLocalPlayingController(controllers)
+        if (!sameSessions(activeController, selected)) {
+            activeController = selected
+            _mediaMetadata.value = selected?.metadata
+            _playbackState.value = selected?.playbackState
+            saveLastNonNullPackageName()
+            notifyListeners { onMediaMetadataChanged() }
+            notifyListeners { onPlaybackStateChanged() }
+        }
+    }
+
+    private fun pickLocalPlayingController(controllers: List<MediaController>): MediaController? {
+        var localController: MediaController? = null
+        val remoteSessions = mutableSetOf<String>()
+        for (controller in controllers) {
+            if (controller.playbackState?.state != PlaybackState.STATE_PLAYING) continue
+            val info = controller.playbackInfo ?: continue
+            when (info.playbackType) {
+                MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE -> {
+                    remoteSessions.add(controller.packageName)
+                    if (localController?.packageName == controller.packageName) {
+                        localController = null
+                    }
+                }
+                MediaController.PlaybackInfo.PLAYBACK_TYPE_LOCAL -> {
+                    if (!remoteSessions.contains(controller.packageName)) {
+                        localController = localController ?: controller
+                    }
+                }
+            }
+        }
+        return localController
     }
 
     private fun notifyListeners(action: MediaMetadataListener.() -> Unit) {
@@ -160,24 +254,28 @@ class MediaSessionManagerHelper private constructor(private val context: Context
     fun getTotalDuration() = mediaMetadata.value?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
 
     private fun saveLastNonNullPackageName() {
-        activeController?.packageName?.takeIf { it.isNotEmpty() }?.let { pkg ->
-            if (pkg != lastSavedPackageName) {
-                Settings.System.putString(
-                    context.contentResolver,
-                    Settings.System.MEDIA_SESSION_LAST_PACKAGE_NAME,
-                    pkg
-                )
-                lastSavedPackageName = pkg
+        val pkg = activeController?.packageName?.takeIf { it.isNotEmpty() } ?: return
+        if (pkg != lastSavedPackageName) {
+            lastSavedPackageName = pkg
+            bgExecutor.execute {
+                runCatching {
+                    Settings.System.putStringForUser(
+                        appContext.contentResolver,
+                        Settings.System.MEDIA_SESSION_LAST_PACKAGE_NAME,
+                        pkg,
+                        UserHandle.USER_CURRENT
+                    )
+                }
             }
         }
     }
 
     fun getMediaBitmap(): Bitmap? = mediaMetadata.value?.let {
-        it.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: 
-        it.getBitmap(MediaMetadata.METADATA_KEY_ART) ?: 
+        it.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?:
+        it.getBitmap(MediaMetadata.METADATA_KEY_ART) ?:
         it.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
     }
-    
+
     fun getCurrentMediaMetadata(): MediaMetadata? {
         return mediaMetadata.value
     }
@@ -185,8 +283,7 @@ class MediaSessionManagerHelper private constructor(private val context: Context
     fun getMediaAppIcon(): Drawable? {
         val packageName = activeController?.packageName ?: return null
         return try {
-            val pm = context.packageManager
-            pm.getApplicationIcon(packageName)
+            appContext.packageManager.getApplicationIcon(packageName)
         } catch (e: PackageManager.NameNotFoundException) {
             null
         }
@@ -197,17 +294,17 @@ class MediaSessionManagerHelper private constructor(private val context: Context
     fun isMediaPlaying() = playbackState.value?.state == PlaybackState.STATE_PLAYING
 
     fun getMediaControllerPlaybackState(): PlaybackState? {
-        return activeController?.playbackState ?: null
+        return activeController?.playbackState
     }
 
     private fun sameSessions(a: MediaController?, b: MediaController?): Boolean {
         if (a == b) return true
-        if (a == null) return false
+        if (a == null || b == null) return false
         return a.controlsSameSession(b)
     }
 
     private fun dispatchMediaKeyWithWakeLockToMediaSession(keycode: Int) {
-        val helper = MediaSessionLegacyHelper.getHelper(context) ?: return
+        val helper = MediaSessionLegacyHelper.getHelper(appContext) ?: return
         var event = KeyEvent(
             SystemClock.uptimeMillis(),
             SystemClock.uptimeMillis(),
@@ -241,23 +338,27 @@ class MediaSessionManagerHelper private constructor(private val context: Context
             launchMediaPlayerApp(it)
         }
     }
-    
+
     fun launchMediaPlayerApp(packageName: String) {
         if (packageName.isNotEmpty()) {
-            val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
+            val launchIntent = appContext.packageManager.getLaunchIntentForPackage(packageName)
+            launchIntent?.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             launchIntent?.let { intent ->
-                context.startActivity(intent)
+                runCatching { appContext.startActivity(intent) }
             }
         }
     }
 
     companion object {
+        private const val TAG = "MediaSessionManagerHelper"
+
         @Volatile
         private var instance: MediaSessionManagerHelper? = null
 
         fun getInstance(context: Context): MediaSessionManagerHelper =
             instance ?: synchronized(this) {
-                instance ?: MediaSessionManagerHelper(context).also { instance = it }
+                instance ?: MediaSessionManagerHelper(context.applicationContext ?: context)
+                    .also { instance = it }
             }
     }
 }

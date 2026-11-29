@@ -171,7 +171,6 @@ public final class CutoutRingView extends View {
         mAnim = new OverlayAnimationHelper(this);
         mRenderer = new CircleRingRenderer();
         mBadge = new CountBadgePainter(mDp);
-        setLayerType(LAYER_TYPE_HARDWARE, null);
         initPaints();
     }
 
@@ -329,11 +328,15 @@ public final class CutoutRingView extends View {
         return mRainbowShader;
     }
 
+    private final Matrix mRainbowMatrix = new Matrix();
+    private final float[] mTmpLabelXY = new float[2];
+    private final float[] mTmpOffset = new float[2];
+
     private void applyRainbowShader(Paint paint, float cx, float cy) {
         SweepGradient shader = requireRainbowShader(cx, cy);
-        Matrix m = new Matrix();
-        m.setRotate(-90f, cx, cy);
-        shader.setLocalMatrix(m);
+        mRainbowMatrix.reset();
+        mRainbowMatrix.setRotate(-90f, cx, cy);
+        shader.setLocalMatrix(mRainbowMatrix);
         paint.setShader(shader);
     }
 
@@ -416,6 +419,10 @@ public final class CutoutRingView extends View {
 
     private void startChargingPulse() {
         stopChargingPulse();
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            mChargingPulsePhase = 0f;
+            return;
+        }
         mChargingPulseAnim = ValueAnimator.ofFloat(0f, 1f);
         mChargingPulseAnim.setDuration(CHARGING_PULSE_DURATION_MS);
         mChargingPulseAnim.setRepeatCount(ValueAnimator.INFINITE);
@@ -445,9 +452,19 @@ public final class CutoutRingView extends View {
 
     // The pulse repeats forever and asks for a frame on every vsync. Hold it while it can't be
     // seen; the ring is then drawn at the charge level without the pulse.
+    @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        mAnim.cancelAll();
+        stopChargingAnimations();
+        stopBatteryIndicatorAnim();
+        removeCallbacks(mBurnInHide);
+        cancelPendingFinish();
+    }
+
     private void updateChargingPulsePaused() {
         if (mChargingPulseAnim == null) return;
-        if (mScreenOn && mAggregatedVisible) {
+        if (mScreenOn && mAggregatedVisible && ValueAnimator.areAnimatorsEnabled()) {
             mChargingPulseAnim.resume();
         } else {
             mChargingPulseAnim.pause();
@@ -830,30 +847,39 @@ public final class CutoutRingView extends View {
     private float[] labelXY(String position, float pad, float textHeight, Float textW) {
         switch (position) {
             case "left":
-                return new float[]{
-                        textW != null ? mArcBounds.left - textW / 2f - pad
-                                      : mArcBounds.left - pad,
-                        mArcBounds.centerY() + textHeight / 3f};
+                mTmpLabelXY[0] = textW != null ? mArcBounds.left - textW / 2f - pad
+                        : mArcBounds.left - pad;
+                mTmpLabelXY[1] = mArcBounds.centerY() + textHeight / 3f;
+                return mTmpLabelXY;
             case "top":
-                return new float[]{mArcBounds.centerX(), mArcBounds.top - pad};
+                mTmpLabelXY[0] = mArcBounds.centerX();
+                mTmpLabelXY[1] = mArcBounds.top - pad;
+                return mTmpLabelXY;
             case "bottom":
-                return new float[]{mArcBounds.centerX(),
-                        mArcBounds.bottom + textHeight + pad};
+                mTmpLabelXY[0] = mArcBounds.centerX();
+                mTmpLabelXY[1] = mArcBounds.bottom + textHeight + pad;
+                return mTmpLabelXY;
             case "top_left":
-                return new float[]{mArcBounds.left - pad, mArcBounds.top - pad};
+                mTmpLabelXY[0] = mArcBounds.left - pad;
+                mTmpLabelXY[1] = mArcBounds.top - pad;
+                return mTmpLabelXY;
             case "top_right":
-                return new float[]{mArcBounds.right + pad, mArcBounds.top - pad};
+                mTmpLabelXY[0] = mArcBounds.right + pad;
+                mTmpLabelXY[1] = mArcBounds.top - pad;
+                return mTmpLabelXY;
             case "bottom_left":
-                return new float[]{mArcBounds.left - pad,
-                        mArcBounds.bottom + textHeight + pad};
+                mTmpLabelXY[0] = mArcBounds.left - pad;
+                mTmpLabelXY[1] = mArcBounds.bottom + textHeight + pad;
+                return mTmpLabelXY;
             case "bottom_right":
-                return new float[]{mArcBounds.right + pad,
-                        mArcBounds.bottom + textHeight + pad};
+                mTmpLabelXY[0] = mArcBounds.right + pad;
+                mTmpLabelXY[1] = mArcBounds.bottom + textHeight + pad;
+                return mTmpLabelXY;
             default:
-                return new float[]{
-                        textW != null ? mArcBounds.right + textW / 2f + pad
-                                      : mArcBounds.right + pad,
-                        mArcBounds.centerY() + textHeight / 3f};
+                mTmpLabelXY[0] = textW != null ? mArcBounds.right + textW / 2f + pad
+                        : mArcBounds.right + pad;
+                mTmpLabelXY[1] = mArcBounds.centerY() + textHeight / 3f;
+                return mTmpLabelXY;
         }
     }
 
@@ -878,10 +904,14 @@ public final class CutoutRingView extends View {
     private float[] rotateOffset(float dx, float dy) {
         int rot = getDisplay() != null ? getDisplay().getRotation() : Surface.ROTATION_0;
         switch (rot) {
-            case Surface.ROTATION_90: return new float[]{ dy * mDp, -dx * mDp};
-            case Surface.ROTATION_180: return new float[]{-dx * mDp, -dy * mDp};
-            case Surface.ROTATION_270: return new float[]{-dy * mDp,  dx * mDp};
-            default: return new float[]{ dx * mDp, dy * mDp};
+            case Surface.ROTATION_90:
+                mTmpOffset[0] = dy * mDp; mTmpOffset[1] = -dx * mDp; return mTmpOffset;
+            case Surface.ROTATION_180:
+                mTmpOffset[0] = -dx * mDp; mTmpOffset[1] = -dy * mDp; return mTmpOffset;
+            case Surface.ROTATION_270:
+                mTmpOffset[0] = -dy * mDp; mTmpOffset[1] = dx * mDp; return mTmpOffset;
+            default:
+                mTmpOffset[0] = dx * mDp; mTmpOffset[1] = dy * mDp; return mTmpOffset;
         }
     }
 

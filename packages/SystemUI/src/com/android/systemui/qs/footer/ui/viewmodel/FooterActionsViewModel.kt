@@ -67,6 +67,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
+import android.os.VibrationAttributes
 
 private const val TAG = "FooterActionsViewModel"
 
@@ -210,8 +211,23 @@ fun createFooterActionsViewModel(
     keyguardStateController: KeyguardStateController
 ): FooterActionsViewModel {
 
-    val vibrator = appContext.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-    val EFFECT_CLICK = VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
+    val vibrator = appContext.getSystemService(Vibrator::class.java)
+    val clickEffect = VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
+    val touchAttrs = VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH)
+    fun performClickHaptic() {
+        val v = vibrator ?: return
+        if (!v.hasVibrator()) return
+        val hapticsEnabled =
+            Settings.System.getIntForUser(
+                appContext.contentResolver,
+                Settings.System.HAPTIC_FEEDBACK_ENABLED,
+                1,
+                UserHandle.USER_CURRENT,
+            ) != 0
+        if (hapticsEnabled) {
+            v.vibrate(clickEffect, touchAttrs)
+        }
+    }
 
     suspend fun observeDeviceMonitoringDialogRequests(quickSettingsContext: Context) {
         footerActionsInteractor.deviceMonitoringDialogRequests.collect {
@@ -227,7 +243,7 @@ fun createFooterActionsViewModel(
             return
         }
 
-        vibrator.vibrate(EFFECT_CLICK)
+        performClickHaptic()
         footerActionsInteractor.showDeviceMonitoringDialog(quickSettingsContext, expandable)
     }
 
@@ -236,7 +252,7 @@ fun createFooterActionsViewModel(
             return
         }
 
-        vibrator.vibrate(EFFECT_CLICK)
+        performClickHaptic()
         activityStarter.dismissKeyguardThenExecute(
             {
                 footerActionsInteractor.showForegroundServicesDialog(expandable)
@@ -252,7 +268,7 @@ fun createFooterActionsViewModel(
             return
         }
 
-        vibrator.vibrate(EFFECT_CLICK)
+        performClickHaptic()
         footerActionsInteractor.showUserSwitcher(expandable)
     }
 
@@ -261,7 +277,7 @@ fun createFooterActionsViewModel(
             return
         }
 
-        vibrator.vibrate(EFFECT_CLICK)
+        performClickHaptic()
         footerActionsInteractor.showSettings(expandable)
     }
 
@@ -284,7 +300,7 @@ fun createFooterActionsViewModel(
             return
         }
 
-        vibrator.vibrate(EFFECT_CLICK)
+        performClickHaptic()
         footerActionsInteractor.showPowerMenuDialog(globalActionsDialogLite, expandable)
     }
 

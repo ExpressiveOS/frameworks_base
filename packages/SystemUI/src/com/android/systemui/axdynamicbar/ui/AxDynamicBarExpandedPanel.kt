@@ -31,9 +31,11 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -61,6 +63,7 @@ import com.android.compose.theme.PlatformTheme
 import com.android.systemui.shared.recents.utilities.Utilities
 import com.android.systemui.axdynamicbar.model.IslandEvent
 import com.android.systemui.axdynamicbar.shared.ExpandedMaxWidth
+import com.android.systemui.axdynamicbar.shared.LocalAxAnimationsAllowed
 import com.android.systemui.axdynamicbar.shared.LocalBlurAlpha
 import com.android.systemui.axdynamicbar.shared.SpaceLg
 import com.android.systemui.axdynamicbar.ui.compose.ExpandedIslandContent
@@ -70,6 +73,7 @@ import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.dagger.qualifiers.Main
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -95,8 +99,13 @@ constructor(
     private val viewModel: AxDynamicBarChipViewModel,
 ) {
     private var overlayView: ComposeView? = null
+    private var attachedVto: ViewTreeObserver? = null
     private var panelLifecycleOwner: PanelLifecycleOwner? = null
     private var hideOverlayJob: Job? = null
+    @Volatile private var latestNeedsOverlay = false
+
+    private val statusBarTopState = mutableIntStateOf(0)
+    private val hasCutoutState = mutableStateOf(false)
 
     private var replyCaptureActive = false
     private var imeVisible = false
@@ -131,6 +140,7 @@ constructor(
 
         needsOverlay
             .onEach { needed ->
+                latestNeedsOverlay = needed
                 if (needed) {
                     hideOverlayJob?.cancel()
                     hideOverlayJob = null
@@ -142,7 +152,9 @@ constructor(
                             if (ValueAnimator.areAnimatorsEnabled()) {
                                 delay(400)
                             }
-                            hideOverlay()
+                            if (!latestNeedsOverlay) {
+                                hideOverlay()
+                            }
                         }
                 }
             }
@@ -164,8 +176,26 @@ constructor(
         ensureMainThread { showOverlayInternal() }
     }
 
+    private fun removeTouchableInsetsListener(view: ComposeView) {
+        val captured = attachedVto
+        attachedVto = null
+        if (captured != null && captured.isAlive) {
+            runCatching { captured.removeOnComputeInternalInsetsListener(touchableInsetsListener) }
+        }
+        val current = view.viewTreeObserver
+        if (current.isAlive && current !== captured) {
+            runCatching { current.removeOnComputeInternalInsetsListener(touchableInsetsListener) }
+        }
+    }
+
+    private fun safeUpdateViewLayout(view: ComposeView, params: WindowManager.LayoutParams) {
+        if (!view.isAttachedToWindow) return
+        runCatching { windowManager.updateViewLayout(view, params) }
+            .onFailure { Log.w("AxDynamicBarExpanded", "updateViewLayout failed", it) }
+    }
+
     private fun showOverlayInternal() {
-        if (overlayView != null) return
+        if (!latestNeedsOverlay || overlayView != null) return
 
         val lifecycleOwner = PanelLifecycleOwner()
         lifecycleOwner.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
@@ -173,15 +203,17 @@ constructor(
         lifecycleOwner.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
 
         val windowMetrics = windowManager.currentWindowMetrics
-        val statusBarTop = windowMetrics.windowInsets
-            .getInsets(WindowInsets.Type.statusBars())
-            .top
-        val hasCutout = windowMetrics.windowInsets
-            .getInsets(WindowInsets.Type.displayCutout())
-            .top > 0
+        statusBarTopState.intValue =
+            windowMetrics.windowInsets.getInsets(WindowInsets.Type.statusBars()).top
+        hasCutoutState.value =
+            windowMetrics.windowInsets.getInsets(WindowInsets.Type.displayCutout()).top > 0
 
         val view = ComposeView(context).apply {
-            setContent { PlatformTheme { OverlayContent(viewModel, statusBarTop, hasCutout) } }
+            setContent {
+                PlatformTheme {
+                    OverlayContent(viewModel, statusBarTopState.intValue, hasCutoutState.value)
+                }
+            }
             setOnTouchListener { _, event ->
                 when (event.actionMasked) {
                     MotionEvent.ACTION_OUTSIDE -> {
@@ -197,6 +229,10 @@ constructor(
                 }
             }
             setOnApplyWindowInsetsListener { v, insets ->
+                statusBarTopState.intValue =
+                    insets.getInsets(WindowInsets.Type.statusBars()).top
+                hasCutoutState.value =
+                    insets.getInsets(WindowInsets.Type.displayCutout()).top > 0
                 val visible = insets.isVisible(WindowInsets.Type.ime())
                 val height = insets.getInsets(WindowInsets.Type.ime()).bottom
                 if (visible != imeVisible || height != imeHeight) {
@@ -207,13 +243,14 @@ constructor(
                 viewModel.interactor.onOverlayImeVisibilityChanged(visible)
                 v.onApplyWindowInsets(insets)
             }
-            viewTreeObserver.addOnComputeInternalInsetsListener(touchableInsetsListener)
+            attachedVto = viewTreeObserver.also {
+                it.addOnComputeInternalInsetsListener(touchableInsetsListener)
+            }
         }
 
         view.setViewTreeLifecycleOwner(lifecycleOwner)
         view.setViewTreeSavedStateRegistryOwner(lifecycleOwner)
         view.setViewTreeOnBackPressedDispatcherOwner(lifecycleOwner)
-        panelLifecycleOwner = lifecycleOwner
 
         val isCurrentlyExpanded = viewModel.isExpanded.value
         val flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -235,7 +272,23 @@ constructor(
         params.gravity = Gravity.TOP or Gravity.FILL_HORIZONTAL
         params.title = "AxDynamicBarExpanded"
 
-        windowManager.addView(view, params)
+        val added =
+            runCatching {
+                windowManager.addView(view, params)
+                true
+            }.onFailure {
+                Log.w("AxDynamicBarExpanded", "addView failed", it)
+            }.getOrDefault(false)
+
+        if (!added) {
+            removeTouchableInsetsListener(view)
+            lifecycleOwner.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+            lifecycleOwner.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+            lifecycleOwner.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+            return
+        }
+
+        panelLifecycleOwner = lifecycleOwner
         overlayView = view
     }
 
@@ -244,15 +297,20 @@ constructor(
     }
 
     private fun hideOverlayInternal() {
+        if (latestNeedsOverlay) return
         shrinkRunnable?.let { mainHandler.removeCallbacks(it) }
         shrinkRunnable = null
         overlayView?.let { view ->
+            removeTouchableInsetsListener(view)
             panelLifecycleOwner?.apply {
                 handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
                 handleLifecycleEvent(Lifecycle.Event.ON_STOP)
                 handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
             }
-            windowManager.removeViewImmediate(view)
+            if (view.isAttachedToWindow) {
+                runCatching { windowManager.removeViewImmediate(view) }
+                    .onFailure { Log.w("AxDynamicBarExpanded", "removeViewImmediate failed", it) }
+            }
         }
         overlayView = null
         panelLifecycleOwner = null
@@ -271,15 +329,16 @@ constructor(
         if (expanded) {
             params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
             params.height = WindowManager.LayoutParams.WRAP_CONTENT
-            windowManager.updateViewLayout(view, params)
+            safeUpdateViewLayout(view, params)
         } else {
             params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-            windowManager.updateViewLayout(view, params)
+            safeUpdateViewLayout(view, params)
             val runnable = Runnable {
                 val v = overlayView ?: return@Runnable
+                if (!v.isAttachedToWindow) return@Runnable
                 val p = v.layoutParams as? WindowManager.LayoutParams ?: return@Runnable
                 p.height = WindowManager.LayoutParams.WRAP_CONTENT
-                windowManager.updateViewLayout(v, p)
+                safeUpdateViewLayout(v, p)
             }
             shrinkRunnable = runnable
             mainHandler.postDelayed(runnable, EXIT_ANIM_DURATION)
@@ -294,7 +353,7 @@ constructor(
         params.height =
             if (enabled) WindowManager.LayoutParams.MATCH_PARENT
             else WindowManager.LayoutParams.WRAP_CONTENT
-        windowManager.updateViewLayout(view, params)
+        safeUpdateViewLayout(view, params)
     }
 
     private fun setOverlayFocusable(focusable: Boolean) = ensureMainThread {
@@ -305,7 +364,7 @@ constructor(
         } else {
             params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         }
-        windowManager.updateViewLayout(view, params)
+        safeUpdateViewLayout(view, params)
     }
 }
 
@@ -323,6 +382,7 @@ private fun OverlayContent(viewModel: AxDynamicBarChipViewModel, statusBarHeight
     val isOnKeyguard by viewModel.isOnKeyguard.collectAsStateWithLifecycle()
     val notifAlert = uiState.notificationAlert
     val compactNotifs by viewModel.interactor.settings.compactNotifications.collectAsStateWithLifecycle()
+    val vmAnimationsAllowed by viewModel.animationsAllowed.collectAsStateWithLifecycle()
 
     val lastAlert = remember { mutableStateOf<IslandEvent.Notification?>(null) }
     if (notifAlert != null) lastAlert.value = notifAlert
@@ -349,6 +409,7 @@ private fun OverlayContent(viewModel: AxDynamicBarChipViewModel, statusBarHeight
     val origin = TransformOrigin(0.5f, 0f)
     val motionScheme = MaterialTheme.motionScheme
     val animatorsEnabled = ValueAnimator.areAnimatorsEnabled()
+    val allowContinuousAnimations = vmAnimationsAllowed && animatorsEnabled
 
     val expandedBlurAlpha by animateFloatAsState(
         targetValue = if (isExpanded) 1f else 0f,
@@ -381,7 +442,10 @@ private fun OverlayContent(viewModel: AxDynamicBarChipViewModel, statusBarHeight
             ExitTransition.None
         }
 
-    CompositionLocalProvider(LocalBlurAlpha provides expandedBlurAlpha) {
+    CompositionLocalProvider(
+        LocalBlurAlpha provides expandedBlurAlpha,
+        LocalAxAnimationsAllowed provides allowContinuousAnimations,
+    ) {
         AnimatedVisibility(
             visibleState = expandedVisible,
             enter = panelEnter,
@@ -461,7 +525,10 @@ private fun OverlayContent(viewModel: AxDynamicBarChipViewModel, statusBarHeight
         }
     }
 
-    CompositionLocalProvider(LocalBlurAlpha provides alertBlurAlpha) {
+    CompositionLocalProvider(
+        LocalBlurAlpha provides alertBlurAlpha,
+        LocalAxAnimationsAllowed provides allowContinuousAnimations,
+    ) {
         AnimatedVisibility(
             visibleState = notifVisible,
             enter = panelEnter,
@@ -475,6 +542,7 @@ private fun OverlayContent(viewModel: AxDynamicBarChipViewModel, statusBarHeight
             ) {
                 val alert = lastAlert.value
                 if (alert != null) {
+                    key(alert.sbn.key, alert.sbn.postTime) {
                     NotificationAlertCard(
                         notification = alert,
                         interactor = viewModel.interactor,
@@ -485,6 +553,7 @@ private fun OverlayContent(viewModel: AxDynamicBarChipViewModel, statusBarHeight
                                 .fillMaxWidth()
                                 .padding(horizontal = SpaceLg),
                     )
+                    }
                 }
             }
         }

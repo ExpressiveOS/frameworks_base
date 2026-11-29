@@ -365,7 +365,6 @@ constructor(
     }
 
     fun stopListening() {
-        if (!listening) return
         listening = false
         stopBluetooth()
         stopHotspot()

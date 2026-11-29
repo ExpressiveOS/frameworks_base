@@ -82,8 +82,15 @@ internal class SolidLineStyleRenderer(
     }
 
     override fun draw(canvas: Canvas, viewWidth: Int, viewHeight: Int) {
-        val count = barRects.size
+        val count = minOf(barRects.size, currentHeights.size)
         val useRounded = settings.isRoundedBarsEnabled()
+        if (useRounded) {
+            if (roundedPath == null) roundedPath = Path()
+            if (cornerRadii == null) {
+                val r = 10f * settings.displayDensity()
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            }
+        }
         val path = roundedPath
         val radii = cornerRadii
 

@@ -30,15 +30,16 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.TextView
 import androidx.core.graphics.ColorUtils
-import com.android.systemui.res.R
 import com.android.systemui.dagger.qualifiers.Main
 import com.android.systemui.keyguard.WakefulnessLifecycle
+import com.android.systemui.res.R
 import java.io.File
-import java.io.RandomAccessFile
 import java.io.IOException
+import java.io.RandomAccessFile
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -50,15 +51,15 @@ class CPUInfoService @Inject constructor(
     @Main private val handler: Handler
 ) : Service() {
 
-    private lateinit var windowManager: WindowManager
+    private var windowManager: WindowManager? = null
     private lateinit var cpuInfoView: TextView
-    private lateinit var configuration: Configuration
+    private var lastOrientation: Int = Configuration.ORIENTATION_UNDEFINED
     private lateinit var coroutineScope: CoroutineScope
+    private var initFailed = false
 
-    private var readJob: kotlinx.coroutines.Job? = null
+    private var readJob: Job? = null
     private var observerRegistered = false
-    private var cpuList: List<String> = emptyList()
-    private var cpuTempDivider = 1
+    private var cpuTempDivider = 1000
     private var cpuTempSensor = ""
     private var cpuDisplayString = ""
 
@@ -75,6 +76,7 @@ class CPUInfoService @Inject constructor(
         PixelFormat.TRANSLUCENT
     ).apply {
         gravity = Gravity.TOP or Gravity.END
+        privateFlags = privateFlags or WindowManager.LayoutParams.PRIVATE_FLAG_TRUSTED_OVERLAY
     }
 
     private val wakefulnessObserver = object : WakefulnessLifecycle.Observer {
@@ -91,28 +93,20 @@ class CPUInfoService @Inject constructor(
         super.onCreate()
         coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-        windowManager = getSystemService(WindowManager::class.java)!!
-        configuration = resources.configuration
+        val wm = getSystemService(WindowManager::class.java)
+        if (wm == null) {
+            Log.e(TAG, "WindowManager unavailable")
+            initFailed = true
+            stopSelf()
+            return
+        }
+        windowManager = wm
+        lastOrientation = resources.configuration.orientation
         layoutParams.y = getTopInset()
 
-        cpuTempDivider = resources.getInteger(R.integer.config_cpuTempDivider)
+        cpuTempDivider = resources.getInteger(R.integer.config_cpuTempDivider).coerceAtLeast(1)
         cpuTempSensor = getString(R.string.config_cpuTempSensor)
         cpuDisplayString = getString(R.string.config_displayCpus)
-
-        cpuList = parseCpuList(cpuDisplayString)
-
-        try {
-            fileMap[cpuTempSensor] = RandomAccessFile(cpuTempSensor, "r")
-            cpuList.forEach { cpu ->
-                val freqPath = "/sys/devices/system/cpu/cpu$cpu/cpufreq/scaling_cur_freq"
-                val govPath = "/sys/devices/system/cpu/cpu$cpu/cpufreq/scaling_governor"
-                fileMap[freqPath] = RandomAccessFile(freqPath, "r")
-                fileMap[govPath] = RandomAccessFile(govPath, "r")
-            }
-        } catch (e: IOException) {
-            Log.e(TAG, "Error preloading CPU sysfs nodes: ${e.message}")
-            stopSelf()
-        }
 
         cpuInfoView = TextView(this).apply {
             setBackgroundColor(ColorUtils.setAlphaComponent(Color.BLACK, BACKGROUND_ALPHA))
@@ -122,46 +116,67 @@ class CPUInfoService @Inject constructor(
         }
     }
 
-    override fun onStartCommand(intent: Intent?, startId: Int, flags: Int): Int {
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (initFailed) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (!observerRegistered) {
             wakefulnessLifecycle.addObserver(wakefulnessObserver)
             observerRegistered = true
         }
-        startReading()
-        return START_STICKY
+        if (isDeviceAwake()) {
+            startReading()
+        }
+        return START_NOT_STICKY
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
-        if (configuration.orientation != newConfig.orientation) {
+        super.onConfigurationChanged(newConfig)
+        if (initFailed) return
+        if (lastOrientation != newConfig.orientation) {
+            lastOrientation = newConfig.orientation
             layoutParams.y = getTopInset()
-            if (cpuInfoView.parent != null)
-                windowManager.updateViewLayout(cpuInfoView, layoutParams)
+            if (::cpuInfoView.isInitialized && cpuInfoView.parent != null) {
+                runCatching { windowManager?.updateViewLayout(cpuInfoView, layoutParams) }
+            }
         }
-        configuration = newConfig
     }
 
-    private fun getTopInset(): Int = windowManager.currentWindowMetrics
-        .windowInsets.getInsets(WindowInsets.Type.statusBars()).top
+    private fun isDeviceAwake(): Boolean {
+        val state = wakefulnessLifecycle.wakefulness
+        return state == WakefulnessLifecycle.WAKEFULNESS_AWAKE ||
+            state == WakefulnessLifecycle.WAKEFULNESS_WAKING
+    }
+
+    private fun getTopInset(): Int {
+        val wm = windowManager ?: return 0
+        return wm.currentWindowMetrics
+            .windowInsets.getInsets(WindowInsets.Type.statusBars()).top
+    }
 
     private fun parseCpuList(displayCpus: String): List<String> {
         return if (displayCpus.isNotBlank()) {
-            displayCpus.split(",").filter { it.toIntOrNull() != null }
+            displayCpus.split(",").map { it.trim() }.filter { it.toIntOrNull() != null }
         } else {
             val path = "/sys/devices/system/cpu/present"
             val range = try {
                 File(path).bufferedReader().use { it.readLine() }
             } catch (e: IOException) {
-                Log.e(TAG, "Failed to read CPU range: ${e.message}")
                 null
             } ?: return listOf("0")
 
-            return when {
+            when {
                 range.contains("-") -> {
-                    val bounds = range.split("-").mapNotNull { it.toIntOrNull() }
-                    if (bounds.size == 2) (bounds[0]..bounds[1]).map { it.toString() } else listOf("0")
+                    val bounds = range.split("-").mapNotNull { it.trim().toIntOrNull() }
+                    if (bounds.size == 2 && bounds[0] <= bounds[1]) {
+                        (bounds[0]..bounds[1]).map { it.toString() }
+                    } else {
+                        listOf("0")
+                    }
                 }
                 range.contains(",") -> {
-                    range.split(",").filter { it.toIntOrNull() != null }
+                    range.split(",").map { it.trim() }.filter { it.toIntOrNull() != null }
                 }
                 else -> listOf("0")
             }
@@ -169,19 +184,35 @@ class CPUInfoService @Inject constructor(
     }
 
     private fun startReading() {
+        if (initFailed || !::cpuInfoView.isInitialized) return
+        val wm = windowManager ?: return
         readJob?.cancel()
-        if (cpuInfoView.parent == null) windowManager.addView(cpuInfoView, layoutParams)
+        if (cpuInfoView.parent == null) {
+            runCatching { wm.addView(cpuInfoView, layoutParams) }
+        }
         readJob = coroutineScope.launch {
+            val cpus = parseCpuList(cpuDisplayString)
             while (isActive) {
                 val builder = StringBuilder()
-                val temp = readLineFromRandomAccessFile(cpuTempSensor)?.toIntOrNull()?.div(cpuTempDivider) ?: 0
-                builder.append("Temp: ${temp}°C\n")
+                val rawTemp = if (cpuTempSensor.isNotBlank()) {
+                    readLineIsolated(cpuTempSensor)?.trim()?.toIntOrNull()
+                } else {
+                    null
+                }
+                if (rawTemp != null) {
+                    val effectiveDivider = if (cpuTempDivider == 1 && rawTemp > 1000) {
+                        1000
+                    } else {
+                        cpuTempDivider
+                    }
+                    builder.append("Temp: ${rawTemp / effectiveDivider}°C\n")
+                }
 
-                cpuList.forEach { cpu ->
+                cpus.forEach { cpu ->
                     val freqPath = "/sys/devices/system/cpu/cpu$cpu/cpufreq/scaling_cur_freq"
                     val govPath = "/sys/devices/system/cpu/cpu$cpu/cpufreq/scaling_governor"
-                    val freq = readLineFromRandomAccessFile(freqPath)?.toIntOrNull()?.div(1000) ?: 0
-                    val gov = readLineFromRandomAccessFile(govPath) ?: "N/A"
+                    val freq = readLineIsolated(freqPath)?.trim()?.toIntOrNull()?.div(1000) ?: 0
+                    val gov = readLineIsolated(govPath)?.trim() ?: "N/A"
                     if (freq > 0) {
                         builder.append("cpu$cpu: $gov ${freq}MHz\n")
                     } else {
@@ -191,8 +222,10 @@ class CPUInfoService @Inject constructor(
 
                 val output = builder.toString().trim()
                 handler.post {
-                    cpuInfoView.text = output
-                    cpuInfoView.visibility = View.VISIBLE
+                    if (cpuInfoView.parent != null) {
+                        cpuInfoView.text = output
+                        cpuInfoView.visibility = View.VISIBLE
+                    }
                 }
                 delay(MEASURE_INTERVAL_DEFAULT)
             }
@@ -206,25 +239,39 @@ class CPUInfoService @Inject constructor(
     }
 
     private fun removeViewIfNeeded() {
-        if (cpuInfoView.parent != null) {
-            windowManager.removeViewImmediate(cpuInfoView)
+        if (::cpuInfoView.isInitialized && cpuInfoView.parent != null) {
+            runCatching { windowManager?.removeViewImmediate(cpuInfoView) }
         }
     }
 
-    private fun readLineFromRandomAccessFile(path: String): String? {
-        val file = fileMap[path] ?: return null
+    private fun readLineIsolated(path: String): String? {
+        if (path.isBlank()) return null
+        var file = fileMap[path]
+        if (file == null) {
+            file = try {
+                RandomAccessFile(path, "r").also { fileMap[path] = it }
+            } catch (_: IOException) {
+                return null
+            } catch (_: SecurityException) {
+                return null
+            }
+        }
         return try {
             file.seek(0L)
             file.readLine()
-        } catch (e: IOException) {
-            Log.e(TAG, "Failed to read from $path: ${e.message}")
+        } catch (_: IOException) {
+            // Core may have hotplugged offline; drop handle so we lazily reopen when back online
+            try { file.close() } catch (_: IOException) {}
+            fileMap.remove(path)
             null
         }
     }
 
     override fun onDestroy() {
         stopReading()
-        coroutineScope.cancel()
+        if (::coroutineScope.isInitialized) {
+            coroutineScope.cancel()
+        }
         fileMap.values.forEach {
             try { it.close() } catch (_: IOException) {}
         }

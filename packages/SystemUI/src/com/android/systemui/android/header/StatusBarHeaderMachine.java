@@ -29,18 +29,19 @@ import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.util.Log;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.Looper;
+import android.os.Process;
 import android.os.UserHandle;
 import android.provider.Settings;
 import android.util.SparseArray;
 
 import java.util.Calendar;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Iterator;
-import java.util.Calendar;
 import java.util.Map;
 import java.util.HashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 public class StatusBarHeaderMachine {
 
@@ -69,8 +70,11 @@ public class StatusBarHeaderMachine {
 
     private Context mContext;
     private Map<String, IStatusBarHeaderProvider> mProviders = new HashMap<String, IStatusBarHeaderProvider>();
-    private List<IStatusBarHeaderMachineObserver> mObservers = new ArrayList<IStatusBarHeaderMachineObserver>();
-    private Handler mHandler = new Handler(Looper.getMainLooper());
+    private final List<IStatusBarHeaderMachineObserver> mObservers =
+            new CopyOnWriteArrayList<IStatusBarHeaderMachineObserver>();
+    private final HandlerThread mBgThread;
+    private final Handler mBgHandler;
+    private boolean mObserving;
     private boolean mAttached;
     private boolean mScreenOn = true;
     private String mDefaultProviderName;
@@ -155,17 +159,21 @@ public class StatusBarHeaderMachine {
         }
     }
 
-    private SettingsObserver mSettingsObserver = new SettingsObserver(null);
+    private final SettingsObserver mSettingsObserver;
 
     public StatusBarHeaderMachine(Context context) {
         mContext = context;
+        mBgThread = new HandlerThread("StatusBarHeaderMachine",
+                Process.THREAD_PRIORITY_BACKGROUND);
+        mBgThread.start();
+        mBgHandler = new Handler(mBgThread.getLooper());
+        mSettingsObserver = new SettingsObserver(mBgHandler);
         DaylightHeaderProvider defaultProvider = new DaylightHeaderProvider(context);
         addProvider(defaultProvider);
         mDefaultProviderName = defaultProvider.getName();
         mCurrentProviderName = mDefaultProviderName;
         addProvider(new StaticHeaderProvider(context));
         addProvider(new FileHeaderProvider(context));
-        mSettingsObserver.observe();
     }
 
     public Drawable getCurrent() {
@@ -194,11 +202,45 @@ public class StatusBarHeaderMachine {
         if (!mObservers.contains(observer)) {
             mObservers.add(observer);
         }
+        synchronized (this) {
+            if (!mObserving) {
+                mSettingsObserver.observe();
+                mObserving = true;
+            }
+        }
     }
 
     public void removeObserver(IStatusBarHeaderMachineObserver observer) {
         mObservers.remove(observer);
-        mSettingsObserver.unobserve();
+        if (mObservers.isEmpty()) {
+            synchronized (this) {
+                if (mObserving) {
+                    mSettingsObserver.unobserve();
+                    mObserving = false;
+                }
+            }
+            mBgHandler.post(() -> {
+                if (mObservers.isEmpty() && mAttached) {
+                    IStatusBarHeaderProvider provider = getCurrentProvider();
+                    if (provider != null) {
+                        provider.disableProvider();
+                    }
+                    try {
+                        mContext.unregisterReceiver(mBroadcastReceiver);
+                    } catch (IllegalArgumentException ignored) {
+                    }
+                    mAttached = false;
+                }
+            });
+        }
+    }
+
+    public void requestRefreshIfNeeded() {
+        mBgHandler.post(() -> {
+            if (mAttached) {
+                doUpdateStatusHeaderObservers(false);
+            }
+        });
     }
 
     private void doUpdateStatusHeaderObservers(final boolean force) {
@@ -249,6 +291,14 @@ public class StatusBarHeaderMachine {
     }
 
     public void updateEnablement() {
+        if (Looper.myLooper() != mBgHandler.getLooper()) {
+            mBgHandler.post(this::updateEnablementInternal);
+            return;
+        }
+        updateEnablementInternal();
+    }
+
+    private void updateEnablementInternal() {
         final boolean customHeader = Settings.System.getIntForUser(mContext.getContentResolver(),
                 Settings.System.STATUS_BAR_CUSTOM_HEADER, 0,
                 UserHandle.USER_CURRENT) == 1;
@@ -279,16 +329,15 @@ public class StatusBarHeaderMachine {
             provider.enableProvider();
 
             if (!mAttached) {
-                // we dont want to wait for the alarm
                 doUpdateStatusHeaderObservers(true);
                 IntentFilter filter = new IntentFilter();
                 filter.addAction(Intent.ACTION_SCREEN_ON);
                 filter.addAction(Intent.ACTION_SCREEN_OFF);
                 filter.addAction(STATUS_BAR_HEADER_UPDATE_ACTION);
-                mContext.registerReceiver(mBroadcastReceiver, filter, Context.RECEIVER_EXPORTED);
+                mContext.registerReceiver(mBroadcastReceiver, filter, null, mBgHandler,
+                        Context.RECEIVER_NOT_EXPORTED);
                 mAttached = true;
             } else {
-                // we dont want to wait for the alarm if provider has changed its header image
                 doUpdateStatusHeaderObservers(true);
             }
         } else {
@@ -296,7 +345,10 @@ public class StatusBarHeaderMachine {
             provider.disableProvider();
 
             if (mAttached) {
-                mContext.unregisterReceiver(mBroadcastReceiver);
+                try {
+                    mContext.unregisterReceiver(mBroadcastReceiver);
+                } catch (IllegalArgumentException ignored) {
+                }
                 doDisableStatusHeaderObservers();
                 mAttached = false;
             }

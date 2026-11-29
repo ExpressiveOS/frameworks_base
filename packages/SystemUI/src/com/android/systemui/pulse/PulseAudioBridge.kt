@@ -54,6 +54,11 @@ class PulseAudioBridge @Inject constructor(
             val newEnabled = settingsRepository.isPulseEnabled() && settingsRepository.isPulseMediaEnabled()
             if (newEnabled != pulseEnabledState.value) {
                 pulseEnabledState.value = newEnabled
+                if (!newEnabled && activeClientCount > 0) {
+                    audioProcessor.stopCapture()
+                } else if (newEnabled && activeClientCount > 0 && !audioProcessor.isCapturing()) {
+                    audioProcessor.startCapture()
+                }
                 onPulseEnabledChanged?.invoke()
             }
             audioProcessor.captureMode = settingsRepository.getCaptureMode()

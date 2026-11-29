@@ -32,6 +32,7 @@ import android.graphics.PorterDuff;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.os.Handler;
+import android.os.Looper;
 import android.os.UserHandle;
 import android.os.UserManager;
 import android.provider.Settings;
@@ -47,8 +48,10 @@ import com.android.systemui.Dependency;
 import com.android.systemui.plugins.DarkIconDispatcher;
 import com.android.systemui.plugins.DarkIconDispatcher.DarkReceiver;
 import com.android.systemui.res.R;
+import com.android.systemui.settings.UserTracker;
 
 import java.util.ArrayList;
+import java.util.concurrent.ForkJoinPool;
 
 public abstract class LogoImage extends ImageView implements DarkReceiver {
 
@@ -69,10 +72,15 @@ public abstract class LogoImage extends ImageView implements DarkReceiver {
 
     private String mCustomImagePath;
     private String mCurrentCustomImagePath;
+    private String mFailedCustomImagePath;
     private boolean mCustomImageLoaded = false;
+    private boolean mCustomImageLoading = false;
+    private int mCustomImageLoadGen = 0;
     private Drawable mCustomImageDrawable = null;
 
     private ContentObserver mSettingsObserver;
+    private UserTracker.Callback mUserSwitchCallback;
+    private final Runnable mUpdateSettingsRunnable = this::updateSettings;
 
     private boolean mUserUnlocked = false;
     private BroadcastReceiver mUserUnlockedReceiver;
@@ -111,7 +119,7 @@ public abstract class LogoImage extends ImageView implements DarkReceiver {
 
         mUserUnlocked = isUserUnlocked();
 
-        mSettingsObserver = new ContentObserver(new Handler()) {
+        mSettingsObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
             @Override
             public void onChange(boolean selfChange) {
                 super.onChange(selfChange);
@@ -145,6 +153,21 @@ public abstract class LogoImage extends ImageView implements DarkReceiver {
 
         Dependency.get(DarkIconDispatcher.class).addDarkReceiver(this);
 
+        mUserSwitchCallback = new UserTracker.Callback() {
+            @Override
+            public void onUserChanged(int newUser, Context userContext) {
+                mUserUnlocked = isUserUnlocked();
+                mFailedCustomImagePath = null;
+                mCustomImageLoaded = false;
+                mCustomImageDrawable = null;
+                updateSettings();
+            }
+        };
+        UserTracker userTracker = Dependency.get(UserTracker.class);
+        if (userTracker != null) {
+            userTracker.addCallback(mUserSwitchCallback, mContext.getMainExecutor());
+        }
+
         if (mUserUnlocked) {
             updateSettings();
         } else {
@@ -160,13 +183,24 @@ public abstract class LogoImage extends ImageView implements DarkReceiver {
         super.onDetachedFromWindow();
         if (!mAttached) return;
         mAttached = false;
+        mCustomImageLoadGen++;
+        mCustomImageLoading = false;
+        removeCallbacks(mUpdateSettingsRunnable);
 
-        mContext.getContentResolver().unregisterContentObserver(mSettingsObserver);
+        if (mSettingsObserver != null) {
+            mContext.getContentResolver().unregisterContentObserver(mSettingsObserver);
+        }
         Dependency.get(DarkIconDispatcher.class).removeDarkReceiver(this);
+        UserTracker userTracker = Dependency.get(UserTracker.class);
+        if (userTracker != null && mUserSwitchCallback != null) {
+            userTracker.removeCallback(mUserSwitchCallback);
+            mUserSwitchCallback = null;
+        }
 
         unregisterUserUnlockedReceiver();
 
         mCustomImageDrawable = null;
+        mCustomImageLoaded = false;
     }
 
     private void registerUserUnlockedReceiver() {
@@ -182,7 +216,7 @@ public abstract class LogoImage extends ImageView implements DarkReceiver {
 
                 unregisterUserUnlockedReceiver();
 
-                post(LogoImage.this::updateSettings);
+                post(mUpdateSettingsRunnable);
             }
         };
 
@@ -329,7 +363,10 @@ public abstract class LogoImage extends ImageView implements DarkReceiver {
         }
 
         if (drawable == null) return;
+        drawable = drawable.mutate();
 
+        clearColorFilter();
+        setImageTintList(null);
         if (mLogoColor == 0) {
             drawable.setTint(mTintColor);
         } else if (mLogoColor == 1) {
@@ -342,66 +379,100 @@ public abstract class LogoImage extends ImageView implements DarkReceiver {
     }
 
     private void updateCustomLogo() {
-        if (mCustomImagePath != null && !mCustomImagePath.equals(mCurrentCustomImagePath)) {
-            mCurrentCustomImagePath = mCustomImagePath;
+        if (mCustomImagePath == null || mCustomImagePath.isEmpty()) {
+            mCurrentCustomImagePath = null;
+            mFailedCustomImagePath = null;
             mCustomImageLoaded = false;
             mCustomImageDrawable = null;
-        }
-
-        if (!mCustomImageLoaded) {
-            loadCustomImage();
+        } else if (!mCustomImagePath.equals(mCurrentCustomImagePath)) {
+            mCurrentCustomImagePath = mCustomImagePath;
+            mFailedCustomImagePath = null;
+            mCustomImageLoaded = false;
+            mCustomImageDrawable = null;
+            mCustomImageLoadGen++;
+            mCustomImageLoading = false;
         }
 
         if (mCustomImageDrawable != null) {
             clearColorFilter();
             setImageTintList(null);
             setImageDrawable(mCustomImageDrawable);
-        } else {
-            setImageDrawable(
-                    mContext.getResources().getDrawable(R.drawable.ic_android_logo));
-        }
-    }
-
-    private void loadCustomImage() {
-        if (mCurrentCustomImagePath == null || mCurrentCustomImagePath.isEmpty()) return;
-
-        if (!mUserUnlocked) {
-            Log.d(TAG, "Skipping custom image load - CE storage not yet available");
             return;
         }
 
-        Bitmap bitmap = null;
-        try {
-            bitmap = BitmapFactory.decodeFile(mCurrentCustomImagePath);
-            if (bitmap != null) {
-                int targetSize = (int) mContext.getResources()
-                        .getDimension(R.dimen.status_bar_system_icons_height);
-                Bitmap scaledBitmap = Bitmap.createScaledBitmap(
-                        bitmap, targetSize, targetSize, true);
-                try (java.io.ByteArrayOutputStream stream = new java.io.ByteArrayOutputStream()) {
-                    scaledBitmap.compress(Bitmap.CompressFormat.WEBP_LOSSLESS, 90, stream);
-                    byte[] byteArray = stream.toByteArray();
-                    Bitmap compressedBitmap = BitmapFactory.decodeByteArray(
-                            byteArray, 0, byteArray.length);
-                    mCustomImageDrawable = new CircleFramedDrawable(compressedBitmap, targetSize);
-                    scaledBitmap.recycle();
-                    compressedBitmap.recycle();
-                    mCustomImageLoaded = true;
-                }
-            } else {
-                Log.w(TAG, "Failed to decode custom logo bitmap: " + mCurrentCustomImagePath);
-                mCustomImageLoaded = false;
-                mCustomImageDrawable = null;
-            }
-        } catch (Exception e) {
-            Log.e(TAG, "Error loading custom logo image", e);
-            mCustomImageLoaded = false;
-            mCustomImageDrawable = null;
-        } finally {
-            if (bitmap != null) {
-                bitmap.recycle();
-            }
+        if (!mCustomImageLoaded && !mCustomImageLoading
+                && mCurrentCustomImagePath != null
+                && !mCurrentCustomImagePath.equals(mFailedCustomImagePath)) {
+            loadCustomImageAsync(mCurrentCustomImagePath, ++mCustomImageLoadGen);
         }
+
+        Drawable fallback = mContext.getResources().getDrawable(R.drawable.ic_android_logo);
+        if (fallback != null) {
+            fallback = fallback.mutate();
+            clearColorFilter();
+            setImageTintList(null);
+            fallback.setTint(mTintColor);
+            setImageDrawable(fallback);
+        }
+    }
+
+    private void loadCustomImageAsync(final String path, final int generation) {
+        if (path == null || path.isEmpty() || !mUserUnlocked) {
+            return;
+        }
+        final int targetSize = Math.max(1, (int) mContext.getResources()
+                .getDimension(R.dimen.status_bar_system_icons_height));
+        mCustomImageLoading = true;
+        ForkJoinPool.commonPool().execute(() -> {
+            Drawable resultDrawable = null;
+            Bitmap bitmap = null;
+            try {
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inJustDecodeBounds = true;
+                BitmapFactory.decodeFile(path, opts);
+                if (opts.outWidth > 0 && opts.outHeight > 0) {
+                    int inSampleSize = 1;
+                    while ((opts.outWidth / (inSampleSize * 2)) >= targetSize
+                            && (opts.outHeight / (inSampleSize * 2)) >= targetSize) {
+                        inSampleSize *= 2;
+                    }
+                    opts.inJustDecodeBounds = false;
+                    opts.inSampleSize = inSampleSize;
+                    bitmap = BitmapFactory.decodeFile(path, opts);
+                    if (bitmap != null) {
+                        resultDrawable = new CircleFramedDrawable(bitmap, targetSize);
+                    }
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "Error loading custom logo image", e);
+            } finally {
+                if (bitmap != null) {
+                    bitmap.recycle();
+                }
+            }
+            final Drawable decoded = resultDrawable;
+            post(() -> {
+                if (!mAttached || generation != mCustomImageLoadGen) {
+                    return;
+                }
+                mCustomImageLoading = false;
+                if (decoded != null) {
+                    mCustomImageDrawable = decoded;
+                    mCustomImageLoaded = true;
+                    mFailedCustomImagePath = null;
+                    if (mShowLogo && isLogoVisible() && mLogoStyle == LOGO_STYLE_CUSTOM) {
+                        clearColorFilter();
+                        setImageTintList(null);
+                        setImageDrawable(decoded);
+                    }
+                } else {
+                    Log.w(TAG, "Failed to decode custom logo bitmap: " + path);
+                    mCustomImageLoaded = false;
+                    mCustomImageDrawable = null;
+                    mFailedCustomImagePath = path;
+                }
+            });
+        });
     }
 
     public void updateSettings() {
@@ -424,15 +495,20 @@ public abstract class LogoImage extends ImageView implements DarkReceiver {
                     Settings.System.STATUS_BAR_LOGO_COLOR, 0,
                     UserHandle.USER_CURRENT);
             mLogoColorCustom = Settings.System.getIntForUser(mContext.getContentResolver(),
-                    Settings.System.STATUS_BAR_LOGO_COLOR_PICKER, 0xff1a73e8,
+                    Settings.System.STATUS_BAR_LOGO_COLOR_PICKER,
+                    mContext.getColor(com.android.internal.R.color.materialColorPrimary),
                     UserHandle.USER_CURRENT);
 
             String newCustomPath = Settings.System.getStringForUser(
                     mContext.getContentResolver(),
                     Settings.System.STATUS_BAR_LOGO_CUSTOM_IMAGE_URI,
                     UserHandle.USER_CURRENT);
-            if (newCustomPath != null && !newCustomPath.equals(mCustomImagePath)) {
+            if ((newCustomPath == null && mCustomImagePath != null)
+                    || (newCustomPath != null && !newCustomPath.equals(mCustomImagePath))) {
                 mCustomImageLoaded = false;
+                mCustomImageLoading = false;
+                mCustomImageLoadGen++;
+                mFailedCustomImagePath = null;
                 mCustomImageDrawable = null;
             }
             mCustomImagePath = newCustomPath;

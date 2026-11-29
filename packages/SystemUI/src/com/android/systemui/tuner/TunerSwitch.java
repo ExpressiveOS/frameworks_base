@@ -37,7 +37,7 @@ public class TunerSwitch extends SwitchPreferenceCompat implements Tunable {
                     new int[]{android.R.attr.textColorPrimary});
             int color = a.getColor(0, 0);
             a.recycle();
-            Drawable wrappedIcon = DrawableCompat.wrap(icon);
+            Drawable wrappedIcon = DrawableCompat.wrap(icon.mutate());
             DrawableCompat.setTint(wrappedIcon, color);
             setIcon(wrappedIcon);
         }
@@ -46,7 +46,9 @@ public class TunerSwitch extends SwitchPreferenceCompat implements Tunable {
     @Override
     public void onAttached() {
         super.onAttached();
-        Dependency.get(TunerService.class).addTunable(this, getKey().split(","));
+        if (getKey() != null) {
+            Dependency.get(TunerService.class).addTunable(this, getKey().split(","));
+        }
     }
 
     @Override
@@ -70,6 +72,9 @@ public class TunerSwitch extends SwitchPreferenceCompat implements Tunable {
 
     @Override
     protected boolean persistBoolean(boolean value) {
+        if (getKey() == null) {
+            return false;
+        }
         TunerService tunerService = Dependency.get(TunerService.class);
         for (String key : getKey().split(",")) {
             tunerService.setValue(key, value ? "1" : "0");

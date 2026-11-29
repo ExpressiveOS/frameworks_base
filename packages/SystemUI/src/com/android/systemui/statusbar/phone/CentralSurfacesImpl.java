@@ -564,6 +564,7 @@ public class CentralSurfacesImpl implements CoreStartable, CentralSurfaces,
     private int mInitialTouchY;
     private int mLinger;
     private int mQuickQsOffsetHeight;
+    private int mTouchSlop;
     private boolean mBrightnessChanged;
     private float mCurrentBrightness;
     private float mBrightnessAtTouchStart = -1f;
@@ -1540,30 +1541,42 @@ public class CentralSurfacesImpl implements CoreStartable, CentralSurfaces,
         mHeadsUpManager.releaseAllImmediately("CentralSurfacesImpl");
     }
 
+    private void readCurrentDisplayBrightness() {
+        if (mDisplayManager != null) {
+            float brightness = mDisplayManager.getBrightness(mDisplayId);
+            if (!Float.isNaN(brightness)) {
+                if (mMaximumBacklight > mMinimumBacklight) {
+                    mCurrentBrightness = Math.max(mMinimumBacklight,
+                            Math.min(mMaximumBacklight, brightness));
+                } else {
+                    mCurrentBrightness = brightness;
+                }
+            }
+        }
+    }
+
     private void adjustBrightness(int x) {
+        final float displayWidth = getDisplayWidth();
+        if (displayWidth <= 0f) {
+            return;
+        }
         mBrightnessChanged = true;
         if (mBrightnessAtTouchStart < 0f) {
+            readCurrentDisplayBrightness();
             mBrightnessAtTouchStart = mCurrentBrightness;
             mInitialTouchX = x;
             return;
         }
-        float delta = ((float) (x - mInitialTouchX)) / getDisplayWidth();
+        float delta = ((float) (x - mInitialTouchX)) / displayWidth;
         float gamma = convertLinearToGammaFloat(mBrightnessAtTouchStart,
                 mMinimumBacklight, mMaximumBacklight) / (float) GAMMA_SPACE_MAX;
         float value = Math.min(1f, Math.max(0f, gamma + delta));
         final float val = convertGammaToLinearFloat(
                 Math.round(value * GAMMA_SPACE_MAX), mMinimumBacklight, mMaximumBacklight);
         mCurrentBrightness = val;
-        mDisplayManager.setTemporaryBrightness(mDisplayId, val);
-        AsyncTask.execute(new Runnable() {
-            @Override
-            public void run() {
-                Settings.System.putIntForUser(mContext.getContentResolver(),
-                        Settings.System.SCREEN_BRIGHTNESS,
-                        BrightnessSynchronizer.brightnessFloatToInt(val),
-                        UserHandle.USER_CURRENT);
-            }
-        });
+        if (mDisplayManager != null) {
+            mDisplayManager.setTemporaryBrightness(mDisplayId, val);
+        }
     }
 
     @Override
@@ -1571,13 +1584,16 @@ public class CentralSurfacesImpl implements CoreStartable, CentralSurfaces,
         final int action = event.getAction();
         final int x = (int) event.getRawX();
         final int y = (int) event.getRawY();
-        mQuickQsOffsetHeight = mContext.getResources().getDimensionPixelSize(
-                com.android.internal.R.dimen.quick_qs_offset_height);
+        if (mQuickQsOffsetHeight <= 0) {
+            mQuickQsOffsetHeight = mContext.getResources().getDimensionPixelSize(
+                    com.android.internal.R.dimen.quick_qs_offset_height);
+        }
         if (action == MotionEvent.ACTION_DOWN) {
             if (y < mQuickQsOffsetHeight) {
                 mLinger = 0;
                 mInitialTouchX = x;
                 mInitialTouchY = y;
+                readCurrentDisplayBrightness();
                 mBrightnessAtTouchStart = -1f;
                 mMessageRouter.cancelMessages(MSG_LONG_PRESS_BRIGHTNESS_CHANGE);
                 mMessageRouter.sendMessageDelayed(MSG_LONG_PRESS_BRIGHTNESS_CHANGE,
@@ -1590,7 +1606,10 @@ public class CentralSurfacesImpl implements CoreStartable, CentralSurfaces,
                 } else {
                     final int xDiff = Math.abs(x - mInitialTouchX);
                     final int yDiff = Math.abs(y - mInitialTouchY);
-                    final int touchSlop = ViewConfiguration.get(mContext).getScaledTouchSlop();
+                    if (mTouchSlop <= 0) {
+                        mTouchSlop = ViewConfiguration.get(mContext).getScaledTouchSlop();
+                    }
+                    final int touchSlop = mTouchSlop;
                     if (yDiff > xDiff && yDiff > touchSlop) {
                         mMessageRouter.cancelMessages(MSG_LONG_PRESS_BRIGHTNESS_CHANGE);
                         mLinger = 0;
@@ -1607,6 +1626,7 @@ public class CentralSurfacesImpl implements CoreStartable, CentralSurfaces,
             }
         } else if (action == MotionEvent.ACTION_UP
                 || action == MotionEvent.ACTION_CANCEL) {
+            mLinger = 0;
             mMessageRouter.cancelMessages(MSG_LONG_PRESS_BRIGHTNESS_CHANGE);
         }
     }
@@ -1615,10 +1635,19 @@ public class CentralSurfacesImpl implements CoreStartable, CentralSurfaces,
     public void onBrightnessChanged(boolean upOrCancel) {
         if (mBrightnessChanged && upOrCancel) {
             mBrightnessChanged = false;
+            mBrightnessAtTouchStart = -1f;
             if (mShadeController.isExpandedVisible()) {
                 getNotificationShadeWindowViewController().fling(10, false, false);
             }
-            mDisplayManager.setBrightness(mDisplayId, mCurrentBrightness);
+            final float finalBrightness = mCurrentBrightness;
+            if (mDisplayManager != null) {
+                mDisplayManager.setBrightness(mDisplayId, finalBrightness);
+            }
+            mUiBgExecutor.execute(() -> Settings.System.putIntForUser(
+                    mContext.getContentResolver(),
+                    Settings.System.SCREEN_BRIGHTNESS,
+                    BrightnessSynchronizer.brightnessFloatToInt(finalBrightness),
+                    UserHandle.USER_CURRENT));
         }
     }
 
@@ -1872,6 +1901,9 @@ public class CentralSurfacesImpl implements CoreStartable, CentralSurfaces,
         if (mStatusBarKeyguardViewManager != null) {
             mStatusBarKeyguardViewManager.updateResources();
         }
+        mQuickQsOffsetHeight = mContext.getResources().getDimensionPixelSize(
+                com.android.internal.R.dimen.quick_qs_offset_height);
+        mTouchSlop = ViewConfiguration.get(mContext).getScaledTouchSlop();
 
         final float scaleFactor = DisplayUtils.getScaleFactor(mContext);
         int positionY = (int) (scaleFactor * mContext.getResources().getDimensionPixelSize(

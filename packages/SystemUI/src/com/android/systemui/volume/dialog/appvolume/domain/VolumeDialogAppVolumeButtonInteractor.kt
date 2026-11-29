@@ -21,6 +21,10 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.stateIn
+import android.media.AudioPlaybackConfiguration
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 
 /** Exposes [VolumeDialogAppVolumeButtonViewModel]. */
 @VolumeDialogScope
@@ -41,7 +45,7 @@ constructor(
             UserHandle.USER_CURRENT
         )
         if (showAppVolume == 1) {
-            val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val audioManager = context.getSystemService(AudioManager::class.java) ?: return false
             for (appVolume in audioManager.listAppVolumes()) {
                 if (appVolume.isActive) {
                     return true
@@ -53,24 +57,37 @@ constructor(
 
     val isVisible: StateFlow<Boolean> =
         callbackFlow {
-            val handler = Handler(Looper.getMainLooper())
-            val observer = object : ContentObserver(handler) {
-                override fun onChange(selfChange: Boolean) {
+            val audioManager = context.getSystemService(AudioManager::class.java)
+            val refresh = {
+                launch(Dispatchers.IO) {
                     trySend(shouldShowAppVolume())
+                }
+            }
+            val observer = object : ContentObserver(null) {
+                override fun onChange(selfChange: Boolean) {
+                    refresh()
+                }
+            }
+            val playbackCallback = object : AudioManager.AudioPlaybackCallback() {
+                override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
+                    refresh()
                 }
             }
             context.contentResolver.registerContentObserver(
                 Settings.System.getUriFor(Settings.System.SHOW_APP_VOLUME),
                 false,
                 observer,
-                UserHandle.USER_CURRENT
+                UserHandle.USER_ALL
             )
-            trySend(shouldShowAppVolume())
+            audioManager?.registerAudioPlaybackCallback(playbackCallback, null)
+            refresh()
             awaitClose {
                 context.contentResolver.unregisterContentObserver(observer)
+                audioManager?.unregisterAudioPlaybackCallback(playbackCallback)
             }
         }
-            .stateIn(coroutineScope, SharingStarted.Eagerly, shouldShowAppVolume())
+            .distinctUntilChanged()
+            .stateIn(coroutineScope, SharingStarted.Eagerly, false)
 
     fun onButtonClicked() {
         volumeNavigator.openVolumePanel(

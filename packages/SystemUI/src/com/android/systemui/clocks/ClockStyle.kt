@@ -9,6 +9,7 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.Keyframe
 import android.animation.ObjectAnimator
 import android.animation.PropertyValuesHolder
+import android.animation.ValueAnimator
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -41,6 +42,7 @@ import com.android.systemui.Dependency
 import com.android.systemui.media.MediaSessionManager
 import com.android.systemui.plugins.statusbar.StatusBarStateController
 import com.android.systemui.res.R
+import com.android.systemui.statusbar.StatusBarState
 import com.android.systemui.tuner.TunerService
 import kotlin.math.abs
 import kotlin.math.cos
@@ -87,6 +89,7 @@ class ClockStyle @JvmOverloads constructor(
     private var lastUpdateTimeMillis = 0L
     private var isDozing = false
     private var callbacksRegistered = false
+    private var screenReceiverRegistered = false
 
     private var currentShiftX = 0
     private var currentShiftY = 0
@@ -119,17 +122,17 @@ class ClockStyle @JvmOverloads constructor(
 
     private val aodTickRunnable = object : Runnable {
         override fun run() {
-            if (!isDozing || clockStyle == 0) return
+            if (!isDozing || clockStyle == 0 || !isAttachedToWindow) return
             forceTimeUpdate()
             val now = System.currentTimeMillis()
             val nextMinute = ((now / AOD_UPDATE_INTERVAL_MILLIS) + 1) * AOD_UPDATE_INTERVAL_MILLIS
-            handler.postDelayed(this, nextMinute - now)
+            handler.postDelayed(this, (nextMinute - now).coerceAtLeast(1000L))
         }
     }
 
     private val burnInProtectionRunnable = object : Runnable {
         override fun run() {
-            if (!isDozing) return
+            if (!isDozing || clockStyle == 0 || !isAttachedToWindow) return
             currentShiftX = random.nextInt(BURN_IN_PROTECTION_MAX_SHIFT * 2) - BURN_IN_PROTECTION_MAX_SHIFT
             currentShiftY = random.nextInt(BURN_IN_PROTECTION_MAX_SHIFT * 2) - BURN_IN_PROTECTION_MAX_SHIFT
             currentClockView?.apply {
@@ -205,22 +208,35 @@ class ClockStyle @JvmOverloads constructor(
             startAodTick()
         }
 
-        val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_SCREEN_ON)
-            addAction(Intent.ACTION_TIME_TICK)
-            addAction(Intent.ACTION_TIME_CHANGED)
-            addAction(DOZE_PULSE_ACTION)
-            addAction(Intent.ACTION_POWER_CONNECTED)
-            addAction(Intent.ACTION_POWER_DISCONNECTED)
-        }
-        context.registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         callbacksRegistered = true
+        updateScreenReceiverRegistration()
+    }
+
+    private fun updateScreenReceiverRegistration() {
+        val shouldRegister = callbacksRegistered && clockStyle != 0
+        if (shouldRegister && !screenReceiverRegistered) {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_TIME_TICK)
+                addAction(Intent.ACTION_TIME_CHANGED)
+                addAction(DOZE_PULSE_ACTION)
+                addAction(Intent.ACTION_POWER_CONNECTED)
+                addAction(Intent.ACTION_POWER_DISCONNECTED)
+            }
+            context.registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            screenReceiverRegistered = true
+        } else if (!shouldRegister && screenReceiverRegistered) {
+            runCatching { context.unregisterReceiver(screenReceiver) }
+            screenReceiverRegistered = false
+        }
     }
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         if (!callbacksRegistered) return
 
+        callbacksRegistered = false
+        updateScreenReceiverRegistration()
         statusBarStateController.removeCallback(statusBarStateListener)
         tunerService.removeTunable(this)
         runCatching { MediaSessionManager.get().removeListener(mediaDataListener) }
@@ -229,22 +245,13 @@ class ClockStyle @JvmOverloads constructor(
         currentClockView?.animate()?.cancel()
         cancelWobbleAnimation()
         removePendingLayoutListener()
-        runCatching { context.unregisterReceiver(screenReceiver) }
-        callbacksRegistered = false
     }
 
     override fun onTuningChanged(key: String?, newValue: String?) {
         when (key) {
             CLOCK_STYLE_KEY -> {
                 clockStyle = TunerService.parseInteger(newValue, DEFAULT_STYLE)
-                if (clockStyle != 0) {
-                    Settings.Secure.putIntForUser(
-                        context.contentResolver,
-                        Settings.Secure.LOCK_SCREEN_CUSTOM_CLOCK_FACE,
-                        0,
-                        UserHandle.USER_CURRENT,
-                    )
-                }
+                updateScreenReceiverRegistration()
                 updateClockView()
             }
             CLOCK_COLOR_MODE_KEY -> {
@@ -322,9 +329,13 @@ class ClockStyle @JvmOverloads constructor(
 
     private fun applyDozing(dozing: Boolean) {
         isDozing = dozing
-        animateAodTransition(dozing)
-        applyClockAlpha()
         applyClockColors()
+        if (aodAnimEnabled && ValueAnimator.areAnimatorsEnabled()) {
+            animateAodTransition(dozing)
+        } else {
+            applyClockAlpha()
+            applyClockScale()
+        }
         if (dozing) {
             startBurnInProtection()
             startAodTick()
@@ -336,11 +347,11 @@ class ClockStyle @JvmOverloads constructor(
     }
 
     private fun startAodTick() {
-        if (clockStyle == 0) return
+        if (clockStyle == 0 || !isDozing || !isAttachedToWindow) return
         handler.removeCallbacks(aodTickRunnable)
         val now = System.currentTimeMillis()
         val nextMinute = ((now / AOD_UPDATE_INTERVAL_MILLIS) + 1) * AOD_UPDATE_INTERVAL_MILLIS
-        handler.postDelayed(aodTickRunnable, nextMinute - now)
+        handler.postDelayed(aodTickRunnable, (nextMinute - now).coerceAtLeast(1000L))
     }
 
     private fun stopAodTick() {
@@ -348,13 +359,12 @@ class ClockStyle @JvmOverloads constructor(
     }
 
     private fun startBurnInProtection() {
-        if (clockStyle == 0) return
         handler.removeCallbacks(burnInProtectionRunnable)
+        if (clockStyle == 0 || !isDozing || !isAttachedToWindow) return
         handler.postDelayed(burnInProtectionRunnable, BURN_IN_PROTECTION_INTERVAL)
     }
 
     private fun stopBurnInProtection() {
-        if (clockStyle == 0) return
         handler.removeCallbacks(burnInProtectionRunnable)
         currentClockView?.apply {
             translationX = 0f
@@ -364,13 +374,19 @@ class ClockStyle @JvmOverloads constructor(
 
     private fun animateAodTransition(toAod: Boolean) {
         val view = currentClockView ?: return
-        if (!aodAnimEnabled) return
+        if (!aodAnimEnabled || !ValueAnimator.areAnimatorsEnabled()) {
+            applyClockAlpha()
+            applyClockScale()
+            return
+        }
         view.animate().cancel()
         if (toAod) {
+            val targetAlpha =
+                (if (clockOpacity > AOD_OPACITY_CAP) AOD_OPACITY_CAP else clockOpacity) / 100f
             view.animate()
                 .scaleX(AOD_SCALE_DOWN)
                 .scaleY(AOD_SCALE_DOWN)
-                .alpha(0f)
+                .alpha(targetAlpha)
                 .setDuration(AOD_ANIM_OUT_MS)
                 .setInterpolator(AccelerateInterpolator(1.5f))
                 .withEndAction {
@@ -460,7 +476,14 @@ class ClockStyle @JvmOverloads constructor(
 
         forceTimeUpdate()
         visibility = if (clockStyle != 0) View.VISIBLE else View.GONE
-        if (isDozing && clockStyle != 0) startAodTick()
+        if (clockStyle == 0) {
+            stopBurnInProtection()
+            stopAodTick()
+            cancelWobbleAnimation()
+        } else if (isDozing) {
+            startBurnInProtection()
+            startAodTick()
+        }
     }
 
     private fun cacheClockViews(root: View) {
@@ -741,6 +764,14 @@ class ClockStyle @JvmOverloads constructor(
 
     private fun startWobbleAnimation() {
         val view = currentClockView ?: return
+        if (clockStyle == 0
+                || isDozing
+                || !isAttachedToWindow
+                || !isShown
+                || statusBarStateController.state != StatusBarState.KEYGUARD
+                || !ValueAnimator.areAnimatorsEnabled()) {
+            return
+        }
         cancelWobbleAnimation()
 
         val base = getScaleFactor()
@@ -1021,7 +1052,7 @@ class ClockStyle @JvmOverloads constructor(
         private const val AOD_UPDATE_INTERVAL_MILLIS = 60_000L
         private const val UPDATE_INTERVAL_MILLIS = 15_000L
 
-        private const val BURN_IN_PROTECTION_INTERVAL = 10_000L
+        private const val BURN_IN_PROTECTION_INTERVAL = 60_000L
         private const val BURN_IN_PROTECTION_MAX_SHIFT = 4
 
         private const val AOD_SCALE_DOWN = 0.85f

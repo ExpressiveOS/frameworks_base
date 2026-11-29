@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.android.systemui.axdynamicbar.shared.IslandActions
 import com.android.systemui.haptics.slider.compose.ui.SliderHapticsViewModel
@@ -67,7 +68,13 @@ internal fun TorchExpanded(
         accentColor = style.accent,
         icon = { style.icon?.let { Icon(it, null, tint = style.accent, modifier = Modifier.size(16.dp)) } },
         title = {
-            Text(stringResource(style.labelRes), color = OnCardText, style = MaterialTheme.typography.titleMedium)
+            Text(
+                stringResource(style.labelRes),
+                color = OnCardText,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             if (event.supportsLevel) {
                 val pct = (displayLevel.toFloat() / event.maxLevel.coerceAtLeast(1) * 100).toInt()
                 StatusChip("$pct%", style.accent)
@@ -79,8 +86,8 @@ internal fun TorchExpanded(
             // Turning the light off is the tile's one destructive command: error role, icon-only.
             ActionIconButton(
                 icon = Icons.Filled.FlashlightOff,
-                tint = MaterialTheme.colorScheme.error,
-                bg = MaterialTheme.colorScheme.error.copy(alpha = AlphaSubtle),
+                tint = OnDestructiveText,
+                bg = DestructiveBg,
                 contentDescription = stringResource(R.string.ax_dynamic_bar_dismiss),
                 onClick = { interactor.dismissEvent(event) },
             )
@@ -128,6 +135,7 @@ internal fun RowScope.CompactTorchRow(event: IslandEvent.Torch) {
         color = SubtleGray,
         style = MaterialTheme.typography.labelSmall,
         maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
         modifier = Modifier.weight(1f),
     )
     if (event.supportsLevel) {

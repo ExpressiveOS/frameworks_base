@@ -16,8 +16,11 @@
 
 package com.android.systemui.statusbar.phone;
 
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
@@ -25,6 +28,7 @@ import android.media.session.PlaybackState;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.Process;
 import android.os.SystemClock;
 import android.text.TextUtils;
@@ -45,6 +49,8 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -57,9 +63,10 @@ public class LyricsFetcher {
     private static final String LRCLIB_URL = "https://lrclib.net/api/search?q=";
     private static final long RETRY_DELAY_MS = 4000L;
     private static final int MAX_RETRIES = 2;
+    private static final int MAX_RESPONSE_CHARS = 256 * 1024;
 
     private static volatile LyricsFetcher sInstance;
-    private static volatile HttpURLConnection mInFlightConnection;
+    private volatile HttpURLConnection mInFlightConnection;
 
     public static synchronized LyricsFetcher getInstance(Context context) {
         if (sInstance == null) {
@@ -99,11 +106,30 @@ public class LyricsFetcher {
     private final Context mContext;
     private final MediaSessionManager mMediaSessionManager;
     private final Handler mMainHandler = new Handler(Looper.getMainLooper());
-    private final HandlerThread mWorkerThread;
-    private final Handler mWorkerHandler;
+    private HandlerThread mWorkerThread;
+    private Handler mWorkerHandler;
 
     private final Set<Callback> mCallbacks = new CopyOnWriteArraySet<>();
     private boolean mStarted;
+    private boolean mInteractive = true;
+    private boolean mScreenReceiverRegistered;
+
+    private final BroadcastReceiver mScreenReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null) return;
+            String action = intent.getAction();
+            if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                mInteractive = false;
+                stopPolling();
+            } else if (Intent.ACTION_SCREEN_ON.equals(action)) {
+                mInteractive = true;
+                if (mStarted) {
+                    dispatchPlaybackUpdate();
+                }
+            }
+        }
+    };
 
     private MediaController mActiveController;
     private final MediaController.Callback mControllerCallback = new MediaController.Callback() {
@@ -130,7 +156,7 @@ public class LyricsFetcher {
     private String mLastFetchedSong;
     private String mLastFetchedArtist;
     private String mLastPlainLyrics;
-    private int mFetchGeneration = 0;
+    private final AtomicInteger mFetchGeneration = new AtomicInteger(0);
     private int mLastActiveIndex = -1;
     private boolean mPolling;
     private boolean mPlainLyricsDelivered;
@@ -149,9 +175,39 @@ public class LyricsFetcher {
     private LyricsFetcher(Context context) {
         mContext = context.getApplicationContext();
         mMediaSessionManager = mContext.getSystemService(MediaSessionManager.class);
-        mWorkerThread = new HandlerThread("LyricsFetcher-worker", Process.THREAD_PRIORITY_BACKGROUND);
-        mWorkerThread.start();
-        mWorkerHandler = new Handler(mWorkerThread.getLooper());
+    }
+
+    private void ensureWorkerStarted() {
+        if (mWorkerThread == null || !mWorkerThread.isAlive()) {
+            mWorkerThread = new HandlerThread(
+                    "LyricsFetcher-worker", Process.THREAD_PRIORITY_BACKGROUND);
+            mWorkerThread.start();
+            mWorkerHandler = new Handler(mWorkerThread.getLooper());
+        }
+    }
+
+    private void shutdownWorker() {
+        if (mWorkerHandler != null) {
+            mWorkerHandler.removeCallbacksAndMessages(null);
+            mWorkerHandler = null;
+        }
+        if (mWorkerThread != null) {
+            mWorkerThread.quitSafely();
+            mWorkerThread = null;
+        }
+    }
+
+    private void disconnectInFlightAsync() {
+        HttpURLConnection stale = mInFlightConnection;
+        if (stale != null) {
+            mInFlightConnection = null;
+            ForkJoinPool.commonPool().execute(() -> {
+                try {
+                    stale.disconnect();
+                } catch (Exception ignored) {
+                }
+            });
+        }
     }
 
     public void addCallback(Callback callback) {
@@ -194,6 +250,16 @@ public class LyricsFetcher {
 
     private void startInternal() {
         if (mMediaSessionManager == null) return;
+        ensureWorkerStarted();
+        PowerManager pm = mContext.getSystemService(PowerManager.class);
+        mInteractive = pm == null || pm.isInteractive();
+        if (!mScreenReceiverRegistered) {
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(Intent.ACTION_SCREEN_OFF);
+            filter.addAction(Intent.ACTION_SCREEN_ON);
+            mContext.registerReceiver(mScreenReceiver, filter, null, mMainHandler);
+            mScreenReceiverRegistered = true;
+        }
         ComponentName listenerComponent =
                 new ComponentName(mContext, com.android.systemui.statusbar.NotificationListener.class);
         try {
@@ -206,10 +272,20 @@ public class LyricsFetcher {
     }
 
     private void stopInternal() {
+        mFetchGeneration.incrementAndGet();
+        disconnectInFlightAsync();
+        if (mScreenReceiverRegistered) {
+            try {
+                mContext.unregisterReceiver(mScreenReceiver);
+            } catch (IllegalArgumentException ignored) {
+            }
+            mScreenReceiverRegistered = false;
+        }
         if (mMediaSessionManager != null) {
             mMediaSessionManager.removeOnActiveSessionsChangedListener(mSessionsChangedListener);
         }
         detachActiveController();
+        shutdownWorker();
     }
 
     private void attachBestController(List<MediaController> controllers) {
@@ -289,14 +365,13 @@ public class LyricsFetcher {
         mPlainLyricsDelivered = false;
         mRetryCount = 0;
 
-        final int generation = ++mFetchGeneration;
+        final int generation = mFetchGeneration.incrementAndGet();
+        disconnectInFlightAsync();
+        ensureWorkerStarted();
+        final Handler workerHandler = mWorkerHandler;
+        if (workerHandler == null) return;
 
-        HttpURLConnection stale = mInFlightConnection;
-        if (stale != null) {
-            mWorkerHandler.post(stale::disconnect);
-        }
-        
-        mWorkerHandler.post(() -> {
+        workerHandler.post(() -> {
             String cleanArtist = cleanArtistName(artist);
             String cleanSong = cleanSongTitle(song);
             fetchLyrics(cleanArtist, cleanSong, generation);
@@ -309,7 +384,7 @@ public class LyricsFetcher {
         boolean failed = false;
         HttpURLConnection conn = null;
         try {
-            if (generation != mFetchGeneration) return;
+            if (generation != mFetchGeneration.get()) return;
 
             String query = URLEncoder.encode(artist + " " + song, "UTF-8");
             URL url = new URL(LRCLIB_URL + query);
@@ -320,15 +395,28 @@ public class LyricsFetcher {
             conn.setRequestProperty("User-Agent", "SystemUI-LunarisLyrics/1.0 (https://github.com/Lunaris-AOSP)");
 
             mInFlightConnection = conn;
+            if (generation != mFetchGeneration.get()) return;
 
             if (conn.getResponseCode() == 200) {
                 StringBuilder sb = new StringBuilder();
+                boolean exceededCap = false;
                 try (BufferedReader reader = new BufferedReader(
                         new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = reader.readLine()) != null) sb.append(line);
+                    char[] buf = new char[4096];
+                    int read;
+                    while ((read = reader.read(buf)) != -1) {
+                        if (generation != mFetchGeneration.get()) return;
+                        if (sb.length() + read > MAX_RESPONSE_CHARS) {
+                            exceededCap = true;
+                            break;
+                        }
+                        sb.append(buf, 0, read);
+                    }
                 }
-                if (generation != mFetchGeneration) return;
+                if (generation != mFetchGeneration.get() || exceededCap) {
+                    failed = exceededCap;
+                    return;
+                }
 
                 JSONArray results = new JSONArray(sb.toString());
                 if (results.length() > 0) {
@@ -346,8 +434,8 @@ public class LyricsFetcher {
                 failed = true;
             }
         } catch (Exception e) {
-            if (generation == mFetchGeneration && DEBUG) Log.e(TAG, "Failed to fetch lyrics", e);
-            failed = (generation == mFetchGeneration);
+            if (generation == mFetchGeneration.get() && DEBUG) Log.e(TAG, "Failed to fetch lyrics", e);
+            failed = (generation == mFetchGeneration.get());
         } finally {
             if (conn != null) {
                 conn.disconnect();
@@ -361,11 +449,10 @@ public class LyricsFetcher {
         final String resultPlain = plainLyrics;
         final boolean didFail = failed && resultSynced.isEmpty() && TextUtils.isEmpty(resultPlain);
         mMainHandler.post(() -> {
-            if (generation != mFetchGeneration) return;
+            if (!mStarted || generation != mFetchGeneration.get()) return;
             mCurrentLines = resultSynced;
 
             if (!mCurrentLines.isEmpty()) {
-                startPolling();
                 dispatchPlaybackUpdate();
             } else if (!TextUtils.isEmpty(resultPlain)) {
                 stopPolling();
@@ -375,8 +462,11 @@ public class LyricsFetcher {
             } else if (didFail && mRetryCount < MAX_RETRIES) {
                 mRetryCount++;
                 mMainHandler.postDelayed(() -> {
-                    if (generation != mFetchGeneration) return;
-                    mWorkerHandler.post(() -> fetchLyrics(artist, song, generation));
+                    if (!mStarted || generation != mFetchGeneration.get()) return;
+                    Handler workerHandler = mWorkerHandler;
+                    if (workerHandler != null) {
+                        workerHandler.post(() -> fetchLyrics(artist, song, generation));
+                    }
                 }, RETRY_DELAY_MS);
             } else {
                 stopPolling();
@@ -403,18 +493,18 @@ public class LyricsFetcher {
 
         int playbackState = state.getState();
         boolean isPlaying = playbackState == PlaybackState.STATE_PLAYING;
-        boolean isStoppedOrIdle = playbackState == PlaybackState.STATE_STOPPED
-                || playbackState == PlaybackState.STATE_NONE
-                || playbackState == PlaybackState.STATE_ERROR;
 
         if (!isPlaying) {
+            stopPolling();
             if (mLastActiveIndex != -1) {
                 mLastActiveIndex = -1;
                 for (Callback cb : mCallbacks) cb.onSyncedLineChanged(null, null, null);
             }
-            if (isStoppedOrIdle) {
-                stopPolling();
-            }
+            return;
+        }
+
+        if (!mInteractive) {
+            stopPolling();
             return;
         }
 
@@ -458,18 +548,26 @@ public class LyricsFetcher {
         for (String raw : lrcText.split("\n")) {
             Matcher m = LRC_LINE_PATTERN.matcher(raw.trim());
             if (m.matches()) {
-                long min = Long.parseLong(m.group(1));
-                long sec = Long.parseLong(m.group(2));
-                String fracStr = m.group(3);
-                long fracMs = 0;
-                if (fracStr != null && !fracStr.isEmpty()) {
-                    long frac = Long.parseLong(fracStr);
-                    fracMs = fracStr.length() == 3 ? frac : frac * 10L;
-                }
-                long timestampMs = (min * 60 + sec) * 1000L + fracMs;
-                String text = m.group(4).trim();
-                if (!text.isEmpty() || !lines.isEmpty()) {
-                    lines.add(new LyricLine(timestampMs, text));
+                try {
+                    long min = Long.parseLong(m.group(1));
+                    long sec = Long.parseLong(m.group(2));
+                    String fracStr = m.group(3);
+                    long fracMs = 0;
+                    if (fracStr != null && !fracStr.isEmpty()) {
+                        if (fracStr.length() == 1) {
+                            fracMs = Long.parseLong(fracStr) * 100L;
+                        } else if (fracStr.length() == 2) {
+                            fracMs = Long.parseLong(fracStr) * 10L;
+                        } else {
+                            fracMs = Long.parseLong(fracStr.substring(0, 3));
+                        }
+                    }
+                    long timestampMs = (min * 60 + sec) * 1000L + fracMs;
+                    String text = m.group(4).trim();
+                    if (!text.isEmpty() || !lines.isEmpty()) {
+                        lines.add(new LyricLine(timestampMs, text));
+                    }
+                } catch (NumberFormatException ignored) {
                 }
             }
         }

@@ -185,9 +185,14 @@ public class DozeScreenBrightness extends BroadcastReceiver implements DozeMachi
         mScreenBrightnessMinimumDimAmount = context.getResources().getFloat(
                 R.dimen.config_screenBrightnessMinimumDimAmountFloat);
 
-        mDefaultDozeBrightness = BrightnessSynchronizer.brightnessIntToFloat(
-                context.getResources().getInteger(
-                        com.android.internal.R.integer.config_screenBrightnessDoze));
+        float defaultDozeBrightness =
+                mDisplayManager.getDefaultDozeBrightness(mContext.getDisplayId());
+        if (Float.isNaN(defaultDozeBrightness)) {
+            defaultDozeBrightness = BrightnessSynchronizer.brightnessIntToFloat(
+                    context.getResources().getInteger(
+                            com.android.internal.R.integer.config_screenBrightnessDoze));
+        }
+        mDefaultDozeBrightness = defaultDozeBrightness;
 
         // Custom Pulse Brightness configuration
         int defaultPulseBrightness = context.getResources().getInteger(

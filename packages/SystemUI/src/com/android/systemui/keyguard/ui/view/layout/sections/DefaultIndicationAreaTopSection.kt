@@ -24,12 +24,14 @@ import androidx.constraintlayout.widget.ConstraintSet
 import com.android.systemui.keyguard.shared.model.KeyguardSection
 import com.android.systemui.keyguard.ui.view.KeyguardIndicationAreaTop
 import com.android.systemui.res.R
+import com.android.systemui.statusbar.KeyguardIndicationController
 import javax.inject.Inject
 
 class DefaultIndicationAreaTopSection
 @Inject
 constructor(
     private val context: Context,
+    private val indicationController: KeyguardIndicationController,
 ) : KeyguardSection() {
     private val indicationAreaViewId = R.id.keyguard_indication_area_top
 
@@ -39,6 +41,11 @@ constructor(
     }
 
     override fun bindData(constraintLayout: ConstraintLayout) {
+        val indicationAreaTop =
+            constraintLayout.findViewById<KeyguardIndicationAreaTop>(indicationAreaViewId)
+        if (indicationAreaTop != null) {
+            indicationController.setIndicationAreaTop(indicationAreaTop)
+        }
     }
 
     override fun applyConstraints(constraintSet: ConstraintSet) {
@@ -68,6 +75,7 @@ constructor(
     }
 
     override fun removeViews(constraintLayout: ConstraintLayout) {
+        indicationController.setIndicationAreaTop(null)
         constraintLayout.removeView(indicationAreaViewId)
     }
 }
