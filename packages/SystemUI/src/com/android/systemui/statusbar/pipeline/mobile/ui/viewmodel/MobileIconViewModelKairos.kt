@@ -446,7 +446,7 @@ private class CellularIconViewModelKairos(
         ) { isRoaming, isHidden ->
             isRoaming && !isHidden
         }.also {
-            onActivated {
+            builder.onActivated {
                 logDiffsForTable(
                     name = nameTag { "CellularIconViewModelKairos(subId=$subscriptionId).isRoamingVisible" },
                     it,

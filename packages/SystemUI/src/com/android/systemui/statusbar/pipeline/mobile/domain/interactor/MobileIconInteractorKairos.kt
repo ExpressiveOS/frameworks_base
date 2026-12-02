@@ -536,7 +536,7 @@ class MobileIconInteractorKairosImpl(
     private val SHOW_FOURG_ICON: String =
             "system:" + Settings.System.SHOW_FOURG_ICON
 
-    override val shouldShowFourgIcon: State<Boolean> = buildState {
+    override val shouldShowFourgIcon: State<Boolean> = builder.buildState {
         callbackFlow {
                 val callback =
                     object : TunerService.Tunable {
@@ -551,6 +551,9 @@ class MobileIconInteractorKairosImpl(
 
                 awaitClose { Dependency.get(TunerService::class.java).removeTunable(callback) }
             }
-            .toState(initialValue = false)
+            .toState(
+                initialValue = false,
+                name = nameTag("MobileIconInteractorKairosImpl.shouldShowFourgIcon"),
+            )
     }
 }

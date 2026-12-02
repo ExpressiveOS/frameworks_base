@@ -157,7 +157,6 @@ constructor(
     userSetupRepo: UserSetupRepository,
     private val context: Context,
     commonImsRepo: CommonImsRepository,
-    private val featureFlagsClassic: FeatureFlagsClassic,
 ) : MobileIconsInteractorKairos, BaseKairosActivatableWithBuilder() {
 
     override val mobileIsDefault: State<Boolean> =
@@ -482,18 +481,22 @@ constructor(
             .map { it.contains(ConnectivitySlot.MOBILE) }
     }
 
-    override val isRoamingForceHidden: State<Boolean> = buildState {
-        connectivityRepository.forceHiddenSlots.toState().map {
-            it.contains(ConnectivitySlot.ROAMING)
-        }
+    override val isRoamingForceHidden: State<Boolean> = builder.buildState {
+        connectivityInteractor.forceHiddenSlots
+            .toState(nameTag("MobileIconsInteractorKairosImpl.isRoamingForceHidden"))
+            .map { it.contains(ConnectivitySlot.ROAMING) }
     }
 
-    override val isMobileHdForceHidden: State<Boolean> = buildState {
-        commonImsRepo.imsIconState.toState().map { !it.showHdIcon }
+    override val isMobileHdForceHidden: State<Boolean> = builder.buildState {
+        commonImsRepo.imsIconState
+            .toState(nameTag("MobileIconsInteractorKairosImpl.isMobileHdForceHidden"))
+            .map { !it.showHdIcon }
     }
 
-    override val isVoWifiForceHidden: State<Boolean> = buildState {
-        commonImsRepo.imsIconState.toState().map { !it.showVowifiIcon }
+    override val isVoWifiForceHidden: State<Boolean> = builder.buildState {
+        commonImsRepo.imsIconState
+            .toState(nameTag("MobileIconsInteractorKairosImpl.isVoWifiForceHidden"))
+            .map { !it.showVowifiIcon }
     }
 
     override val isDeviceInEmergencyCallsOnlyMode: State<Boolean>

@@ -342,7 +342,9 @@ class HighBrightnessModeController {
                 && ((mState.isAutoBrightnessEnabled()
                         && mState.isTimeAvailable()
                         && mState.isInAllowedAmbientRange())
-                    || (!mState.isAutoBrightnessEnabled() && mHbmData.timeWindowMillis == 0))
+                    || (!mState.isAutoBrightnessEnabled()
+                        && mState.getHbmData() != null
+                        && mState.getHbmData().timeWindowMillis == 0))
                 && !mState.isBlockedByLowPowerMode();
     }
 
@@ -415,10 +417,12 @@ class HighBrightnessModeController {
     }
 
     private boolean hasUnlimitedHbmTime() {
+        final HighBrightnessModeData hbmData = mState.getHbmData();
         return mAllowHbmWithoutTimeLimit && hbmControllerEnabled()
-                && mHbmData.timeWindowMillis == 0
-                && mHbmData.timeMaxMillis == 0
-                && mHbmData.timeMinMillis == 0;
+                && hbmData != null
+                && hbmData.timeWindowMillis == 0
+                && hbmData.timeMaxMillis == 0
+                && hbmData.timeMinMillis == 0;
     }
 
     /** Recalculates the allowable HBM time. */
@@ -428,7 +432,7 @@ class HighBrightnessModeController {
         // and brightness above the transition point causes a recalculation to
         // be posted roughly every 1 ms.
         if (hasUnlimitedHbmTime()) {
-            mIsTimeAvailable = true;
+            mState.setTimeAvailable(true);
             mHandler.removeCallbacks(mRecalcRunnable);
             updateHbmMode();
             return;

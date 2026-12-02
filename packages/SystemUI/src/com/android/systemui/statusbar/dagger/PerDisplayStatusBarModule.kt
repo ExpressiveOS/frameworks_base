@@ -29,6 +29,7 @@ import com.android.systemui.display.DisplayLifecycleListener
 import com.android.systemui.display.dagger.DisplayAware
 import com.android.systemui.display.dagger.DisplayAwareStatusBar
 import com.android.systemui.display.dagger.PerDisplaySingleton
+import com.android.systemui.display.dagger.SystemUIDisplaySubcomponent
 import com.android.systemui.headline.ui.viewmodel.HeadlineFormatModel
 import com.android.systemui.headline.ui.viewmodel.HeadlineItemsAdapter
 import com.android.systemui.headline.ui.viewmodel.HeadlineViewModel

@@ -37,6 +37,10 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sqrt
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 
 /** Holds UI state and handles user input for the pattern bouncer UI. */
 class PatternBouncerViewModel
@@ -136,8 +140,6 @@ constructor(
         verticalOffsetPx: Float = 0f,
     ) {
         inputPosition = Offset(xPx, yPx)
-        val localX = xPx - horizontalOffset
-        val localY = yPx - verticalOffset
         val cellWidthPx = containerSizePx.toFloat() / columnCount
         val cellHeightPx = containerSizePx.toFloat() / rowCount
 

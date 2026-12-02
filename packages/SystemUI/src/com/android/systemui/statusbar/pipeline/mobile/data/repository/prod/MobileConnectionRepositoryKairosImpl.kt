@@ -80,7 +80,6 @@ import com.android.systemui.statusbar.pipeline.shared.data.model.DataActivityMod
 import com.android.systemui.statusbar.pipeline.shared.data.model.toMobileDataActivityModel
 import com.android.systemui.util.collection.kairos.incremental
 import com.android.systemui.util.lifecycle.kairos.BaseKairosActivatableWithBuilder
-import com.android.systemui.util.lifecycle.kairos.buildState
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
@@ -549,7 +548,9 @@ constructor(
                 .map { it.isNotEmpty() }
         }
 
-    override val imsState: State<ImsStateModel> = buildState { imsRepo.imsState.toState() }
+    override val imsState: State<ImsStateModel> = builder.buildState {
+        imsRepo.imsState.toState(nameTag("MobileConnectionRepositoryKairosImpl.imsState"))
+    }
 
     @AssistedFactory
     fun interface Factory {

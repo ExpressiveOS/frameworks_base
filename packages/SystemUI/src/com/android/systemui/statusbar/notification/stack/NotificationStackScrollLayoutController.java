@@ -1051,7 +1051,6 @@ public class NotificationStackScrollLayoutController implements Dumpable {
 
         mTunerService.addTunable(
                 mTunable,
-                HIGH_PRIORITY,
                 Settings.Secure.NOTIFICATION_HISTORY_ENABLED);
 
         mKeyguardMediaController.setVisibilityChangedListener(visible -> {
@@ -1224,9 +1223,6 @@ public class NotificationStackScrollLayoutController implements Dumpable {
         switch (key) {
             case Settings.Secure.NOTIFICATION_HISTORY_ENABLED:
                 mHistoryEnabled = null;  // Invalidate
-                break;
-            case HIGH_PRIORITY:
-                mView.setHighPriorityBeforeSpeedBump("1".equals(newValue));
                 break;
         }
     };

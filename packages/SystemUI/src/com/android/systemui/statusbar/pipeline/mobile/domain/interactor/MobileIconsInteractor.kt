@@ -476,7 +476,7 @@ constructor(
             .stateIn(scope, SharingStarted.WhileSubscribed(), false)
 
     override val isRoamingForceHidden: Flow<Boolean> =
-        connectivityRepository.forceHiddenSlots
+        connectivityInteractor.forceHiddenSlots
             .map { it.contains(ConnectivitySlot.ROAMING) }
             .stateIn(scope, SharingStarted.WhileSubscribed(), false)
 

@@ -205,7 +205,7 @@ class StatusBarNotificationPresenter implements NotificationPresenter, CommandQu
             visualInterruptionDecisionProvider.addCondition(mVrModeCondition);
             visualInterruptionDecisionProvider.addFilter(mNeedsRedactionFilter);
             visualInterruptionDecisionProvider.addCondition(mPanelsDisabledCondition);
-            visualInterruptionDecisionProvider.addLegacySuppressor(mLessBoringSuppressor);
+            visualInterruptionDecisionProvider.addFilter(mLessBoringFilter);
             mLockscreenUserManager.setUpWithPresenter(this);
             mGutsManager.setUpWithPresenter(
                     this, mNotifListContainer, mOnSettingsClickListener);
@@ -442,15 +442,10 @@ class StatusBarNotificationPresenter implements NotificationPresenter, CommandQu
                 }
             };
 
-    private final NotificationInterruptSuppressor mLessBoringSuppressor =
-            new NotificationInterruptSuppressor() {
+    private final VisualInterruptionFilter mLessBoringFilter =
+            new VisualInterruptionFilter(Set.of(PEEK), "less boring heads up") {
         @Override
-        public String getName() {
-            return TAG;
-        }
-
-        @Override
-        public boolean suppressAwakeHeadsUp(NotificationEntry entry) {
+        public boolean shouldSuppress(@NonNull NotificationEntry entry) {
             if (!mLessBoringHeadsUp || entry == null) return false;
             final StatusBarNotification sbn = entry.getSbn();
             if (sbn == null) return false;

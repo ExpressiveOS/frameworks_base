@@ -39,6 +39,7 @@ java_library {
         "BiometricsSharedLib",
         "PlatformAnimationLib",
         "SystemUI-core", // b/505504480: Remove reliance on core.
+        "SystemUI-res",
         "SystemUI-statsd",
         "SystemUICustomizationLib",
         "SystemUILogLib",
@@ -48,6 +49,7 @@ java_library {
         "androidx.annotation_annotation",
         "androidx.annotation_annotation-experimental",
         "com.android.systemui.auth.biometrics.fingerprint.udfps_api",
+        "com.android.systemui.brightness_api",
         "com.android.systemui.dump_api",
         "com.android.systemui.user.domain_api",
         "com.android.systemui.util.concurrency_api",
@@ -86,6 +88,7 @@ java_library {
         "androidx-constraintlayout_constraintlayout",
         "com.android.systemui.auth.biometrics.fingerprint.udfps_api",
         "com.android.systemui.auth.biometrics.fingerprint.udfps_main",
+        "com.android.systemui.brightness_api",
         "com.android.systemui.dump_api",
         "com.android.systemui.lifecycle_api",
         "com.android.systemui.user.domain_api",

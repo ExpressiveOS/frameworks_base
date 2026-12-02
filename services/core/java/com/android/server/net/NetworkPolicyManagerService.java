@@ -34,7 +34,6 @@ import static android.app.ActivityManager.printCapabilitiesSummary;
 import static android.app.ActivityManager.procStateToString;
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
 import static android.app.PendingIntent.FLAG_UPDATE_CURRENT;
-import static android.app.privatecompute.flags.Flags.enablePccFrameworkSupport;
 import static android.content.Intent.ACTION_PACKAGE_ADDED;
 import static android.content.Intent.ACTION_UID_REMOVED;
 import static android.content.Intent.ACTION_USER_ADDED;
@@ -7009,7 +7008,7 @@ public class NetworkPolicyManagerService extends INetworkPolicyManager.Stub {
      * stock has it for PCC uids.
      */
     private int getPrivateComputeCoreUid(int uid) {
-        if (!enablePccFrameworkSupport() || !Process.isApplicationUid(uid)) {
+        if (!Process.isApplicationUid(uid)) {
             return Process.INVALID_UID;
         }
         final PackageManagerInternal packageManagerInternal = LocalServices.getService(
@@ -7085,18 +7084,16 @@ public class NetworkPolicyManagerService extends INetworkPolicyManager.Stub {
         }
         if (Process.isApplicationUid(uid)) {
             resetUidFirewallRules(Process.toSdkSandboxUid(uid));
-            if (enablePccFrameworkSupport()) {
-                // The package is gone by now, so its PCC uid can't be looked up; it is a fixed
-                // offset from the app uid, and only its restricted mode rule was ever set.
-                try {
-                    mNetworkManager.setFirewallUidRule(FIREWALL_CHAIN_RESTRICTED,
-                            Process.getPrivateComputeCoreUidForAppUid(uid),
-                            FIREWALL_RULE_DEFAULT);
-                } catch (IllegalStateException e) {
-                    Log.wtf(TAG, "problem resetting firewall uid rules for PCC uid of " + uid, e);
-                } catch (RemoteException e) {
-                    // ignored; service lives in system_server
-                }
+            // The package is gone by now, so its PCC uid can't be looked up; it is a fixed
+            // offset from the app uid, and only its restricted mode rule was ever set.
+            try {
+                mNetworkManager.setFirewallUidRule(FIREWALL_CHAIN_RESTRICTED,
+                        Process.getPrivateComputeCoreUidForAppUid(uid),
+                        FIREWALL_RULE_DEFAULT);
+            } catch (IllegalStateException e) {
+                Log.wtf(TAG, "problem resetting firewall uid rules for PCC uid of " + uid, e);
+            } catch (RemoteException e) {
+                // ignored; service lives in system_server
             }
         }
     }

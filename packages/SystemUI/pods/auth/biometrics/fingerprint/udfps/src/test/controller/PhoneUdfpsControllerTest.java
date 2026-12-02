@@ -63,6 +63,7 @@ import com.android.keyguard.KeyguardUpdateMonitor;
 import com.android.systemui.Flags;
 import com.android.systemui.SysuiTestCase;
 import com.android.systemui.animation.ActivityTransitionAnimator;
+import com.android.systemui.biometrics.AuthController;
 import com.android.systemui.biometrics.UdfpsDisplayMode;
 import com.android.systemui.biometrics.UdfpsHapticsSimulator;
 import com.android.systemui.biometrics.UdfpsShell;
@@ -74,6 +75,7 @@ import com.android.systemui.biometrics.ui.viewmodel.DefaultUdfpsTouchOverlayView
 import com.android.systemui.biometrics.ui.viewmodel.DeviceEntryUdfpsTouchOverlayViewModel;
 import com.android.systemui.biometrics.ui.viewmodel.PromptUdfpsTouchOverlayViewModel;
 import com.android.systemui.bouncer.domain.interactor.AlternateBouncerInteractor;
+import com.android.systemui.brightness.domain.interactor.BrightnessMirrorShowingInteractor;
 import com.android.systemui.bouncer.domain.interactor.PrimaryBouncerInteractor;
 import com.android.systemui.camera.CameraGestureHelper;
 import com.android.systemui.deviceentry.domain.interactor.DeviceEntryFaceAuthInteractor;
@@ -295,12 +297,14 @@ public class PhoneUdfpsControllerTest extends SysuiTestCase {
                         mPromptUdfpsTouchOverlayViewModel,
                         mUdfpsOverlayInteractor,
                         mPowerInteractor,
+                        mock(BrightnessMirrorShowingInteractor.class),
                         mock(CoroutineScope.class),
                         UserActivityNotifierKosmosKt.getUserActivityNotifier(mKosmos),
                         mWakefulnessLifecycle,
                         mock(MSDLPlayer.class),
                         () -> mLegacySceneInteractor,
-                        mUdfpsUiHandler);
+                        mUdfpsUiHandler,
+                        mock(AuthController.class));
         verify(mFingerprintManager).setUdfpsOverlayController(mOverlayCaptor.capture());
         mOverlayController = mOverlayCaptor.getValue();
         verify(mScreenLifecycle).addObserver(mScreenObserverCaptor.capture());

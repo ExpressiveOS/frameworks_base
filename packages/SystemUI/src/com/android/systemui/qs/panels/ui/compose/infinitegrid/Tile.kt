@@ -248,9 +248,6 @@ fun ContentScope.Tile(
         val surfaceRevealModifier: Modifier
         val contentRevealModifier: Modifier
         if (enableRevealEffect) {
-            val marginBottom =
-                with(LocalDensity.current) { QuickSettingsShade.Dimensions.VerticalPadding.toPx() }
-
             val animatedCornerRadius by
                 animateDpAsState(
                     targetValue = TileDefaults.tileRadius(uiState),

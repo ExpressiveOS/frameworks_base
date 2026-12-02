@@ -542,7 +542,7 @@ public class PhoneUdfpsController implements UdfpsController {
          * Debug to run setIgnoreDisplayTouches
          */
         public void debugSetIgnoreDisplayTouches(boolean ignoreTouch) {
-            if (UdfpsController.this.mFingerprintManager == null || mSensorProps == null) {
+            if (PhoneUdfpsController.this.mFingerprintManager == null || mSensorProps == null) {
                 return;
             }
             final long requestId = (mOverlay != null) ? mOverlay.getRequestId() : 0L;
@@ -1495,6 +1495,7 @@ public class PhoneUdfpsController implements UdfpsController {
         cancelAodSendFingerUpAction();
     }
 
+    @Override
     public boolean isAnimationEnabled() {
         return mUdfpsAnimation != null && mUdfpsAnimation.isAnimationEnabled();
     }

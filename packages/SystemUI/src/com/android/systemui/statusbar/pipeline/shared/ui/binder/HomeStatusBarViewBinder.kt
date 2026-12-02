@@ -54,8 +54,6 @@ import com.android.systemui.statusbar.pipeline.shared.ui.model.VisibilityModel
 import com.android.systemui.statusbar.pipeline.shared.ui.viewmodel.HomeStatusBarViewModel
 import com.android.systemui.utils.lifecycle.repeatOnLifecycle
 import com.android.systemui.statusbar.phone.LyricViewController
-import com.android.systemui.statusbar.pipeline.shared.ui.model.VisibilityModel
-import com.android.systemui.statusbar.pipeline.shared.ui.viewmodel.HomeStatusBarViewModel
 import com.android.systemui.statusbar.phone.ui.StatusBarIconController
 import com.android.systemui.statusbar.policy.Clock
 import javax.inject.Inject
@@ -360,22 +358,6 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
                         }
                     }
                 }
-                listener?.let { listener ->
-                    launch {
-                        viewModel.isTransitioningFromLockscreenToOccluded.collect {
-                            listener.onStatusBarVisibilityMaybeChanged()
-                        }
-                    }
-                }
-
-                listener?.let { listener ->
-                    launch {
-                        viewModel.transitionFromLockscreenToDreamStartedEvent.collect {
-                            listener.onTransitionFromLockscreenToDreamStarted()
-                        }
-                    }
-                }
-
                 val lightsOutView: View = view.requireViewById(R.id.notification_lights_out)
                 launch {
                     viewModel.areNotificationsLightsOut.collect { show ->
@@ -573,8 +555,6 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
                         userTracker?.removeCallback(userSwitchCallback)
                         context.contentResolver.unregisterContentObserver(lyricContentObserver)
                         lyricView.destroy()
-                    }
-                }
                     }
                 }
 

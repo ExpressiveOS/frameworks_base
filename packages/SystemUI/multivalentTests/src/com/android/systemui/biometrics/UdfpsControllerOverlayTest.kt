@@ -58,6 +58,7 @@ import com.android.systemui.keyguard.domain.interactor.keyguardTransitionInterac
 import com.android.systemui.keyguard.shared.model.KeyguardState
 import com.android.systemui.kosmos.testScope
 import com.android.systemui.power.data.repository.FakePowerRepository
+import com.android.systemui.brightness.domain.interactor.brightnessMirrorShowingInteractor
 import com.android.systemui.power.data.repository.fakePowerRepository
 import com.android.systemui.power.domain.interactor.PowerInteractor
 import com.android.systemui.power.domain.interactor.powerInteractor
@@ -173,6 +174,7 @@ class UdfpsControllerOverlayTest(flags: FlagsParameterization) : SysuiTestCase()
                 shadeInteractor,
                 udfpsOverlayInteractor,
                 powerInteractor,
+                kosmos.brightnessMirrorShowingInteractor,
                 testScope,
                 { sceneInteractor },
                 udfpsUiHandler,

@@ -78,6 +78,8 @@ object ShadeColors {
             } else {
                 panelColor(context, true)
             }
+        } else if (isBlackTheme(context)) {
+            shadePanelFallback(context)
         } else {
             panelColor(context, false)
         }

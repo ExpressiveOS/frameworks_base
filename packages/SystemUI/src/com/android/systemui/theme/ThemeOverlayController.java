@@ -177,8 +177,8 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
     private final WallpaperManager mWallpaperManager;
     private final ActivityManager mActivityManager;
     protected final SystemPropertiesHelper mSystemPropertiesHelper;
-            HeadlessSystemUserMode headlessSystemUserMode,
-            ConfigurationController configurationController
+    private final HeadlessSystemUserMode mHeadlessSystemUserMode;
+    private final ConfigurationController mConfigurationController;
     @VisibleForTesting
     protected ColorScheme mColorScheme;
     // If fabricated overlays were already created for the current theme.
@@ -557,8 +557,9 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
         mUiModeManagerProvider = uiModeManagerProvider;
         mActivityManager = activityManager;
         mSystemPropertiesHelper = systemPropertiesHelper;
-            HeadlessSystemUserMode headlessSystemUserMode,
-            ConfigurationController configurationController
+        mHeadlessSystemUserMode = headlessSystemUserMode;
+        mConfigurationController = configurationController;
+        mCurrentUser = mUserTracker.getUserId();
         dumpManager.registerDumpable(TAG, this);
 
         Flow<Boolean> isFinishedInAsleepStateFlow = mKeyguardTransitionInteractor

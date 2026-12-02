@@ -583,7 +583,7 @@ fun StatusBarRoot(
             modifier =
                 Modifier.onPlaced { statusBarPositionInRoot = it.positionInRoot() }
                     .thenIf(StatusBarEventForwardingModernization.isEnabled) {
-                        Modifier.pointerInput(Unit) {
+                        Modifier.pointerInput(statusBarScrollToTopGestureHandler) {
                             val isClickOnExpandedHeadline: (Offset) -> Boolean = { offset ->
                                 val uiBounds = headlineViewModel?.uiBounds ?: ComposeRect.Zero
                                 headlineViewModel?.format == HeadlineFormat.EXPANDED &&
@@ -599,27 +599,22 @@ fun StatusBarRoot(
 
                             if (Flags.scrollToTopFeature()) {
                                 detectTapGesturesStrict(
-                                    onTap = { statusBarViewModel.onStatusBarTap(it.x) },
+                                    onTap = {
+                                        val handler = statusBarScrollToTopGestureHandler
+                                        if (handler == null) {
+                                            statusBarViewModel.onStatusBarTap(it.x)
+                                        } else {
+                                            handler.handleComposeTap(
+                                                it.x,
+                                                it.y,
+                                                phoneStatusBarViewRef,
+                                            ) {
+                                                statusBarViewModel.onStatusBarTap(it.x)
+                                            }
+                                        }
+                                    },
                                     onLongPress = { offset ->
                                         if (!isClickOnExpandedHeadline(offset)) {
-                        Modifier.pointerInput(statusBarScrollToTopGestureHandler) {
-                                if (ViewFlags.scrollToTop()) {
-                                    detectTapGesturesStrict(
-                                        onTap = {
-                                            val handler = statusBarScrollToTopGestureHandler
-                                            if (handler == null) {
-                                                statusBarViewModel.onStatusBarTap(it.x)
-                                            } else {
-                                                handler.handleComposeTap(
-                                                    it.x,
-                                                    it.y,
-                                                    phoneStatusBarViewRef,
-                                                ) {
-                                                    statusBarViewModel.onStatusBarTap(it.x)
-                                                }
-                                            }
-                                        },
-                                        onLongPress = {
                                             statusBarViewModel.onStatusBarLongPressed()
                                         }
                                     },
@@ -936,107 +931,6 @@ private fun addStartSideComposable(
                     }
                 } else {
                     chips()
-                if (axDynamicBarChipViewModel != null) {
-                    val axEnabled by
-                        axDynamicBarChipViewModel.interactor.settings.isEnabled.collectAsState()
-                    val axChipState by axDynamicBarChipViewModel.chipState.collectAsState()
-                    LaunchedEffect(axEnabled, axChipState) {
-                        if (!axEnabled || axChipState == null) {
-                            statusBarScrollToTopGestureHandler?.updateAxDynamicBarChipBounds(null)
-                        }
-                    }
-                    DisposableEffect(statusBarScrollToTopGestureHandler) {
-                        onDispose {
-                            statusBarScrollToTopGestureHandler?.updateAxDynamicBarChipBounds(null)
-                        }
-                    }
-                    if (axEnabled) {
-                        AxDynamicBarChip(
-                            viewModel = axDynamicBarChipViewModel,
-                            modifier =
-                                Modifier.widthIn(max = chipsMaxWidth).onLayoutRectChanged {
-                                    relativeBounds ->
-                                    if (axChipState != null) {
-                                        val b = relativeBounds.boundsInScreen
-                                        statusBarScrollToTopGestureHandler
-                                            ?.updateAxDynamicBarChipBounds(
-                                                Rect(b.left, b.top, b.right, b.bottom)
-                                            )
-                                    } else {
-                                        statusBarScrollToTopGestureHandler
-                                            ?.updateAxDynamicBarChipBounds(null)
-                                    }
-                                },
-                        )
-                    }
-                }
-                val chipsVisibilityModel = statusBarViewModel.ongoingActivityChips
-                val hasVisibleOngoingChips =
-                    chipsVisibilityModel.areChipsAllowed &&
-                        chipsVisibilityModel.chips.active.any { !it.isHidden }
-                val currentHasVisibleOngoingChips by rememberUpdatedState(hasVisibleOngoingChips)
-                LaunchedEffect(hasVisibleOngoingChips) {
-                    if (!hasVisibleOngoingChips) {
-                        statusBarScrollToTopGestureHandler?.updateOngoingActivityChipsBounds(null)
-                    }
-                }
-                DisposableEffect(statusBarScrollToTopGestureHandler) {
-                    onDispose {
-                        statusBarScrollToTopGestureHandler?.updateOngoingActivityChipsBounds(null)
-                    }
-                }
-                if (chipsVisibilityModel.areChipsAllowed) {
-                    var chipRect by remember { mutableStateOf<Rect?>(null) }
-                    val overlapsIsland by remember {
-                        derivedStateOf {
-                            val chip = chipRect
-                            val island = islandBoundsState.value
-                            chip != null && !island.isEmpty && Rect.intersects(chip, island)
-                        }
-                    }
-                    val hideProgress by
-                        animateFloatAsState(
-                            targetValue = if (overlapsIsland) 1f else 0f,
-                            animationSpec = tween(durationMillis = 240),
-                            label = "chip_overlap_hide",
-                        )
-                    OngoingActivityChips(
-                        chips = chipsVisibilityModel.chips,
-                        iconViewStore = iconViewStore,
-                        onChipBoundsChanged = statusBarViewModel::onChipBoundsChanged,
-                        modifier =
-                            Modifier.sysUiResTagContainer()
-                                .widthIn(max = chipsMaxWidth)
-                                .graphicsLayer {
-                                    alpha = 1f - hideProgress
-                                    if (hideProgress > 0.01f) {
-                                        val radius = 6.dp.toPx() * hideProgress
-                                        renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
-                                    }
-                                }
-                                .onLayoutRectChanged { relativeBounds ->
-                                    if (currentHasVisibleOngoingChips) {
-                                        val b = relativeBounds.boundsInScreen
-                                        statusBarScrollToTopGestureHandler
-                                            ?.updateOngoingActivityChipsBounds(
-                                                Rect(b.left, b.top, b.right, b.bottom)
-                                            )
-                                    } else {
-                                        statusBarScrollToTopGestureHandler
-                                            ?.updateOngoingActivityChipsBounds(null)
-                                    }
-                                }
-                                .onGloballyPositioned { coordinates ->
-                                    val b = coordinates.boundsInWindow()
-                                    chipRect =
-                                        Rect(
-                                            b.left.toInt(),
-                                            b.top.toInt(),
-                                            b.right.toInt(),
-                                            b.bottom.toInt(),
-                                        )
-                                },
-                    )
                 }
             }
         }
@@ -1438,6 +1332,8 @@ private fun Modifier.animateHorizontalPlacement(
                 placeable.placeRelative(offsetX, 0)
             }
         }
+}
+
 private const val ICON_BLUR_DURATION_MS = 240L
 private const val ICON_BLUR_MAX_RADIUS_DP = 6f
 
