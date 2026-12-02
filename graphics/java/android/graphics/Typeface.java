@@ -1475,7 +1475,7 @@ public class Typeface {
         mCleaner.run();
     }
 
-    /** @hide */
+    @Hide
     public static Typeface getOverrideTypeface(@NonNull String familyName) {
         Typeface tf = FontController.getOverrideTypeface(familyName);
         return tf == null ? getSystemDefaultTypeface(familyName) : tf;
@@ -1485,15 +1485,14 @@ public class Typeface {
      * Returns the system typeface registered under the given name, or null if there is none.
      * Unlike {@link #getSystemDefaultTypeface(String)} this never substitutes
      * {@link #DEFAULT}, so a caller can tell a missing family from the default font.
-     *
-     * @hide
      */
+    @Hide
     @Nullable
     public static Typeface getSystemTypeface(@NonNull String familyName) {
         return sSystemFontMap.get(familyName);
     }
 
-    /** @hide */
+    @Hide
     public static Typeface getSystemDefaultTypeface(@NonNull String familyName) {
         Typeface tf = sSystemFontMap.get(familyName);
         if (familyName != null && familyName.startsWith(VARIABLE_FAMILY_PREFIX)) {
@@ -1510,9 +1509,8 @@ public class Typeface {
      * selected font, keeping their weights. The display, headline and title families follow
      * {@code headlineFamily}, and the body and label families follow {@code bodyFamily}.
      * Passing null for both uses the {@code variable-*} families as defined.
-     *
-     * @hide
      */
+    @Hide
     public static void setVariableFontFamilies(@Nullable String headlineFamily,
             @Nullable String bodyFamily) {
         sVariableHeadlineFamily = headlineFamily;
@@ -1773,7 +1771,7 @@ public class Typeface {
         systemFontMap.put(familyName, pending);
     }
 
-    /** @hide */
+    @Hide
     public static void changeFont() {
         synchronized (sDynamicCacheLock) {
             sDynamicTypefaceCache.evictAll();
@@ -1845,7 +1843,7 @@ public class Typeface {
         }
     }
 
-    /** @hide */
+    @Hide
     public static String getFontName() {
         return sFontName;
     }

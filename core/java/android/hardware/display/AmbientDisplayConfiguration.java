@@ -117,13 +117,13 @@ public class AmbientDisplayConfiguration {
                 && ambientDisplayAvailable();
     }
 
-    /** @hide */
+    @Hide
     public boolean pulseOnCustomDozeEventEnabled(int user) {
         return (Settings.System.getInt(mContext.getContentResolver(), Settings.System.DOZE_TRIGGER_DOUBLETAP, 0) != 0)
                 && pulseOnNotificationAvailable();
     }
 
-    /** @hide */
+    @Hide
     public boolean isAmbientTickerEnabled(int user) {
         return boolSettingDefaultOff(Settings.Secure.PULSE_ON_NEW_TRACKS, user);
     }
@@ -136,13 +136,13 @@ public class AmbientDisplayConfiguration {
                 && dozePickupSensorAvailable();
     }
 
-    /** @hide */
+    @Hide
     public boolean pickupGestureAmbient(int user) {
         return boolSettingDefaultOff(Settings.Secure.DOZE_PICK_UP_GESTURE_AMBIENT, user)
                 && pickupGestureEnabled(user);
     }
 
-    /** @hide */
+    @Hide
     public boolean pickupGestureVibrate(int user) {
         return boolSettingDefaultOff(Settings.Secure.DOZE_PICK_UP_GESTURE_VIBRATE, user)
                 && pickupGestureEnabled(user);
@@ -154,7 +154,7 @@ public class AmbientDisplayConfiguration {
         return mContext.getResources().getBoolean(R.bool.config_dozePulsePickup);
     }
 
-    /** @hide */
+    @Hide
     public boolean edgeLightEnabled(int user) {
         return Settings.System.getIntForUser(mContext.getContentResolver(),
             Settings.System.EDGE_LIGHT_ENABLED, 0, user) != 0;
@@ -168,7 +168,7 @@ public class AmbientDisplayConfiguration {
                 && tapSensorAvailable();
     }
 
-    /** @hide */
+    @Hide
     public boolean tapGestureVibrate(int user) {
         return boolSettingDefaultOff(Settings.Secure.DOZE_TAP_GESTURE_VIBRATE, user)
                 && tapGestureEnabled(user);
@@ -197,13 +197,13 @@ public class AmbientDisplayConfiguration {
         return !TextUtils.isEmpty(doubleTapSensorType());
     }
 
-    /** @hide */
+    @Hide
     public boolean tapGestureAmbient(int user) {
         return boolSettingDefaultOff(Settings.Secure.DOZE_TAP_GESTURE_AMBIENT, user)
                 && tapGestureEnabled(user);
     }
 
-    /** @hide */
+    @Hide
     public boolean doubleTapGestureVibrate(int user) {
         return boolSettingDefaultOff(Settings.Secure.DOZE_DOUBLE_TAP_GESTURE_VIBRATE, user)
                 && doubleTapGestureEnabled(user);
@@ -310,7 +310,7 @@ public class AmbientDisplayConfiguration {
         return alwaysOnEnabledSetting(user) || alwaysOnChargingEnabled(user);
     }
 
-    /** @hide */
+    @Hide
     public boolean alwaysOnEnabledSetting(int user) {
         final boolean alwaysOnEnabled = Settings.Secure.getIntForUser(
                 mContext.getContentResolver(), Settings.Secure.DOZE_ALWAYS_ON,
@@ -318,7 +318,7 @@ public class AmbientDisplayConfiguration {
         return alwaysOnEnabled && alwaysOnAvailable() && !accessibilityInversionEnabled(user);
     }
 
-    /** @hide */
+    @Hide
     public boolean alwaysOnChargingEnabledSetting(int user) {
         return Settings.Secure.getIntForUser(mContext.getContentResolver(),
             Settings.Secure.DOZE_ON_CHARGE, 0, user) == 1;

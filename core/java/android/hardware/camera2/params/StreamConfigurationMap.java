@@ -182,9 +182,8 @@ public final class StreamConfigurationMap {
      *        and thus needs a separate list of slow high-resolution output sizes
      * @throws NullPointerException if any of the arguments except highSpeedVideoConfigurations
      *         were {@code null} or any subelements were {@code null}
-     *
-     * @hide
      */
+    @Hide
     public StreamConfigurationMap(
             StreamConfiguration[] configurations,
             StreamConfigurationDuration[] minFrameDurations,
@@ -248,9 +247,8 @@ public final class StreamConfigurationMap {
      *        and thus needs a separate list of slow high-resolution output sizes
      * @throws NullPointerException if any of the arguments except highSpeedVideoConfigurations
      *         were {@code null} or any subelements were {@code null}
-     *
-     * @hide
      */
+    @Hide
     public StreamConfigurationMap(
             StreamConfiguration[] configurations,
             StreamConfigurationDuration[] minFrameDurations,
@@ -1496,13 +1494,14 @@ public final class StreamConfigurationMap {
      * <p>Any invalid/undefined formats will raise an exception, including implementation-defined.
      * </p>
      *
-     * <p>Note that {@code @hide} and deprecated formats will not pass this check.</p>
+     * <p>Note that {@code} and deprecated formats will not pass this check.</p>
      *
      * @param format image format
      * @return the format
      *
      * @throws IllegalArgumentException if the format was not user-defined
      */
+    @Hide
     static int checkArgumentFormat(int format) {
         if (!ImageFormat.isPublicFormat(format) && !PixelFormat.isPublicFormat(format)) {
             throw new IllegalArgumentException(String.format(

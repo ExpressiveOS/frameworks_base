@@ -2948,7 +2948,7 @@ public class SurfaceView extends View implements ViewRootImpl.SurfaceChangedCall
         return SurfaceView.class.getName();
     }
 
-    /** @hide */
+    @Hide
     public void setExcludeSnapshot(boolean exclude) {
     }
 }

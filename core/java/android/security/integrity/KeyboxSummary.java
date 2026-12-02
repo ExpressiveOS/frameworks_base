@@ -5,6 +5,7 @@
 
 package android.security.integrity;
 
+import android.annotation.Hide;
 import android.os.Parcel;
 import android.os.Parcelable;
 
@@ -13,9 +14,8 @@ import org.json.JSONObject;
 
 /**
  * Metadata-only summary of the installed keybox. Never carries private key material.
- *
- * @hide
  */
+@Hide
 public final class KeyboxSummary implements Parcelable {
     public final boolean present;
     public final String source;

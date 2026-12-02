@@ -442,9 +442,7 @@ public class FontManager {
     }
 
 
-    /**
-     * @hide
-     */
+    @Hide
     public void clearUpdates() {
         try {
             mIFontManager.clearUpdates();

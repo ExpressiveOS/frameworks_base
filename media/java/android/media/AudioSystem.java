@@ -2463,11 +2463,11 @@ public class AudioSystem
                 getDevicesForAttributes(attr, /* uid */ 0, true /* forVolume */)));
     }
 
-    /** @hide */
+    @Hide
     public static native int setAppVolume(@NonNull String packageName, float volume);
-    /** @hide */
+    @Hide
     public static native int setAppMute(@NonNull String packageName, boolean mute);
-    /** @hide */
+    @Hide
     public static native int listAppVolumes(ArrayList<AppVolume> volumes);
 
     /**

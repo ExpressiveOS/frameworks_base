@@ -445,9 +445,7 @@ public class TaskInfo {
     @Hide
     public boolean parentTaskHasNoContent = false;
 
-    /**
-     * @hide
-     */
+    @Hide
     public boolean isTopAppLocked;
 
     /**

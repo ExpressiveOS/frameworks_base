@@ -4592,8 +4592,8 @@ public class Intent implements Parcelable, Cloneable {
 
     /**
      * Broadcast Action: Display power state has changed.
-     * @hide
      */
+    @Hide
     public static final String ACTION_DISPLAY_STATE_CHANGED =
             "android.intent.action.DISPLAY_STATE_CHANGED";
 

@@ -2044,7 +2044,6 @@ public class Process {
 
     }
 
-    /** @hide */
     @SystemApi
     @SuppressLint("UnflaggedApi")
     public static boolean isMemoryTaggingSupported() {

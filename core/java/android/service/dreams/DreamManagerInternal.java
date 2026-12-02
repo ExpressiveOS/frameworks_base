@@ -16,6 +16,8 @@
 
 package android.service.dreams;
 
+import android.app.DreamManager.DreamStopReason;
+
 import android.annotation.Hide;
 import android.annotation.NonNull;
 import android.app.DreamManager;
@@ -54,7 +56,7 @@ public abstract class DreamManagerInternal {
      * to perform a proper exit transition.
      * @param reason The reason to stop dreaming, which is logged to help debugging.
      */
-    public abstract void stopDreamWithoutWaking(boolean immediate, String reason);
+    public abstract void stopDreamWithoutWaking(boolean immediate, @DreamStopReason int reason);
 
     /**
      * Called by the power manager to determine whether a dream is running.

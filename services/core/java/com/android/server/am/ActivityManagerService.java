@@ -10605,8 +10605,6 @@ public class ActivityManagerService extends IActivityManager.Stub
         int processClassEnum = processName.equals("system_server") ? ServerProtoEnums.SYSTEM_SERVER
                 : (r != null) ? r.getProcessClassEnum()
                         : ServerProtoEnums.ERROR_SOURCE_UNKNOWN;
-        int uid = (r != null) ? r.uid : -1;
-        int pid = (r != null) ? r.getPid() : -1;
         int installerUid = Process.INVALID_UID;
         boolean isInstalledByRegisteredAppStore = false;
         if (r != null && r.info != null && r.info.packageName != null

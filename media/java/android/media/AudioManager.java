@@ -1215,21 +1215,21 @@ public class AudioManager {
         }
     }
 
-    /** @hide */
+    @Hide
     @UnsupportedAppUsage
     @RequiresPermission(android.Manifest.permission.MODIFY_AUDIO_ROUTING)
     public int setAppVolume(String packageName, float volume) {
         return AudioSystem.setAppVolume(packageName, volume);
     }
 
-    /** @hide */
+    @Hide
     @UnsupportedAppUsage
     @RequiresPermission(android.Manifest.permission.MODIFY_AUDIO_ROUTING)
     public int setAppMute(String packageName, boolean mute) {
         return AudioSystem.setAppMute(packageName, mute);
     }
 
-    /** @hide */
+    @Hide
     @UnsupportedAppUsage
     @RequiresPermission(android.Manifest.permission.MODIFY_AUDIO_ROUTING)
     public ArrayList<AppVolume> listAppVolumes() {

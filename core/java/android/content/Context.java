@@ -6319,9 +6319,7 @@ public abstract class Context {
      */
     public static final String APP_OPS_SERVICE = "appops";
 
-    /**
-     * @hide
-     */
+    @Hide
     public static final String AX_SANDBOX_SERVICE = "ax_sandbox";
 
     /**
@@ -6691,9 +6689,7 @@ public abstract class Context {
     @Hide
     public static final String RESOURCES_SERVICE = "resources";
 
-    /**
-     * @hide
-     */
+    @Hide
     public static final String THEME_ENGINE_SERVICE = "theme_engine";
 
     /**
@@ -7050,10 +7046,10 @@ public abstract class Context {
      * Use with {@link #getSystemService} to retrieve a
      * {@link android.os.PocketManager} for accessing and listening to device pocket state.
      *
-     * @hide
      * @see #getSystemService
      * @see android.os.PocketManager
      */
+    @Hide
     public static final String POCKET_SERVICE = "pocket";
 
     /**
@@ -7367,10 +7363,10 @@ public abstract class Context {
      * Use with {@link #getSystemService(String)} to retrieve a
      * {@link org.expressiveos.display.RefreshRateManager} for managing display refresh rate.
      *
-     * @hide
      * @see #getSystemService
      * @see org.expressiveos.display.RefreshRateManager
      */
+    @Hide
     public static final String REFRESH_RATE_MANAGER_SERVICE = "refresh_rate_ext";
 
     /**

@@ -4192,7 +4192,7 @@ public final class PowerManagerService extends SystemService
         // Stop dream.
         if (isDreaming && mDreamManager != null) {
             mDreamManager.stopDreamWithoutWaking(/* immediate= */ false,
-                    "power manager request" /*reason*/);
+                    DREAM_STOP_REASON_POWER_MANAGER_REQUESTED);
         }
     }
 

@@ -3069,7 +3069,7 @@ public class PersonalContextManagerService extends SystemService
 
             if (Flags.surfaceBasedWorkflows()) {
                 startHintProcessingWorkflow(
-                        user.getIdentifier(),
+                        userId,
                         Process.myUid(),
                         SYSTEM_PACKAGE,
                         Set.of(new NotificationHint.Builder(event).build()),
@@ -3086,7 +3086,7 @@ public class PersonalContextManagerService extends SystemService
                     rendererTokens.add(renderer.mintRenderToken());
                 }
                 startLegacyRefinerWorkflow(
-                        user.getIdentifier(),
+                        userId,
                         Process.myUid(),
                         SYSTEM_PACKAGE,
                         Set.of(new NotificationHint.Builder(event).build()),

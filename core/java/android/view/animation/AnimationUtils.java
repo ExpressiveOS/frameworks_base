@@ -807,7 +807,7 @@ public class AnimationUtils {
         }
     }
 
-    /** @hide */
+    @Hide
     public final class ActivityAnimations {
 
         public static final boolean sPerfAnimEnabled = SystemProperties.getBoolean(
@@ -825,7 +825,7 @@ public class AnimationUtils {
 
         private ActivityAnimations() {}
 
-        /** @hide */
+        @Hide
         public static void preload(Context context) {
             sSpatialSpec = new SpringInterpolator(0.8f, 380f);
             sEffectsSpec = new SpringInterpolator(1.0f, 3800f);
@@ -898,32 +898,32 @@ public class AnimationUtils {
             }
         }
 
-        /** @hide */
+        @Hide
         public static Animation getOpenEnter(Context context) {
             sOpenEnter.setBackdropColor(loadBackdropColor(context));
             return sOpenEnter;
         }
 
-        /** @hide */
+        @Hide
         public static Animation getOpenExit(Context context) {
             sOpenExit.setBackdropColor(loadBackdropColor(context));
             return sOpenExit;
         }
 
-        /** @hide */
+        @Hide
         public static Animation getCloseEnter(Context context) {
             sCloseEnter.setBackdropColor(loadBackdropColor(context));
             return sCloseEnter;
         }
 
-        /** @hide */
+        @Hide
         public static Animation getCloseExit(Context context) {
             sCloseExit.setBackdropColor(loadBackdropColor(context));
             return sCloseExit;
         }
     }
 
-    /** @hide */
+    @Hide
     public static final class SpringInterpolator implements Interpolator {
         private final float mDampingRatio;
         private final float mOmega0;

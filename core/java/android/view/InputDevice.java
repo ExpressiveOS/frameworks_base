@@ -381,8 +381,8 @@ public final class InputDevice implements Parcelable {
      * The input source is a specific virtual event sent from navigation bar.
      *
      * @see com.android.systemui.navigationbar.buttons.KeyButtonView#sendEvent()
-     * @hide
      */
+    @Hide
     public static final int SOURCE_NAVIGATION_BAR = 0x06000000 | SOURCE_CLASS_BUTTON;
 
     /**

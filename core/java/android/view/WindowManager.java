@@ -189,7 +189,6 @@ public interface WindowManager extends ViewManager {
 
     /**
      * System action ID to show the Picture-in-Picture menu.
-     * @hide
      */
     @Hide
     int SYSTEM_ACTION_PIP = 1001;
@@ -846,8 +845,8 @@ public interface WindowManager extends ViewManager {
 
     /**
      * Invoke screenshot flow allowing the user to select a region.
-     * @hide
      */
+    @Hide
     int TAKE_SCREENSHOT_SELECTED_REGION = 2;
 
     /**

@@ -96,26 +96,26 @@ public class NetworkPolicyManager {
     @Hide
     public static final int POLICY_ALLOW_METERED_BACKGROUND = 0x4;
     /** Reject network usage on cellular network
-     * @hide
      */
+    @Hide
     public static final int POLICY_REJECT_CELLULAR = 0x10000;
     /** Reject network usage on virtual private network
-     * @hide
      */
+    @Hide
     public static final int POLICY_REJECT_VPN = 0x20000;
     /** Reject network usage on wifi network
-     * @hide
      */
+    @Hide
     public static final int POLICY_REJECT_WIFI = 0x8000;
     /** Reject network usage on all networks
-     * @hide
      */
+    @Hide
     public static final int POLICY_REJECT_ALL = 0x40000;
 
-    /** @hide */
+    @Hide
     public static final int POLICY_LOCKDOWN_VPN = POLICY_REJECT_WIFI | POLICY_REJECT_CELLULAR;
 
-    /** @hide */
+    @Hide
     public static final int POLICY_LOCKDOWN_VPN_MASK = POLICY_REJECT_WIFI | POLICY_REJECT_CELLULAR
             | POLICY_REJECT_VPN;
 
@@ -452,7 +452,6 @@ public class NetworkPolicyManager {
         }
     }
 
-    /** @hide */
     @SuppressLint("UnflaggedApi")
     @SystemApi(client = SystemApi.Client.MODULE_LIBRARIES)
     @RequiresPermission(NetworkStack.PERMISSION_MAINLINE_NETWORK_STACK)
@@ -1157,7 +1156,6 @@ public class NetworkPolicyManager {
         }
     }
 
-    /** @hide */
     @SuppressLint("UnflaggedApi")
     @SystemApi(client = SystemApi.Client.MODULE_LIBRARIES)
     @RequiresPermission(android.Manifest.permission.OBSERVE_NETWORK_POLICY)
@@ -1173,7 +1171,6 @@ public class NetworkPolicyManager {
         mAllowedTransportsCallbackMap.put(callback, callbackProxy);
     }
 
-    /** @hide */
     @SuppressLint("UnflaggedApi")
     @SystemApi(client = SystemApi.Client.MODULE_LIBRARIES)
     @RequiresPermission(android.Manifest.permission.OBSERVE_NETWORK_POLICY)
@@ -1188,17 +1185,15 @@ public class NetworkPolicyManager {
         unregisterListener(callbackProxy);
     }
 
-    /** @hide */
     @SuppressLint("UnflaggedApi")
     @SystemApi(client = SystemApi.Client.MODULE_LIBRARIES)
     public interface AllowedTransportsCallback {
-        /** @hide */
         @SystemApi(client = SystemApi.Client.MODULE_LIBRARIES)
         default void onUidsAllowedTransportsChanged(@NonNull int[] uids,
                 @NonNull long[] allowedTransports) {}
     }
 
-    /** @hide */
+    @Hide
     public static class AllowedTransportsCallbackProxy extends Listener {
         private final Executor mExecutor;
         private final AllowedTransportsCallback mCallback;

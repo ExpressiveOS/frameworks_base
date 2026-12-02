@@ -362,7 +362,8 @@ public class ServiceState implements Parcelable {
     private String mOperatorAlphaShortRaw;
     private boolean mIsDataRoamingFromRegistration;
     private boolean mIsIwlanPreferred;
-    /** Force LTE CA flag per SIM @hide */
+    /** Force LTE CA flag per SIM  */
+    @Hide
     private Boolean mForceLteCA = null;
 
     /**
@@ -2078,8 +2079,8 @@ public class ServiceState implements Parcelable {
      * This is used for per-SIM Force LTE_CA feature.
      * 
      * @param force true to force LTE CA, false otherwise
-     * @hide
      */
+    @Hide
     public void setForceLteCA(Boolean force) {
         mForceLteCA = force;
     }
@@ -2088,8 +2089,8 @@ public class ServiceState implements Parcelable {
      * Get Force LTE Carrier Aggregation setting for this ServiceState.
      * 
      * @return true if Force LTE CA is enabled for this SIM, false otherwise
-     * @hide
      */
+    @Hide
     public Boolean getForceLteCA() {
         return mForceLteCA;
     }

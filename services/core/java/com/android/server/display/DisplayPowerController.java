@@ -1056,7 +1056,7 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
                 Settings.System.SCREEN_OFF_ANIMATION,
                 SCREEN_OFF_FADE, UserHandle.USER_CURRENT);
 
-        mPowerState = mInjector.getDisplayPowerState(mBlanker, mScreenOffAnimation, mDisplayId, displayState);
+        mPowerState = mInjector.getDisplayPowerState(mBlanker, mScreenOffAnimation, mDisplayId, displayState, mContext);
 
         if (mColorFadeEnabled) {
             mColorFadeOffAnimator = ObjectAnimator.ofFloat(
@@ -3307,8 +3307,8 @@ final class DisplayPowerController implements AutomaticBrightnessController.Call
         }
 
         DisplayPowerState getDisplayPowerState(DisplayBlanker blanker, int screenOffAnimation,
-                int displayId, int displayState) {
-            return new DisplayPowerState(blanker, screenOffAnimation, displayId, displayState);
+                int displayId, int displayState, Context context) {
+            return new DisplayPowerState(blanker, screenOffAnimation, displayId, displayState, context);
         }
 
         DualRampAnimator<DisplayPowerState> getDualRampAnimator(DisplayPowerState dps,

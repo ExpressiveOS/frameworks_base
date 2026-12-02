@@ -1,5 +1,6 @@
 package android.security.trickystore;
 
+import android.annotation.Hide;
 import android.security.pif.PlayIntegritySpoofService;
 import android.util.Log;
 
@@ -30,9 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * @hide
- */
+@Hide
 public final class CertificateHacker {
     private static final String TAG = "CertificateHacker";
 

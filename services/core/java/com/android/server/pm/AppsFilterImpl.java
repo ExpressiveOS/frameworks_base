@@ -883,6 +883,8 @@ public final class AppsFilterImpl extends AppsFilterLocked implements Watchable,
             }
 
             final long currentTimeUs = SystemClock.currentTimeMicro();
+            final ArrayMap<String, AndroidPackage> packagesCache = new ArrayMap<>();
+            final UserInfo[][] usersRef = new UserInfo[1][];
             final Computer snapshot = (Computer) pmInternal.snapshot();
             final ArrayMap<String, ? extends PackageStateInternal> settings =
                     snapshot.getPackageStates();

@@ -19570,8 +19570,6 @@ public class DevicePolicyManager {
 
     /**
      * Service-specific error code used in implementation of {@code setPolicy} methods.
-     *
-     * @hide
      */
     @Hide
     public static final int ERROR_MTE_UNSUPPORTED = 1;
@@ -19942,13 +19940,13 @@ public class DevicePolicyManager {
 
     /**
      * Check if secure keyguard is required
-     * @hide
      */
+    @Hide
     public boolean requireSecureKeyguard() {
         return requireSecureKeyguard(UserHandle.myUserId());
     }
 
-    /** @hide */
+    @Hide
     public boolean requireSecureKeyguard(int userHandle) {
         if (mService != null) {
             try {

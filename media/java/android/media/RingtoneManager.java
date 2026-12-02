@@ -1067,9 +1067,8 @@ public class RingtoneManager {
      * @param slotId The slotId whose default sound should be returned.
      * @return A {@link Uri} pointing to the default sound for the sound type.
      * @see #setActualDefaultRingtoneUriBySlot(Context, int, Uri, int)
-     *
-     * @hide
      */
+    @Hide
     public static Uri getActualDefaultRingtoneUriBySlot(Context context, int type, int slotId) {
         String setting = getSettingForTypeBySlot(type, slotId);
         return getRingtoneUriForSetting(context, setting);
@@ -1139,9 +1138,8 @@ public class RingtoneManager {
      * @param ringtoneUri A {@link Uri} pointing to the default sound to set.
      * @param slotId The slotId whose default sound should be set.
      * @see #getActualDefaultRingtoneUriBySlot(Context, int, int)
-     *
-     * @hide
      */
+    @Hide
     public static void setActualDefaultRingtoneUriBySlot(Context context, int type,
                 Uri ringtoneUri, int slotId) {
         String setting = getSettingForTypeBySlot(type, slotId);
@@ -1321,7 +1319,7 @@ public class RingtoneManager {
         return getCacheForTypeBySlot(type, userId, SubscriptionManager.getDefaultVoicePhoneId());
     }
 
-    /** @hide */
+    @Hide
     public static Uri getCacheForTypeBySlot(int type, int userId, int slotId) {
         if ((type & TYPE_RINGTONE) != 0) {
             Uri ringtoneUri = slotId == 1
@@ -1435,9 +1433,8 @@ public class RingtoneManager {
      * @param type The ringtone type whose default should be returned.
      * @param slotId The slotId whose default should be returned.
      * @return The {@link Uri} of the default ringtone for the given type.
-     *
-     * @hide
      */
+    @Hide
     public static Uri getDefaultUriBySlot(int type, int slotId) {
         if ((type & TYPE_RINGTONE) != 0) {
             return slotId == 1

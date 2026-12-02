@@ -252,7 +252,7 @@ public class Resources {
         }
     }
 
-    /** @hide */
+    @Hide
     @Nullable
     public Drawable getIconPackOverride(
             @NonNull String packageName, @NonNull String className, int density) {
@@ -266,14 +266,14 @@ public class Resources {
         }
     }
 
-    /** @hide */
+    @Hide
     @Nullable
     public Drawable getIconPackOverride(
             @NonNull String packageName, @NonNull String className) {
         return getIconPackOverride(packageName, className, 0);
     }
 
-    /** @hide */
+    @Hide
     public boolean hasActiveIconPack() {
         try {
             ThemeEngine themeEngine = ThemeEngine.getInstance();
@@ -283,7 +283,7 @@ public class Resources {
         }
     }
 
-    /** @hide */
+    @Hide
     public String getIconPackPackage() {
         try {
             ThemeEngine themeEngine = ThemeEngine.getInstance();
@@ -1089,14 +1089,14 @@ public class Resources {
         return loadDrawableInternal(value, id, density, theme);
     }
 
-    /** @hide */
+    @Hide
     @NonNull
     public Drawable loadDrawableInternal(@NonNull TypedValue value, int id, int density,
             @Nullable Theme theme) throws NotFoundException {
         return mResourcesImpl.loadDrawable(this, value, id, density, theme);
     }
 
-    /** @hide */
+    @Hide
     @Nullable
     public Drawable getDrawableInternal(@DrawableRes int id) {
         final TypedValue value = obtainTempTypedValue();

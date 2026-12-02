@@ -490,12 +490,11 @@ public final class PowerManager {
     public static final int USER_ACTIVITY_FLAG_INDIRECT = 1 << 1;
 
     /**
-     * @hide
      * User activity flag: Certain hardware buttons are not supposed to
      * activate hardware button illumination.  This flag indicates a
      * button event from one of those buttons.
-     * @hide
      */
+    @Hide
     public static final int USER_ACTIVITY_FLAG_NO_BUTTON_LIGHTS = 1 << 2;
 
 
@@ -691,14 +690,14 @@ public final class PowerManager {
 
     /**
      * Brightness constraint type: minimum allowed value.
-     * @hide
      */
+    @Hide
     public static final int BRIGHTNESS_CONSTRAINT_TYPE_DEFAULT_BUTTON = 8;
 
     /**
      * Brightness constraint type: minimum allowed value.
-     * @hide
      */
+    @Hide
     public static final int BRIGHTNESS_CONSTRAINT_TYPE_DEFAULT_KEYBOARD = 9;
 
 
@@ -995,22 +994,22 @@ public final class PowerManager {
     /**
      * The value to pass as the 'reason' argument to reboot() to
      * reboot into bootloader mode
-     * @hide
      */
+    @Hide
     public static final String REBOOT_BOOTLOADER = "bootloader";
 
     /**
      * The value to pass as the 'reason' argument to reboot() to
      * reboot into download mode
-     * @hide
      */
+    @Hide
     public static final String REBOOT_DOWNLOAD = "download";
 
     /**
      * The value to pass as the 'reason' argument to reboot() to
      * reboot into fastboot mode
-     * @hide
      */
+    @Hide
     public static final String REBOOT_FASTBOOT = "fastboot";
 
     /**
@@ -1838,9 +1837,8 @@ public final class PowerManager {
      * proximity sensor.
      *
      * @see #wakeUp
-     *
-     * @hide
      */
+    @Hide
     public void wakeUpWithProximityCheck(long time, @WakeReason int reason, String details,
             int displayId) {
         try {
@@ -2278,8 +2276,8 @@ public final class PowerManager {
      *
      * @param reason code to pass to the kernel (e.g., "recovery", "bootloader", "download") to
      *               request special boot modes, or null.
-     * @hide
      */
+    @Hide
     public void rebootCustom(String reason) {
         try {
             mService.rebootCustom(false, reason, true);
@@ -3421,9 +3419,7 @@ public final class PowerManager {
         return ret;
     }
 
-    /**
-     * @hide
-     */
+    @Hide
     public void setKeyboardVisibility(boolean visible) {
         try {
             if (mService != null) {
