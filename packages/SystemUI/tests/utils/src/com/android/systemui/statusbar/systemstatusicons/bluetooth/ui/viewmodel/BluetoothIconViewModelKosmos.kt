@@ -20,13 +20,18 @@ import android.content.testableContext
 import com.android.systemui.kosmos.Kosmos
 import com.android.systemui.kosmos.testScope
 import com.android.systemui.lifecycle.activateIn
+import com.android.systemui.statusbar.policy.BluetoothController
 import com.android.systemui.statusbar.policy.bluetooth.domain.interactor.bluetoothConnectionStatusInteractor
+import com.android.systemui.tuner.tunerService
+import org.mockito.kotlin.mock
 
 val Kosmos.bluetoothIconViewModel: BluetoothIconViewModel by
     Kosmos.Fixture {
         BluetoothIconViewModel(
                 context = testableContext,
                 interactor = bluetoothConnectionStatusInteractor,
+                bluetoothController = mock<BluetoothController>(),
+                tunerService = tunerService,
             )
             .apply { activateIn(testScope) }
     }

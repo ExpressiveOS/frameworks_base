@@ -25,6 +25,7 @@ import android.content.pm.PackageManager.NameNotFoundException;
 import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.LayoutInflater;
@@ -34,8 +35,8 @@ import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.preference.Preference;
-import androidx.preference.PreferenceFragment;
-import androidx.preference.SwitchPreference;
+import androidx.preference.PreferenceFragmentCompat;
+import androidx.preference.SwitchPreferenceCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.recyclerview.widget.RecyclerView.ViewHolder;
@@ -55,7 +56,7 @@ import java.util.ArrayList;
 import java.util.Map;
 import java.util.function.Consumer;
 
-public class LockscreenFragment extends PreferenceFragment {
+public class LockscreenFragment extends PreferenceFragmentCompat {
 
     private static final String KEY_LEFT = "left";
     private static final String KEY_RIGHT = "right";
@@ -77,8 +78,8 @@ public class LockscreenFragment extends PreferenceFragment {
     @Override
     public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
         mTunerService = Dependency.get(TunerService.class);
-        mHandler = new Handler();
-        addPreferencesFromResource(R.xml.lockscreen_settings);
+        mHandler = new Handler(Looper.getMainLooper());
+        setPreferencesFromResource(R.xml.lockscreen_settings, rootKey);
         setupGroup(LOCKSCREEN_LEFT_BUTTON, LOCKSCREEN_LEFT_UNLOCK);
         setupGroup(LOCKSCREEN_RIGHT_BUTTON, LOCKSCREEN_RIGHT_UNLOCK);
     }
@@ -91,7 +92,7 @@ public class LockscreenFragment extends PreferenceFragment {
 
     private void setupGroup(String buttonSetting, String unlockKey) {
         Preference shortcut = findPreference(buttonSetting);
-        SwitchPreference unlock = (SwitchPreference) findPreference(unlockKey);
+        SwitchPreferenceCompat unlock = (SwitchPreferenceCompat) findPreference(unlockKey);
         addTunable((k, v) -> {
             boolean visible = !TextUtils.isEmpty(v);
             unlock.setVisible(visible);

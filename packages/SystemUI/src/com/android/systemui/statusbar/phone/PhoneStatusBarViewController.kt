@@ -17,6 +17,7 @@ package com.android.systemui.statusbar.phone
 
 import android.app.StatusBarManager.WINDOW_STATUS_BAR
 import android.content.res.Resources
+import android.provider.Settings
 import android.util.Log
 import android.view.Display.DEFAULT_DISPLAY
 import android.view.GestureDetector
@@ -42,11 +43,13 @@ import com.android.systemui.shade.domain.interactor.ShadeModeInteractor
 import com.android.systemui.statusbar.core.StatusBarEventForwardingModernization
 import com.android.systemui.statusbar.data.repository.StatusBarConfigurationController
 import com.android.systemui.statusbar.gesture.StatusBarLongPressGestureDetector
+import com.android.systemui.statusbar.gesture.StatusBarScrollToTopGestureHandler
 import com.android.systemui.statusbar.layout.StatusBarContentInsetsProvider
 import com.android.systemui.statusbar.policy.Clock
 import com.android.systemui.statusbar.policy.ConfigurationController
 import com.android.systemui.statusbar.window.StatusBarWindowControllerStore
 import com.android.systemui.statusbar.window.StatusBarWindowStateController
+import com.android.systemui.tuner.TunerService
 import com.android.systemui.unfold.UNFOLD_STATUS_BAR
 import com.android.systemui.unfold.util.ScopedUnfoldTransitionProgressProvider
 import com.android.systemui.user.ui.viewmodel.StatusBarUserChipViewModel
@@ -87,9 +90,13 @@ private constructor(
     private val shadeExpansionTargetDisplayInteractor: ShadeExpansionTargetDisplayInteractor,
     private val lazyShadeDisplaysRepository: Lazy<ShadeDisplaysRepository>,
     private val statusBarWindowControllerStore: StatusBarWindowControllerStore,
-) : ViewController<PhoneStatusBarView>(view) {
+    private val tunerService: TunerService,
+    private val statusBarScrollToTopGestureHandler: StatusBarScrollToTopGestureHandler,
+) : ViewController<PhoneStatusBarView>(view), TunerService.Tunable {
 
     private lateinit var clock: Clock
+    private lateinit var clockCenter: Clock
+    private lateinit var clockRight: Clock
     private lateinit var startSideContainer: View
     private var startSideHoverListenerDisposableHandle: DisposableHandle? = null
     private lateinit var endSideContainer: View
@@ -97,6 +104,10 @@ private constructor(
 
     private val shadeInvocationSplitRatio: Float =
         resources.getFloat(R.dimen.config_invocationGestureSplitRatio)
+
+    private var extraStartDp = 0
+    private var extraTopDp = 0
+    private var extraEndDp = 0
 
     // Creates a [View.OnTouchListener] that only handles mouse click events.
     private fun createMouseClickListener(onClick: () -> Unit): View.OnTouchListener =
@@ -183,6 +194,8 @@ private constructor(
 
     override fun onViewAttached() {
         clock = mView.requireViewById(R.id.clock)
+        clockCenter = mView.requireViewById(R.id.clock_center)
+        clockRight = mView.requireViewById(R.id.clock_right)
 
         addDarkReceivers()
 
@@ -202,6 +215,24 @@ private constructor(
         }
         progressProvider?.setReadyToHandleTransition(true)
         configurationController.addCallback(configurationListener)
+
+        tunerService.addTunable(this, STATUSBAR_EXTRA_PADDING_START)
+        tunerService.addTunable(this, STATUSBAR_EXTRA_PADDING_TOP)
+        tunerService.addTunable(this, STATUSBAR_EXTRA_PADDING_END)
+    }
+
+    override fun onTuningChanged(key: String?, newValue: String?) {
+        when (key) {
+            STATUSBAR_EXTRA_PADDING_START ->
+                extraStartDp = TunerService.parseInteger(newValue, 0)
+            STATUSBAR_EXTRA_PADDING_TOP ->
+                extraTopDp = TunerService.parseInteger(newValue, 0)
+            STATUSBAR_EXTRA_PADDING_END ->
+                extraEndDp = TunerService.parseInteger(newValue, 0)
+            else -> return
+        }
+
+        mView.setExtraStatusBarPaddingDp(extraStartDp, extraTopDp, extraEndDp)
     }
 
     private fun addCursorSupportToIconContainers() {
@@ -260,6 +291,8 @@ private constructor(
 
     @VisibleForTesting
     public override fun onViewDetached() {
+        statusBarScrollToTopGestureHandler.cancelCurrentGesture()
+        tunerService.removeTunable(this)
         removeDarkReceivers()
         startSideContainer.setOnHoverListener(null)
         endSideContainer.setOnHoverListener(null)
@@ -326,10 +359,14 @@ private constructor(
 
     private fun addDarkReceivers() {
         darkIconDispatcher.addDarkReceiver(clock)
+        darkIconDispatcher.addDarkReceiver(clockCenter)
+        darkIconDispatcher.addDarkReceiver(clockRight)
     }
 
     private fun removeDarkReceivers() {
         darkIconDispatcher.removeDarkReceiver(clock)
+        darkIconDispatcher.removeDarkReceiver(clockCenter)
+        darkIconDispatcher.removeDarkReceiver(clockRight)
     }
 
     @Deprecated(
@@ -345,6 +382,7 @@ private constructor(
         override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
             StatusBarEventForwardingModernization.assertInLegacyMode()
 
+            statusBarScrollToTopGestureHandler.onInterceptTouchEvent(event)
             if (event.action == MotionEvent.ACTION_DOWN) {
                 dispatchEventToShadeDisplayPolicy(event)
             }
@@ -408,6 +446,7 @@ private constructor(
             // If scene framework is enabled, route the touch to it and
             // ignore the rest of the gesture.
             if (SceneContainerFlag.isEnabled) {
+                statusBarScrollToTopGestureHandler.onTouchEvent(event, mView)
                 windowRootView.get().dispatchTouchEvent(event)
                 return true
             }
@@ -416,6 +455,8 @@ private constructor(
                 // If the view that would receive the touch is disabled, just have status
                 // bar eat the gesture.
                 if (!shadeViewController.isViewEnabled) {
+                    statusBarScrollToTopGestureHandler.onTouchEvent(event, mView)
+                    statusBarScrollToTopGestureHandler.cancelCurrentGesture()
                     shadeLogger.logMotionEvent(
                         event,
                         "onTouchForwardedFromStatusBar: panel view disabled",
@@ -424,11 +465,13 @@ private constructor(
                 }
                 if (panelExpansionInteractor.isFullyCollapsed && event.y < 1f) {
                     // b/235889526 Eat events on the top edge of the phone when collapsed
+                    statusBarScrollToTopGestureHandler.onTouchEvent(event, mView)
                     shadeLogger.logMotionEvent(event, "top edge touch ignored")
                     return true
                 }
             }
 
+            statusBarScrollToTopGestureHandler.onTouchEvent(event, mView)
             return shadeViewController.handleExternalTouch(event)
         }
 
@@ -445,6 +488,15 @@ private constructor(
             cachedEvents.forEach { it.recycle() }
             cachedEvents.clear()
         }
+    }
+
+    private companion object {
+        private const val STATUSBAR_EXTRA_PADDING_START =
+            "system:" + Settings.System.STATUSBAR_EXTRA_PADDING_START
+        private const val STATUSBAR_EXTRA_PADDING_TOP =
+            "system:" + Settings.System.STATUSBAR_EXTRA_PADDING_TOP
+        private const val STATUSBAR_EXTRA_PADDING_END =
+            "system:" + Settings.System.STATUSBAR_EXTRA_PADDING_END
     }
 
     class Factory
@@ -474,6 +526,9 @@ private constructor(
         private val shadeExpansionTargetDisplayInteractor: ShadeExpansionTargetDisplayInteractor,
         private val lazyShadeDisplaysRepository: Lazy<ShadeDisplaysRepository>,
         private val statusBarWindowControllerStore: StatusBarWindowControllerStore,
+        private val tunerService: TunerService,
+        @DisplayAware
+        private val statusBarScrollToTopGestureHandler: StatusBarScrollToTopGestureHandler,
     ) {
         fun create(view: PhoneStatusBarView): PhoneStatusBarViewController {
             return PhoneStatusBarViewController(
@@ -499,6 +554,8 @@ private constructor(
                 shadeExpansionTargetDisplayInteractor,
                 lazyShadeDisplaysRepository,
                 statusBarWindowControllerStore,
+                tunerService,
+                statusBarScrollToTopGestureHandler,
             )
         }
     }

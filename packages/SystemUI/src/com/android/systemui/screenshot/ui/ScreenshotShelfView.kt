@@ -20,18 +20,28 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Rect
 import android.graphics.Region
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.LayerDrawable
+import android.os.PowerManager
 import android.util.AttributeSet
 import android.view.GestureDetector
 import android.view.GestureDetector.SimpleOnGestureListener
 import android.view.MotionEvent
+import android.view.CrossWindowBlurListeners
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import com.android.internal.graphics.drawable.BackgroundBlurDrawable
+import java.util.function.Consumer
+import kotlin.math.min
 import android.view.WindowInsets
 import android.view.WindowManagerPolicyConstants.NAV_BAR_MODE_GESTURAL
 import android.view.accessibility.AccessibilityEvent
 import android.widget.FrameLayout
 import android.widget.ImageView
+import com.android.systemui.Flags
 import com.android.systemui.res.R
 import com.android.systemui.screenshot.FloatingWindowUtil
 
@@ -49,6 +59,10 @@ class ScreenshotShelfView(context: Context, attrs: AttributeSet? = null) :
     private lateinit var actionsContainerBackground: View
     private lateinit var actionsContainer: View
     private var currentWindowInsets: WindowInsets = WindowInsets(Rect())
+    private var shelfBlurDrawable: BackgroundBlurDrawable? = null
+    private var shelfShapeDrawable: GradientDrawable? = null
+    private var blurEnabledListener: Consumer<Boolean>? = null
+    private var actionsBgLayoutListener: View.OnLayoutChangeListener? = null
 
     // Prepare an internal `GestureDetector` to determine when we can initiate a touch-interception
     // session (with the client's provided `onTouchInterceptListener`). We delegate out to their
@@ -120,6 +134,98 @@ class ScreenshotShelfView(context: Context, attrs: AttributeSet? = null) :
             userInteractionCallback?.invoke()
             false
         })
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        applyFrostedShelfBlurIfSupported()
+    }
+
+    override fun onDetachedFromWindow() {
+        blurEnabledListener?.let { listener ->
+            if (CrossWindowBlurListeners.CROSS_WINDOW_BLUR_SUPPORTED) {
+                CrossWindowBlurListeners.getInstance().removeListener(listener)
+            }
+        }
+        blurEnabledListener = null
+        actionsBgLayoutListener?.let { actionsContainerBackground.removeOnLayoutChangeListener(it) }
+        actionsBgLayoutListener = null
+        super.onDetachedFromWindow()
+    }
+
+    private fun applyFrostedShelfBlurIfSupported() {
+        if (!Flags.blurOnMoreSurfaces() || !CrossWindowBlurListeners.CROSS_WINDOW_BLUR_SUPPORTED) {
+            return
+        }
+        val vri = viewRootImpl ?: return
+        if (shelfBlurDrawable == null || shelfShapeDrawable == null) {
+            val insetBg = actionsContainerBackground.background as? InsetDrawable ?: return
+            val shape = (insetBg.drawable?.mutate() as? GradientDrawable) ?: return
+            val blurDrawable =
+                runCatching { vri.createBackgroundBlurDrawable() }.getOrNull() ?: return
+            shelfBlurDrawable = blurDrawable
+            shelfShapeDrawable = shape
+            val insetPx =
+                resources.getDimensionPixelSize(R.dimen.overlay_action_container_minimum_edge_spacing)
+            actionsContainerBackground.background =
+                InsetDrawable(
+                    LayerDrawable(arrayOf<Drawable>(blurDrawable, shape)),
+                    insetPx,
+                    0,
+                    insetPx,
+                    0,
+                )
+        }
+        if (actionsBgLayoutListener == null) {
+            val layoutListener =
+                View.OnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                    updateShelfBlurCornerRadius(v.width, v.height)
+                }
+            actionsBgLayoutListener = layoutListener
+            actionsContainerBackground.addOnLayoutChangeListener(layoutListener)
+        }
+        updateShelfBlurCornerRadius(
+            actionsContainerBackground.width,
+            actionsContainerBackground.height,
+        )
+        val listener =
+            blurEnabledListener
+                ?: Consumer<Boolean> { enabled -> updateFrostedShelfBlurState(enabled) }.also {
+                    blurEnabledListener = it
+                    CrossWindowBlurListeners.getInstance().addListener(context.mainExecutor, it)
+                }
+        updateFrostedShelfBlurState(
+            CrossWindowBlurListeners.getInstance().isCrossWindowBlurEnabled()
+        )
+    }
+
+    private fun updateShelfBlurCornerRadius(width: Int, height: Int) {
+        val blurDrawable = shelfBlurDrawable ?: return
+        if (width > 0 && height > 0) {
+            blurDrawable.setCornerRadius(min(width, height) / 2f)
+        }
+    }
+
+    private fun updateFrostedShelfBlurState(isCrossWindowBlurEnabled: Boolean) {
+        val blurDrawable = shelfBlurDrawable ?: return
+        val shape = shelfShapeDrawable ?: return
+        val pm = context.getSystemService(PowerManager::class.java)
+        val effectiveBlur = isCrossWindowBlurEnabled && (pm?.isPowerSaveMode != true)
+        if (effectiveBlur) {
+            val blurRadiusPx =
+                resources.getDimensionPixelSize(R.dimen.volume_dialog_background_surface_blur_radius)
+            blurDrawable.setBlurRadius(blurRadiusPx)
+            updateShelfBlurCornerRadius(
+                actionsContainerBackground.width,
+                actionsContainerBackground.height,
+            )
+            shape.setColor(context.getColor(R.color.volume_dialog_view_background_blur))
+        } else {
+            blurDrawable.setBlurRadius(0)
+            shape.setColor(
+                context.getColor(com.android.internal.R.color.materialColorSurfaceContainerHigh)
+            )
+        }
     }
 
     fun getObservedRegion(): Region {

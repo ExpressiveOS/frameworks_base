@@ -127,6 +127,7 @@ public final class ColorDisplayService extends SystemService {
     private static final int MSG_APPLY_REDUCE_BRIGHT_COLORS = 6;
     private static final int MSG_USER_STOPPING = 7;
     private static final int MSG_APPLY_COLOR_FILTER = 8;
+    private static final int MSG_APPLY_UPDATE_DISPLAY_ENGINE = 9;
 
     /**
      * Return value if a setting has not been set.
@@ -181,6 +182,8 @@ public final class ColorDisplayService extends SystemService {
     private final ColorFilterTintController mColorFilterTintController =
             new ColorFilterTintController();
     private final ReduceBrightColorsTintController mReduceBrightColorsTintController;
+    private final DisplayEngineController mDisplayEngineController =
+            new DisplayEngineController();
 
     @VisibleForTesting
     final Handler mHandler;
@@ -337,8 +340,9 @@ public final class ColorDisplayService extends SystemService {
     }
 
     private boolean isColorInversionInSetupWizardEnabled() {
-        return getContext().getResources()
-               .getBoolean(R.bool.config_enableColorInversionInSetupWizard);
+        return isAccessibilityInversionAvailable()
+               && getContext().getResources()
+                      .getBoolean(R.bool.config_enableColorInversionInSetupWizard);
     }
 
     private boolean isColorDaltonizerInSetupWizardEnabled() {
@@ -504,6 +508,9 @@ public final class ColorDisplayService extends SystemService {
                                     mHandler.sendEmptyMessage(MSG_APPLY_COLOR_FILTER);
                                 }
                                 break;
+                            case Secure.DISPLAY_ENGINE_MODE:
+                                mHandler.sendEmptyMessage(MSG_APPLY_UPDATE_DISPLAY_ENGINE);
+                                break;
                         }
                     }
                 }
@@ -541,6 +548,8 @@ public final class ColorDisplayService extends SystemService {
                 false /* notifyForDescendants */, mContentObserver, mCurrentUser);
         cr.registerContentObserver(
                 Secure.getUriFor(Secure.ACCESSIBILITY_DISPLAY_DALTONIZER_SATURATION_LEVEL),
+                false /* notifyForDescendants */, mContentObserver, mCurrentUser);
+        cr.registerContentObserver(Secure.getUriFor(Secure.DISPLAY_ENGINE_MODE),
                 false /* notifyForDescendants */, mContentObserver, mCurrentUser);
 
         // Apply the accessibility settings first, since they override most other settings.
@@ -603,10 +612,14 @@ public final class ColorDisplayService extends SystemService {
         if (mGlobalSaturationTintController.isAvailable(getContext())) {
             mGlobalSaturationTintController.setUp(getContext(), dtm.needsLinearColorMatrix());
         }
+
+        if (mDisplayEngineController.isAvailable(getContext())) {
+            mHandler.sendEmptyMessage(MSG_APPLY_UPDATE_DISPLAY_ENGINE);
+        }
     }
 
     private void setUpColorInversionAccessibility() {
-        if (mColorInversionObserverRegistered) {
+        if (mColorInversionObserverRegistered || !isAccessibilityInversionAvailable()) {
             return;
         }
         final ContentResolver cr = getContext().getContentResolver();
@@ -791,6 +804,10 @@ public final class ColorDisplayService extends SystemService {
         if (mDisplayWhiteBalanceTintController.isAvailable(getContext())) {
             updateDisplayWhiteBalanceStatus();
         }
+
+        if (mDisplayEngineController.isAvailable(getContext())) {
+            mHandler.sendEmptyMessage(MSG_APPLY_UPDATE_DISPLAY_ENGINE);
+        }
     }
 
     private void onAccessibilityActivated() {
@@ -804,7 +821,8 @@ public final class ColorDisplayService extends SystemService {
     }
 
     private boolean isAccessibilityInversionEnabled() {
-        return Secure.getIntForUser(getContext().getContentResolver(),
+        return isAccessibilityInversionAvailable()
+            && Secure.getIntForUser(getContext().getContentResolver(),
             Secure.ACCESSIBILITY_DISPLAY_INVERSION_ENABLED,
             /* default= */ SETTINGS_DISABLED_VALUE,
             mCurrentUser) == SETTINGS_ENABLED_VALUE;
@@ -815,6 +833,11 @@ public final class ColorDisplayService extends SystemService {
             Secure.ACCESSIBILITY_COLOR_FILTER_ENABLED,
             /* default= */ SETTINGS_DISABLED_VALUE,
             mCurrentUser) == SETTINGS_ENABLED_VALUE;
+    }
+
+    private boolean isAccessibilityInversionAvailable() {
+        return getContext().getResources().getBoolean(
+                R.bool.config_displayInversionAvailable);
     }
 
     private boolean isAccessibilityEnabled() {
@@ -2065,6 +2088,10 @@ public final class ColorDisplayService extends SystemService {
                     break;
                 case MSG_APPLY_DISPLAY_WHITE_BALANCE:
                     applyTintByCct(mDisplayWhiteBalanceTintController, false);
+                    break;
+                case MSG_APPLY_UPDATE_DISPLAY_ENGINE:
+                    mDisplayEngineController.updateBalance(getContext(), mCurrentUser);
+                    applyTint(mDisplayEngineController, true);
                     break;
             }
         }

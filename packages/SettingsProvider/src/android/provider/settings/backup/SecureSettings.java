@@ -322,6 +322,7 @@ public class SecureSettings {
         Settings.Secure.ON_DEVICE_INTELLIGENCE_GATEWAY_SESSION_TIMEOUT_MS,
         Settings.Secure.ON_DEVICE_INTELLIGENCE_IDLE_TIMEOUT_MS,
         Settings.Secure.FIRST_ON_DEVICE_MODELS_DOWNLOADED_TIME,
+        Settings.Secure.TETHERING_ALLOW_VPN_UPSTREAMS,
         Settings.Secure.CONTENT_SAFETY_IDLE_TIMEOUT_MS,
         Settings.Secure.CONTENT_SAFETY_UNBIND_TIMEOUT_MS,
         Settings.Secure.CONTENT_SAFETY_SANDBOXED_UNBIND_TIMEOUT_MS,
@@ -373,5 +374,10 @@ public class SecureSettings {
         Settings.Secure.DESKTOP_EFFECTS_BLUR_LEVEL,
         Settings.Secure.DESKTOP_EFFECTS_CAMERA_FRAMING,
         Settings.Secure.LIGHT_ANIMATION_FAVORITE_MESSAGES_ENABLED,
+        // ExpressiveOS additions
+        Settings.Secure.DOZE_DOUBLE_TAP_GESTURE_VIBRATE,
+        Settings.Secure.DOZE_TAP_GESTURE_VIBRATE,
+        Settings.Secure.DOZE_PICK_UP_GESTURE_VIBRATE,
+        Settings.Secure.VPN_ENFORCE_DNS,
     };
 }

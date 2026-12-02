@@ -72,8 +72,11 @@ constructor(
     val locationAvailable
         get() = privacyConfig.locationAvailable
 
+    val mediaProjectionAvailable
+        get() = privacyConfig.mediaProjectionAvailable
+
     val allIndicatorsAvailable
-        get() = micCameraAvailable && locationAvailable && privacyConfig.mediaProjectionAvailable
+        get() = micCameraAvailable && locationAvailable && mediaProjectionAvailable
 
     private val notifyChanges = Runnable {
         val list = privacyList

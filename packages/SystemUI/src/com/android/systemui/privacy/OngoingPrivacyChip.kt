@@ -18,6 +18,8 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.drawable.GradientDrawable
+import android.os.UserHandle
+import android.provider.Settings
 import android.util.AttributeSet
 import android.view.ViewGroup
 import android.widget.ImageView
@@ -46,18 +48,23 @@ constructor(
     override val launchableContentView
         get() = iconsContainer
 
+    private val locationIndicatorsEnabled
+        get() = Settings.Secure.getIntForUser(context.contentResolver,
+            Settings.Secure.ENABLE_LOCATION_PRIVACY_INDICATOR, 1,
+            UserHandle.USER_CURRENT) == 1
+
     override var privacyList = emptyList<PrivacyItem>()
         set(value) {
             field = value
             updateView(PrivacyChipBuilder(context, field))
-            if (PrivacyConfig.isLocationIndicatorEnabled(context)) {
+            if (locationIndicatorsEnabled) {
                 updateResources()
             }
         }
 
     private val locationOnly: Boolean
         private get() =
-            if (PrivacyConfig.isLocationIndicatorEnabled(context)) {
+            if (locationIndicatorsEnabled) {
                 PrivacyConfig.Companion.privacyItemsAreLocationOnly(privacyList)
             } else {
                 false
@@ -140,7 +147,7 @@ constructor(
         iconsContainer.setPaddingRelative(padding, 0, padding, 0)
         iconsContainer.minimumWidth =
             context.resources.getDimensionPixelSize(R.dimen.ongoing_appops_chip_min_width)
-        if (PrivacyConfig.isLocationIndicatorEnabled(context)) {
+        if (locationIndicatorsEnabled) {
             if (chipDrawable == null) {
                 chipDrawable =
                     context.getDrawable(R.drawable.statusbar_privacy_chip_bg)?.mutate()

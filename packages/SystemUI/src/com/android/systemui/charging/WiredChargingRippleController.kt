@@ -16,15 +16,23 @@
 
 package com.android.systemui.charging
 
+import android.animation.AnimatorSet
+import android.animation.ObjectAnimator
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemProperties
+import android.view.Gravity
 import android.view.Surface
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.TextView
+import com.android.internal.annotations.VisibleForTesting
 import com.android.internal.logging.UiEvent
 import com.android.internal.logging.UiEventLogger
 import com.android.settingslib.Utils
@@ -67,6 +75,7 @@ constructor(
     private val rippleViewProvider: RippleViewProvider,
 ) {
     private var pluggedIn: Boolean = false
+    private var batteryLevel: Int = 0
     private val rippleEnabled: Boolean =
         featureFlags.isEnabled(Flags.CHARGING_RIPPLE) &&
             !SystemProperties.getBoolean("persist.debug.suppress-charging-ripple", false)
@@ -96,6 +105,10 @@ constructor(
         assertOnChargingRippleUiThread()
         rippleViewProvider.get()
     }
+    @VisibleForTesting
+    var axRippleView: AXRippleView = AXRippleView(context, attrs = null)
+    @VisibleForTesting
+    var axChargingCircleView: AXChargingCircleView = AXChargingCircleView(context, attrs = null)
 
     init {
         pluggedIn = batteryController.isPluggedIn
@@ -136,6 +149,7 @@ constructor(
                         return
                     }
 
+                    batteryLevel = level
                     if (!pluggedIn && nowPluggedIn) {
                         startRippleWithDebounce()
                     }
@@ -189,6 +203,15 @@ constructor(
     @ChargingRippleUiThread
     fun startRipple() {
         assertOnChargingRippleUiThread()
+        if (context.resources.getBoolean(R.bool.config_useCustomChargingAnim)) {
+            startCustomRipple()
+        } else {
+            startAospRipple()
+        }
+    }
+
+    @ChargingRippleUiThread
+    private fun startAospRipple() {
         if (rippleView.rippleInProgress() || rippleView.parent != null) {
             // Skip if ripple is still playing, or not playing but already added the parent
             // (which might happen just before the animation starts or right after
@@ -196,19 +219,151 @@ constructor(
             return
         }
         windowLayoutParams.packageName = context.opPackageName
-        rippleView.addOnAttachStateChangeListener(
-            object : View.OnAttachStateChangeListener {
+
+        val container = FrameLayout(context)
+        container.addView(rippleView, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+
+        val density = context.resources.displayMetrics.density
+        val padH = (28 * density).toInt()
+        val padV = (12 * density).toInt()
+        val pillBg = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            cornerRadius = 999f * density
+            setColor(0xA6000000.toInt())
+        }
+        val percentText = TextView(context).apply {
+            text = "$batteryLevel%"
+            textSize = 48f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            setShadowLayer(8f, 0f, 2f, 0xCC000000.toInt())
+            background = pillBg
+            setPadding(padH, padV, padH, padV)
+            gravity = Gravity.CENTER
+            alpha = 0f
+        }
+        container.addView(percentText, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT
+        ).apply { gravity = Gravity.CENTER })
+
+        container.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
                 override fun onViewDetachedFromWindow(view: View) {}
 
                 override fun onViewAttachedToWindow(view: View) {
                     layoutRipple()
-                    rippleView.startRipple(Runnable { windowManager.removeView(rippleView) })
-                    uiEventLogger.log(WiredChargingRippleEvent.CHARGING_RIPPLE_PLAYED)
-                    rippleView.removeOnAttachStateChangeListener(this)
+                    var cleanupInvoked = false
+                    rippleView.startRipple(Runnable {
+                        if (cleanupInvoked) {
+                            return@Runnable
+                        }
+                        cleanupInvoked = true
+                        removeRippleContainer(container)
+                    })
+                val fadeIn = ObjectAnimator.ofFloat(percentText, "alpha", 0f, 1f).apply {
+                    duration = 300
+                    startDelay = 100
+                }
+                val fadeOut = ObjectAnimator.ofFloat(percentText, "alpha", 1f, 0f).apply {
+                    duration = 400
+                    startDelay = 900
+                }
+                AnimatorSet().apply {
+                    playTogether(fadeIn, fadeOut)
+                    start()
+                }
+                container.removeOnAttachStateChangeListener(this)
+            }
+        })
+        windowManager.addView(container, windowLayoutParams)
+        uiEventLogger.log(WiredChargingRippleEvent.CHARGING_RIPPLE_PLAYED)
+    }
+
+    private fun startCustomRipple() {
+        val mode = context.resources.getInteger(R.integer.config_chargingAnimMode)
+        if (mode == CHARGING_ANIM_MODE_CIRCLE) {
+            startCircleAnimation()
+        } else {
+            startRippleAnimation()
+        }
+    }
+
+    private fun startRippleAnimation() {
+        if (axRippleView.rippleInProgress() || axRippleView.parent != null) {
+            // Skip if ripple is still playing, or not playing but already added the parent
+            // (which might happen just before the animation starts or right after
+            // the animation ends.)
+            return
+        }
+        axRippleView.preloadRes()
+        windowLayoutParams.packageName = context.opPackageName
+        axRippleView.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewDetachedFromWindow(view: View) {}
+
+            override fun onViewAttachedToWindow(view: View) {
+                var cleanupInvoked = false
+                axRippleView.startRipple(Runnable {
+                    if (cleanupInvoked) {
+                        return@Runnable
+                    }
+                    cleanupInvoked = true
+                    removeWindowViewIfAttached(axRippleView)
+                })
+                axRippleView.removeOnAttachStateChangeListener(this)
+            }
+        })
+        windowManager.addView(axRippleView, windowLayoutParams)
+        uiEventLogger.log(WiredChargingRippleEvent.CHARGING_RIPPLE_PLAYED)
+    }
+
+    private fun startCircleAnimation() {
+        if (axChargingCircleView.animationInProgress() || axChargingCircleView.parent != null) {
+            // Skip if animation is still playing, or not playing but already added the parent
+            // (which might happen just before the animation starts or right after
+            // the animation ends.)
+            return
+        }
+        axChargingCircleView.setBatteryLevel(batteryLevel)
+        axChargingCircleView.preloadRes()
+        windowLayoutParams.packageName = context.opPackageName
+        axChargingCircleView.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewDetachedFromWindow(view: View) {}
+
+            override fun onViewAttachedToWindow(view: View) {
+                var cleanupInvoked = false
+                axChargingCircleView.startAnimation(Runnable {
+                    if (cleanupInvoked) {
+                        return@Runnable
+                    }
+                    cleanupInvoked = true
+                    removeWindowViewIfAttached(axChargingCircleView)
+                })
+                axChargingCircleView.removeOnAttachStateChangeListener(this)
                 }
             }
         )
-        windowManager.addView(rippleView, windowLayoutParams)
+        windowManager.addView(axChargingCircleView, windowLayoutParams)
+        uiEventLogger.log(WiredChargingRippleEvent.CHARGING_RIPPLE_PLAYED)
+    }
+
+    companion object {
+        private const val CHARGING_ANIM_MODE_CIRCLE = 1
+    }
+
+    private fun removeRippleContainer(container: FrameLayout) {
+        if (rippleView.parent === container) {
+            container.removeView(rippleView)
+        }
+        removeWindowViewIfAttached(container)
+    }
+
+    private fun removeWindowViewIfAttached(view: View) {
+        if (view.isAttachedToWindow) {
+            windowManager.removeView(view)
+        }
     }
 
     private fun startRippleOnUiThread() {

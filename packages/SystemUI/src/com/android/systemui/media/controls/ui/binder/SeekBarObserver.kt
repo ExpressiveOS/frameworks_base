@@ -26,8 +26,10 @@ import com.android.app.tracing.TraceStateLogger
 import com.android.internal.annotations.VisibleForTesting
 import com.android.systemui.media.controls.ui.drawable.SquigglyProgress
 import com.android.systemui.media.controls.ui.view.MediaViewHolder
+import com.android.systemui.media.controls.ui.view.WaveformSeekBar
 import com.android.systemui.media.controls.ui.viewmodel.SeekBarViewModel
 import com.android.systemui.res.R
+import android.animation.ValueAnimator
 
 private const val TAG = "SeekBarObserver"
 
@@ -109,6 +111,10 @@ open class SeekBarObserver(private val holder: MediaViewHolder) :
             holder.seekBar.contentDescription = ""
             holder.scrubbingElapsedTimeView.text = ""
             holder.scrubbingTotalTimeView.text = ""
+            
+            val waveformSeekBar = holder.seekBar as? WaveformSeekBar
+            waveformSeekBar?.stopWaveAnimation()
+            
             return
         }
 
@@ -117,9 +123,18 @@ open class SeekBarObserver(private val holder: MediaViewHolder) :
 
         holder.seekBar.thumb.alpha = if (data.seekAvailable) 255 else 0
         holder.seekBar.isEnabled = data.seekAvailable
-        progressDrawable?.animate =
+        val shouldAnimate =
             data.playing && !data.scrubbing && animationEnabled && data.listening
+        progressDrawable?.animate = shouldAnimate
         progressDrawable?.transitionEnabled = !data.seekAvailable
+
+        val waveformSeekBar = holder.seekBar as? WaveformSeekBar
+        if (shouldAnimate && ValueAnimator.areAnimatorsEnabled()) {
+            waveformSeekBar?.startWaveAnimation()
+        } else {
+            waveformSeekBar?.stopWaveAnimation()
+        }
+
 
         if (holder.seekBar.maxHeight != seekBarEnabledMaxHeight) {
             holder.seekBar.maxHeight = seekBarEnabledMaxHeight

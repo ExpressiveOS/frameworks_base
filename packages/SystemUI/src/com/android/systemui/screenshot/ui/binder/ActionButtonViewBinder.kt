@@ -17,6 +17,7 @@
 package com.android.systemui.screenshot.ui.binder
 
 import android.graphics.drawable.Drawable
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.View.AccessibilityDelegate
 import android.view.accessibility.AccessibilityNodeInfo
@@ -63,7 +64,10 @@ class ActionButtonViewBinder @Inject constructor() {
 
         setMargins(iconView, textView, viewModel.appearance.label?.isNotEmpty() ?: false)
         if (viewModel.onClicked != null) {
-            view.setOnClickListener { viewModel.onClicked.invoke() }
+            view.setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                viewModel.onClicked.invoke()
+            }
         } else {
             view.setOnClickListener(null)
         }

@@ -19,11 +19,17 @@ package com.android.systemui.statusbar.phone.ui;
 import static com.android.systemui.statusbar.phone.StatusBarIconHolder.TYPE_BINDABLE;
 import static com.android.systemui.statusbar.phone.StatusBarIconHolder.TYPE_ICON;
 import static com.android.systemui.statusbar.phone.StatusBarIconHolder.TYPE_MOBILE_NEW;
+import static com.android.systemui.statusbar.phone.StatusBarIconHolder.TYPE_NETWORK_TRAFFIC;
 import static com.android.systemui.statusbar.phone.StatusBarIconHolder.TYPE_WIFI_NEW;
 
 import android.annotation.Nullable;
 import android.content.Context;
+import android.database.ContentObserver;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.UserHandle;
+import android.provider.Settings;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
@@ -36,7 +42,9 @@ import com.android.internal.statusbar.StatusBarIcon.Shape;
 import com.android.systemui.demomode.DemoModeCommandReceiver;
 
 import com.android.systemui.kairos.KairosNetwork;
+import com.android.systemui.res.R;
 import com.android.systemui.statusbar.BaseStatusBarFrameLayout;
+import com.android.systemui.statusbar.NetworkTraffic;
 import com.android.systemui.statusbar.StatusBarIconView;
 import com.android.systemui.statusbar.StatusIconDisplayable;
 import com.android.systemui.statusbar.connectivity.ui.MobileContextProvider;
@@ -102,6 +110,10 @@ public class IconManager implements DemoModeCommandReceiver {
 
     protected ArrayList<String> mBlockList = new ArrayList<>();
 
+    private boolean mNewIconStyle;
+    private boolean mShowNotificationCount;
+    private final ContentObserver mIconStyleObserver;
+
     public IconManager(
             ViewGroup group,
             StatusBarLocation location,
@@ -118,6 +130,36 @@ public class IconManager implements DemoModeCommandReceiver {
         mLocation = location;
         mKairosNetwork = kairosNetwork;
         mAppScope = appScope;
+
+        mNewIconStyle = StatusBarIconView.useColoredIcons(mContext);
+        mShowNotificationCount = StatusBarIconView.showNotificationCount(mContext);
+        mIconStyleObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
+            @Override
+            public void onChange(boolean selfChange) {
+                StatusBarIconView.reloadColoredIcons(mContext);
+                boolean newIconStyle = StatusBarIconView.useColoredIcons(mContext);
+                boolean showCount = StatusBarIconView.showNotificationCount(mContext);
+                if (newIconStyle != mNewIconStyle || showCount != mShowNotificationCount) {
+                    mNewIconStyle = newIconStyle;
+                    mShowNotificationCount = showCount;
+                    for (int i = 0; i < mGroup.getChildCount(); i++) {
+                        View child = mGroup.getChildAt(i);
+                        if (child instanceof StatusBarIconView) {
+                            StatusBarIconView sbiv = (StatusBarIconView) child;
+                            sbiv.setIconStyle(mNewIconStyle);
+                            sbiv.setShowCount(mShowNotificationCount);
+                            sbiv.updateIconForced();
+                        }
+                    }
+                }
+            }
+        };
+        mContext.getContentResolver().registerContentObserver(
+                Settings.System.getUriFor(Settings.System.STATUSBAR_COLORED_ICONS),
+                false, mIconStyleObserver, UserHandle.USER_ALL);
+        mContext.getContentResolver().registerContentObserver(
+                Settings.System.getUriFor(Settings.System.STATUSBAR_NOTIF_COUNT),
+                false, mIconStyleObserver, UserHandle.USER_ALL);
 
         reloadDimens();
 
@@ -177,6 +219,7 @@ public class IconManager implements DemoModeCommandReceiver {
             case TYPE_ICON -> addIcon(index, slot, blocked, holder.getIcon());
             case TYPE_WIFI_NEW -> addNewWifiIcon(index, slot);
             case TYPE_MOBILE_NEW -> addNewMobileIcon(index, slot, holder.getTag());
+            case TYPE_NETWORK_TRAFFIC -> addNetworkTraffic(index, slot);
             case TYPE_BINDABLE ->
                 // Safe cast, since only BindableIconHolders can set this tag on themselves
                     addBindableIcon((BindableIconHolder) holder, index);
@@ -187,6 +230,8 @@ public class IconManager implements DemoModeCommandReceiver {
     protected StatusBarIconView addIcon(int index, String slot, boolean blocked,
             StatusBarIcon icon) {
         StatusBarIconView view = onCreateStatusBarIconView(slot, blocked);
+        view.setIconStyle(mNewIconStyle);
+        view.setShowCount(mShowNotificationCount);
         view.set(icon);
         mGroup.addView(view, index, onCreateLayoutParams(icon.shape));
         return view;
@@ -241,6 +286,12 @@ public class IconManager implements DemoModeCommandReceiver {
         return view;
     }
 
+    private NetworkTraffic addNetworkTraffic(int index, String slot) {
+        NetworkTraffic view = onCreateNetworkTraffic(slot);
+        mGroup.addView(view, index, onCreateLayoutParams(Shape.WRAP_CONTENT));
+        return view;
+    }
+
     private StatusBarIconView onCreateStatusBarIconView(String slot, boolean blocked) {
         return new StatusBarIconView(mContext, slot, null, blocked);
     }
@@ -278,6 +329,11 @@ public class IconManager implements DemoModeCommandReceiver {
         }
     }
 
+    private NetworkTraffic onCreateNetworkTraffic(String slot) {
+        NetworkTraffic view = NetworkTraffic.fromContext(mContext, slot);
+        return view;
+    }
+
     protected LinearLayout.LayoutParams onCreateLayoutParams(Shape shape) {
         int width = shape == StatusBarIcon.Shape.FIXED_SPACE
                 ? mIconSize
@@ -287,6 +343,7 @@ public class IconManager implements DemoModeCommandReceiver {
     }
 
     protected void destroy() {
+        mContext.getContentResolver().unregisterContentObserver(mIconStyleObserver);
         mGroup.removeAllViews();
     }
 

@@ -23,6 +23,7 @@
     android:layout_width="match_parent"
     android:layout_height="@dimen/status_bar_header_height_keyguard"
     android:baselineAligned="false"
+    android:translationZ="10dp"
     >
 
     <LinearLayout
@@ -90,7 +91,13 @@
         android:layout_toEndOf="@id/keyguard_agent_icon_placeholder"
         android:layout_toStartOf="@id/system_icons_container"
         android:gravity="center_vertical"
-        android:ellipsize="marquee"
+        android:ellipsize="end"
+        android:marqueeRepeatLimit="marquee_forever"
+        android:requiresFadingEdge="horizontal"
+        android:fadingEdgeLength="12dp"
+        android:shadowColor="@color/keyguard_shadow_color"
+        android:shadowRadius="2"
+        android:shadowDy="1"
         android:textDirection="locale"
         android:textAppearance="@style/TextAppearance.StatusBar.Default"
         android:textColor="?attr/wallpaperTextColorSecondary"

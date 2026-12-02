@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ripple
+import com.android.settingslib.spa.framework.theme.settingsCardBackground
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
@@ -64,7 +65,7 @@ internal fun BaseLayout(
     paddingVertical: Dp = SettingsDimension.itemPaddingVertical,
     widget: @Composable () -> Unit = {},
 ) {
-    val surfaceBright = MaterialTheme.colorScheme.surfaceBright
+    val surfaceBright = MaterialTheme.colorScheme.settingsCardBackground
     val currentShape = LocalCategoryItemShape.current ?: SettingsShape.CornerExtraSmall2
     val activeIndication = if (enableFocusRingsReadOnly()) {
         ripple(

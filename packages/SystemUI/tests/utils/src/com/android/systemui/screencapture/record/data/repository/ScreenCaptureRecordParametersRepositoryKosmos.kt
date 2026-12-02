@@ -16,13 +16,17 @@
 
 package com.android.systemui.screencapture.record.data.repository
 
+import android.content.applicationContext
 import com.android.systemui.kosmos.Kosmos
 import com.android.systemui.screencapture.common.shared.model.ScreenCaptureUiParameters
 import com.android.systemui.screencapture.common.shared.model.screenCaptureUiParameters
+import com.android.systemui.settings.userTracker
 
 val Kosmos.screenCaptureRecordParametersRepository: ScreenCaptureRecordParametersRepository by
     Kosmos.Fixture {
         ScreenCaptureRecordParametersRepository(
-            screenCaptureUiParameters as ScreenCaptureUiParameters.Record
+            screenCaptureUiParameters as ScreenCaptureUiParameters.Record,
+            applicationContext,
+            userTracker,
         )
     }

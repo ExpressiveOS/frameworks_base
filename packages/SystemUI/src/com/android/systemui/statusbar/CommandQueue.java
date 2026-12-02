@@ -204,6 +204,7 @@ public class CommandQueue extends IStatusBar.Stub implements
     private static final int MSG_BIOMETRIC_ON_NEXT_TRANSLATION_OFFSET_UPDATED = 97 << MSG_SHIFT;
     private static final int MSG_GET_AGENT_STATE_SCREEN_LOCATION = 98 << MSG_SHIFT;
     private static final int MSG_NOTE_PCC_EGRESS_FROM_APP = 99 << MSG_SHIFT;
+    private static final int MSG_RESTART_SYSTEMUI = 100 << MSG_SHIFT;
 
     public static final int FLAG_EXCLUDE_NONE = 0;
     public static final int FLAG_EXCLUDE_SEARCH_PANEL = 1 << 0;
@@ -399,7 +400,7 @@ public class CommandQueue extends IStatusBar.Stub implements
         default void showPinningEscapeToast() { }
         default void handleShowGlobalActionsMenu() { }
         default void handleShowOrHideGlobalActionsMenu() { }
-        default void handleShowShutdownUi(boolean isReboot, String reason) { }
+        default void handleShowShutdownUi(boolean isReboot, String reason, boolean rebootCustom) { }
 
         default void showWirelessChargingAnimation(int batteryLevel) {  }
 
@@ -617,6 +618,8 @@ public class CommandQueue extends IStatusBar.Stub implements
 
         // IMPORTANT: For any new callbacks, add the callbacks to {@link CommandQueuePodCallback}
         // and NOT here. This will allow pods to listen to CommandQueue callbacks.
+
+        default void restartSystemUI() {}
     }
 
     @VisibleForTesting
@@ -1135,10 +1138,10 @@ public class CommandQueue extends IStatusBar.Stub implements
     }
 
     @Override
-    public void showShutdownUi(boolean isReboot, String reason) {
+    public void showShutdownUi(boolean isReboot, String reason, boolean rebootCustom) {
         synchronized (mLock) {
             mHandler.removeMessages(MSG_SHOW_SHUTDOWN_UI);
-            mHandler.obtainMessage(MSG_SHOW_SHUTDOWN_UI, isReboot ? 1 : 0, 0, reason)
+            mHandler.obtainMessage(MSG_SHOW_SHUTDOWN_UI, isReboot ? 1 : 0, rebootCustom ? 1 : 0, reason)
                     .sendToTarget();
         }
     }
@@ -1598,6 +1601,14 @@ public class CommandQueue extends IStatusBar.Stub implements
         }
     }
 
+    @Override
+    public void restartSystemUI() {
+        synchronized (mLock) {
+            mHandler.removeMessages(MSG_RESTART_SYSTEMUI);
+            mHandler.obtainMessage(MSG_RESTART_SYSTEMUI).sendToTarget();
+        }
+    }
+
     private final class H extends Handler {
         private H(Looper l) {
             super(l);
@@ -1824,7 +1835,8 @@ public class CommandQueue extends IStatusBar.Stub implements
                     break;
                 case MSG_SHOW_SHUTDOWN_UI:
                     for (Callbacks callback : mCallbacks) {
-                        callback.handleShowShutdownUi(msg.arg1 != 0, (String) msg.obj);
+                        callback.handleShowShutdownUi(msg.arg1 != 0, (String) msg.obj,
+                                msg.arg2 != 0);
                     }
                     break;
                 case MSG_SET_TOP_APP_HIDES_STATUS_BAR:
@@ -2144,6 +2156,11 @@ public class CommandQueue extends IStatusBar.Stub implements
                         cb.notePccAppEgress(appPackageName, egressUserId);
                     }
                     args.recycle();
+                    break;
+                case MSG_RESTART_SYSTEMUI:
+                    for (int i = 0; i < mCallbacks.size(); i++) {
+                        mCallbacks.get(i).restartSystemUI();
+                    }
                     break;
             }
         }

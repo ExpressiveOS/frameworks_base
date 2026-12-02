@@ -16,8 +16,10 @@
 
 package com.android.systemui.volume.dialog.ui.binder
 
+import android.animation.ValueAnimator
 import android.app.Dialog
 import android.content.Context
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -59,8 +61,10 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.scan
 
-private const val SPRING_STIFFNESS = 700f
-private const val SPRING_DAMPING_RATIO = 0.9f
+private const val SPRING_STIFFNESS_ENTER = 450f
+private const val SPRING_DAMPING_RATIO_ENTER = 0.75f
+private const val SPRING_STIFFNESS_EXIT = 600f
+private const val SPRING_DAMPING_RATIO_EXIT = SpringForce.DAMPING_RATIO_NO_BOUNCY
 
 private const val FRACTION_HIDE = 0f
 private const val FRACTION_SHOW = 1f
@@ -212,19 +216,32 @@ constructor(
         visibilityModel: Flow<VolumeDialogVisibilityModel>,
         shouldAnimateVisibility: Boolean,
     ) {
+        fun isPositionedLeft(): Boolean =
+            dialog.window?.let { window ->
+                val absGravity = Gravity.getAbsoluteGravity(
+                    window.attributes.gravity,
+                    view.layoutDirection
+                )
+                (absGravity and Gravity.HORIZONTAL_GRAVITY_MASK) == Gravity.LEFT
+            } ?: false
+
         if (shouldAnimateVisibility) {
-            view.applyAnimationProgress(FRACTION_HIDE)
+            view.applyAnimationProgress(FRACTION_HIDE, isPositionedLeft())
         }
         val animationValueHolder = FloatValueHolder(FRACTION_HIDE)
+        val enterSpring =
+            SpringForce()
+                .setStiffness(SPRING_STIFFNESS_ENTER)
+                .setDampingRatio(SPRING_DAMPING_RATIO_ENTER)
+        val exitSpring =
+            SpringForce()
+                .setStiffness(SPRING_STIFFNESS_EXIT)
+                .setDampingRatio(SPRING_DAMPING_RATIO_EXIT)
         val animation: SpringAnimation =
             SpringAnimation(animationValueHolder)
-                .setSpring(
-                    SpringForce()
-                        .setStiffness(SPRING_STIFFNESS)
-                        .setDampingRatio(SPRING_DAMPING_RATIO)
-                )
+                .setSpring(enterSpring)
                 .setMinimumVisibleChange(ANIMATION_MINIMUM_VISIBLE_CHANGE)
-                .addUpdateListener { _, value, _ -> view.applyAnimationProgress(value) }
+                .addUpdateListener { _, value, _ -> view.applyAnimationProgress(value, isPositionedLeft()) }
         var junkListener: DynamicAnimation.OnAnimationUpdateListener? = null
 
         visibilityModel
@@ -235,9 +252,16 @@ constructor(
                         tracer.traceVisibilityEnd(it)
                         if (shouldAnimateVisibility) {
                             junkListener?.let(animation::removeUpdateListener)
-                            junkListener =
-                                jankListenerFactory.show(view).also(animation::addUpdateListener)
-                            animation.suspendAnimate(FRACTION_SHOW)
+                            if (!ValueAnimator.areAnimatorsEnabled()) {
+                                animation.cancel()
+                                animationValueHolder.value = FRACTION_SHOW
+                                view.applyAnimationProgress(FRACTION_SHOW, isPositionedLeft())
+                            } else {
+                                animation.spring = enterSpring
+                                junkListener =
+                                    jankListenerFactory.show(view).also(animation::addUpdateListener)
+                                animation.suspendAnimate(FRACTION_SHOW)
+                            }
                         } else {
                             view.alpha = 1f
                             view.translationX = 0f
@@ -248,9 +272,16 @@ constructor(
                         tracer.traceVisibilityEnd(it)
                         if (shouldAnimateVisibility) {
                             junkListener?.let(animation::removeUpdateListener)
-                            junkListener =
-                                jankListenerFactory.dismiss(view).also(animation::addUpdateListener)
-                            animation.suspendAnimate(FRACTION_HIDE)
+                            if (!ValueAnimator.areAnimatorsEnabled()) {
+                                animation.cancel()
+                                animationValueHolder.value = FRACTION_HIDE
+                                view.applyAnimationProgress(FRACTION_HIDE, isPositionedLeft())
+                            } else {
+                                animation.spring = exitSpring
+                                junkListener =
+                                    jankListenerFactory.dismiss(view).also(animation::addUpdateListener)
+                                animation.suspendAnimate(FRACTION_HIDE)
+                            }
                         }
                         dialog.dismiss()
                     }
@@ -265,14 +296,22 @@ constructor(
 
     /**
      * @param fraction in range [0, 1]. 0 corresponds to the dialog being hidden and 1 - visible.
+     * @param isLeft whether the dialog is positioned on the left side of the screen.
      */
-    private fun View.applyAnimationProgress(fraction: Float) {
-        alpha = ceil(fraction)
-        translationX = lerp(width, 0, fraction).toFloat()
+    private fun View.applyAnimationProgress(fraction: Float, isLeft: Boolean) {
+        alpha = ceil(fraction.coerceIn(0f, 1f))
+
+        val startTranslationX = if (isLeft) {
+            -width.toFloat()
+        } else {
+            width.toFloat()
+        }
+
+        translationX = lerp(startTranslationX, 0f, fraction)
     }
 
     private suspend fun View.applyVerticalOffset(offsetPx: Float, shouldAnimate: Boolean) {
-        if (!shouldAnimate) {
+        if (!shouldAnimate || !ValueAnimator.areAnimatorsEnabled()) {
             translationY = offsetPx
             return
         }

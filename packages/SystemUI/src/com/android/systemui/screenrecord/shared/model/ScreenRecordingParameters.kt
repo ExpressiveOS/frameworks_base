@@ -34,6 +34,9 @@ constructor(
     val notificationId: Int? = null,
     val recordingStrings: RecordingServiceStrings? = null,
     val outputUri: Uri? = null,
+    val lowQuality: Boolean = false,
+    val longerDuration: Boolean = false,
+    val hevc: Boolean = false,
 ) : Parcelable {
 
     constructor(
@@ -56,6 +59,9 @@ constructor(
             RecordingServiceStrings::class.java,
         ),
         parcel.readParcelable(Uri::class.java.classLoader, Uri::class.java),
+        parcel.readBoolean(),
+        parcel.readBoolean(),
+        parcel.readBoolean(),
     )
 
     override fun describeContents(): Int = 0
@@ -75,6 +81,9 @@ constructor(
             }
             writeParcelable(recordingStrings, flags)
             writeParcelable(outputUri, flags)
+            writeBoolean(lowQuality)
+            writeBoolean(longerDuration)
+            writeBoolean(hevc)
         }
 
     companion object CREATOR : Parcelable.Creator<ScreenRecordingParameters> {

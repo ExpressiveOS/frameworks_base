@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.compose.theme.PlatformTheme
+import com.android.internal.widget.LockPatternUtils
 import com.android.internal.widget.LockPatternView
 import com.android.systemui.biometrics.domain.interactor.BiometricPromptView
 import com.android.systemui.biometrics.domain.model.BiometricOperationInfo
@@ -92,6 +93,10 @@ fun CredentialScreen(
     val viewModel = rememberViewModel("CredentialScreen") { viewModelFactory.create() }
     val credentialKind by
         viewModel.credentialKind.collectAsStateWithLifecycle(initialValue = CredentialKind.None)
+    val patternSize by
+        viewModel.patternSize.collectAsStateWithLifecycle(
+            initialValue = LockPatternUtils.PATTERN_SIZE_DEFAULT
+        )
     val currentView by
         viewModel.currentView.collectAsStateWithLifecycle(
             initialValue = BiometricPromptView.BIOMETRIC
@@ -167,8 +172,8 @@ fun CredentialScreen(
         viewModel.checkCredential(credential, header)
     }
 
-    val verifyPatternAction: suspend (List<LockPatternView.Cell>) -> ByteArray? = { pattern ->
-        viewModel.checkCredential(pattern, header)
+    val verifyPatternAction: suspend (List<LockPatternView.Cell>, Byte) -> ByteArray? = { pattern, patternSize ->
+        viewModel.checkCredential(pattern, patternSize, header)
     }
 
     val handleSuccess: (ByteArray) -> Unit = { attestation ->
@@ -204,6 +209,7 @@ fun CredentialScreen(
                                 error = errorMessage,
                                 isKeyboardConnected = isKeyboardConnected,
                                 focusRequester = focusRequester,
+                                userId = header.user.userIdForPasswordEntry,
                             )
                         }
 
@@ -223,9 +229,11 @@ fun CredentialScreen(
                                 onVerify = verifyPatternAction,
                                 onSuccess = { credential -> handleSuccess(credential) },
                                 onPatternCellAdded = viewModel::performPatternDotFeedback,
+                                patternSize = patternSize,
                                 stealthMode = stealthMode,
                                 isVisible = currentView == BiometricPromptView.CREDENTIAL,
                                 error = errorMessage,
+                                userId = header.user.userIdForPasswordEntry,
                             )
                         }
 

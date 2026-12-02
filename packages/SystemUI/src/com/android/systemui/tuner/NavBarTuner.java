@@ -34,6 +34,7 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.Icon;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.Looper;
 import android.text.SpannableStringBuilder;
 import android.text.style.ImageSpan;
 import android.util.Log;
@@ -44,7 +45,9 @@ import android.widget.EditText;
 import androidx.preference.ListPreference;
 import androidx.preference.Preference;
 import androidx.preference.Preference.OnPreferenceChangeListener;
+import androidx.preference.PreferenceFragmentCompat;
 
+import com.android.settingslib.Utils;
 import com.android.systemui.Dependency;
 import com.android.systemui.res.R;
 import com.android.systemui.tuner.TunerService.Tunable;
@@ -52,7 +55,7 @@ import com.android.systemui.tuner.TunerService.Tunable;
 import java.util.ArrayList;
 
 @Deprecated
-public class NavBarTuner extends TunerPreferenceFragment {
+public class NavBarTuner extends PreferenceFragmentCompat {
 
     private static final String LAYOUT = "layout";
     private static final String LEFT = "left";
@@ -76,19 +79,21 @@ public class NavBarTuner extends TunerPreferenceFragment {
 
     @Override
     public void onCreate(@Nullable Bundle savedInstanceState) {
-        mHandler = new Handler();
+        mHandler = new Handler(Looper.getMainLooper());
         super.onCreate(savedInstanceState);
     }
 
     @Override
     public void onActivityCreated(@Nullable Bundle savedInstanceState) {
         super.onActivityCreated(savedInstanceState);
-        getActivity().getActionBar().setDisplayHomeAsUpEnabled(true);
+        if (getActivity() != null && getActivity().getActionBar() != null) {
+            getActivity().getActionBar().setDisplayHomeAsUpEnabled(true);
+        }
     }
 
     @Override
     public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
-        addPreferencesFromResource(R.xml.nav_bar_tuner);
+        setPreferencesFromResource(R.xml.nav_bar_tuner, rootKey);
         bindLayout((ListPreference) findPreference(LAYOUT));
         bindButton(NAV_BAR_LEFT, NAVSPACE, LEFT);
         bindButton(NAV_BAR_RIGHT, MENU_IME_ROTATE, RIGHT);
@@ -97,6 +102,9 @@ public class NavBarTuner extends TunerPreferenceFragment {
     @Override
     public void onDestroy() {
         super.onDestroy();
+        if (mHandler != null) {
+            mHandler.removeCallbacksAndMessages(null);
+        }
         mTunables.forEach(t -> Dependency.get(TunerService.class).removeTunable(t));
     }
 
@@ -183,8 +191,8 @@ public class NavBarTuner extends TunerPreferenceFragment {
             int id = Integer.parseInt(icon.getValue().split("/")[1]);
             SpannableStringBuilder builder = new SpannableStringBuilder();
             Drawable d = Icon.createWithResource(pkg, id)
-                    .loadDrawable(getContext());
-            d.setTint(Color.BLACK);
+                    .loadDrawable(getContext()).mutate();
+            d.setTint(Utils.getColorAttrDefaultColor(getContext(), android.R.attr.textColorPrimary));
             d.setBounds(0, 0, size, size);
             ImageSpan span = new ImageSpan(d, ImageSpan.ALIGN_BASELINE);
             builder.append("  ", span, 0);
@@ -224,8 +232,8 @@ public class NavBarTuner extends TunerPreferenceFragment {
         for (int i = 0; i < ICONS.length; i++) {
             SpannableStringBuilder builder = new SpannableStringBuilder();
             Drawable d = Icon.createWithResource(getContext().getPackageName(), ICONS[i][0])
-                    .loadDrawable(getContext());
-            d.setTint(Color.BLACK);
+                    .loadDrawable(getContext()).mutate();
+            d.setTint(Utils.getColorAttrDefaultColor(getContext(), android.R.attr.textColorPrimary));
             d.setBounds(0, 0, size, size);
             ImageSpan span = new ImageSpan(d, ImageSpan.ALIGN_BASELINE);
             builder.append("  ", span, 0);

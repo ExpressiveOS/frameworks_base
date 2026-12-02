@@ -30,7 +30,10 @@ import androidx.lifecycle.Lifecycle
 import com.android.app.tracing.coroutines.launchTraced as launch
 import com.android.internal.graphics.drawable.BackgroundBlurDrawable
 import com.android.keyguard.logging.DeviceEntryIconLogger
+import com.android.systemui.Dependency
 import com.android.systemui.Flags
+import com.android.systemui.biometrics.UdfpsIconDrawable
+import com.android.systemui.common.ui.view.BackgroundBlurAlphaSync
 import com.android.systemui.common.ui.view.TouchHandlingView
 import com.android.systemui.keyguard.ui.view.DeviceEntryIconView
 import com.android.systemui.keyguard.ui.viewmodel.DeviceEntryBackgroundViewModel
@@ -41,6 +44,7 @@ import com.android.systemui.plugins.FalsingManager
 import com.android.systemui.res.R
 import com.android.systemui.shared.system.BlurUtils.isLockscreenBlurEnabled
 import com.android.systemui.statusbar.VibratorHelper
+import com.android.systemui.tuner.TunerService
 import com.android.systemui.util.kotlin.DisposableHandles
 import com.android.systemui.utils.lifecycle.repeatOnLifecycle
 import com.android.systemui.window.domain.interactor.WindowRootViewBlurInteractor
@@ -49,7 +53,45 @@ import com.google.android.msdl.domain.MSDLPlayer
 import kotlin.math.min
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import android.provider.Settings
+import com.android.internal.util.expressiveos.Utils
 import kotlinx.coroutines.DisposableHandle
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.shareIn
+
+/**
+ * Process-scoped repository sharing a single TunerService registration for [Settings.System.UDFPS_ICON]
+ * across DeviceEntryIconViewBinder and AlternateBouncerUdfpsViewBinder.
+ */
+internal object CustomUdfpsIconRepository {
+    private const val UDFPS_ICON: String = "system:" + Settings.System.UDFPS_ICON
+
+    @Volatile
+    private var sharedFlow: Flow<Boolean>? = null
+
+    fun shouldUseCustomUdfpsIcon(applicationScope: CoroutineScope): Flow<Boolean> {
+        return sharedFlow ?: synchronized(this) {
+            sharedFlow ?: callbackFlow {
+                val tunerService = Dependency.get(TunerService::class.java)
+                val callback = TunerService.Tunable { key, newValue ->
+                    if (key == UDFPS_ICON) {
+                        trySend(TunerService.parseIntegerSwitch(newValue, false))
+                    }
+                }
+                tunerService.addTunable(callback, UDFPS_ICON)
+                awaitClose { tunerService.removeTunable(callback) }
+            }.shareIn(
+                scope = applicationScope,
+                started = SharingStarted.WhileSubscribed(),
+                replay = 1,
+            ).also { sharedFlow = it }
+        }
+    }
+}
 
 object DeviceEntryIconViewBinder {
     private const val TAG = "DeviceEntryIconViewBinder"
@@ -78,6 +120,11 @@ object DeviceEntryIconViewBinder {
         overrideColor: Color? = null,
     ): DisposableHandle {
         val disposables = DisposableHandles()
+
+        val packageInstalled = Utils.isPackageInstalled(
+            view.context, "org.expressiveos.udfps.icons"
+        )
+
         val touchHandlingView = view.touchHandlingView
         val fgIconView = view.iconView
         val bgView = view.bgView
@@ -117,7 +164,7 @@ object DeviceEntryIconViewBinder {
                 if (height <= 0 || width <= 0) {
                     return@OnLayoutChangeListener
                 }
-                if (height == oldBottom - oldTop && width == oldLeft - oldRight) {
+                if (height == oldBottom - oldTop && width == oldRight - oldLeft) {
                     return@OnLayoutChangeListener
                 }
                 v?.background?.let {
@@ -131,12 +178,13 @@ object DeviceEntryIconViewBinder {
             view.repeatWhenAttached(mainImmediateDispatcher) {
                 repeatOnLifecycle(Lifecycle.State.CREATED) {
                     launch("$TAG#viewModel.useBackgroundProtection") {
-                        viewModel.useBackgroundProtection.collect { useBackgroundProtection ->
-                            if (useBackgroundProtection) {
-                                bgView.visibility = View.VISIBLE
-                            } else {
-                                bgView.visibility = View.GONE
-                            }
+                        combine(
+                            viewModel.useBackgroundProtection,
+                            CustomUdfpsIconRepository.shouldUseCustomUdfpsIcon(applicationScope),
+                        ) { useBackgroundProtection, useCustomIcon ->
+                            useBackgroundProtection && !(useCustomIcon && packageInstalled)
+                        }.collect { showBg ->
+                            bgView.visibility = if (showBg) View.VISIBLE else View.GONE
                         }
                     }
                     launch("$TAG#viewModel.burnInOffsets") {
@@ -247,6 +295,10 @@ object DeviceEntryIconViewBinder {
                     launch("$TAG#fpIconView.viewModel") {
                         fgViewModel.viewModel.collect { viewModel ->
                             logger.logUpdateDeviceEntryIconImageState(viewModel)
+                            fgIconView.setImageState(
+                                view.getIconState(viewModel.type, viewModel.useAodVariant),
+                                /* merge */ false,
+                            )
                             if (viewModel.type.contentDescriptionResId != -1) {
                                 fgIconView.contentDescription =
                                     fgIconView.resources.getString(
@@ -255,18 +307,16 @@ object DeviceEntryIconViewBinder {
                             }
                             fgIconView.imageTintList =
                                 ColorStateList.valueOf(overrideColor?.toArgb() ?: viewModel.tint)
-                            fgIconView.setPadding(
-                                viewModel.padding,
-                                viewModel.padding,
-                                viewModel.padding,
-                                viewModel.padding,
-                            )
-                            // Set image state at the end after updating other view state. This
-                            // method forces the ImageView to recompute the bounds of the drawable.
-                            fgIconView.setImageState(
-                                view.getIconState(viewModel.type, viewModel.useAodVariant),
-                                /* merge */ false,
-                            )
+                            if (fgIconView.drawable?.current !is UdfpsIconDrawable) {
+                                fgIconView.setPadding(
+                                    viewModel.padding,
+                                    viewModel.padding,
+                                    viewModel.padding,
+                                    viewModel.padding
+                                )
+                            } else {
+                                fgIconView.setPadding(0, 0, 0, 0)
+                            }
                             // Invalidate, just in case the padding changes just after icon changes
                             fgIconView.invalidate()
                         }
@@ -282,8 +332,19 @@ object DeviceEntryIconViewBinder {
                     }
 
                     launch("$TAG#bgViewModel.color") {
-                        bgViewModel.color.collect { color ->
-                            bgView.imageTintList = ColorStateList.valueOf(color)
+                        if (!packageInstalled) {
+                            bgViewModel.color.collect { color ->
+                                bgView.imageTintList = ColorStateList.valueOf(color)
+                            }
+                        } else {
+                            combine(
+                                bgViewModel.color,
+                                CustomUdfpsIconRepository.shouldUseCustomUdfpsIcon(applicationScope),
+                                ::Pair,
+                            ).collect { (color, useCustom) ->
+                                bgView.imageTintList =
+                                    if (!useCustom) ColorStateList.valueOf(color) else null
+                            }
                         }
                     }
 
@@ -303,8 +364,17 @@ object DeviceEntryIconViewBinder {
                                 setVisible(false, false)
                             }
                         bgView.addOnLayoutChangeListener(layoutChangeListener)
+                        // The blur region only knows the drawable's own alpha: follow the alpha
+                        // the icon is really drawn with (keyguard root fade on unlock, shade
+                        // drag) so the blur does not outlive the icon.
+                        val blurAlphaSync =
+                            BackgroundBlurAlphaSync(bgView) {
+                                    bgView.background as? BackgroundBlurDrawable
+                                }
+                                .start()
                         bgView.doOnDetach {
                             bgView.removeOnLayoutChangeListener(layoutChangeListener)
+                            blurAlphaSync.dispose()
                         }
 
                         launch("$TAG#windowRootViewBlurInteractor.isBlurCurrentlySupported") {

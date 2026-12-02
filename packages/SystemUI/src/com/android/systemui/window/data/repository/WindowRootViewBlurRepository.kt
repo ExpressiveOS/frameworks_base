@@ -17,7 +17,14 @@
 package com.android.systemui.window.data.repository
 
 import android.app.ActivityManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.database.ContentObserver
 import android.os.SystemProperties
+import android.os.UserHandle
+import android.provider.Settings
 import android.view.CrossWindowBlurListeners
 import com.android.systemui.common.coroutine.ChannelExt.trySendWithFailureLogging
 import com.android.systemui.dagger.SysUISingleton
@@ -33,6 +40,7 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 
 typealias BlurAppliedListener = Consumer<Int>
@@ -47,6 +55,12 @@ interface WindowRootViewBlurRepository {
 
     /** Is blur supported based on settings toggle and battery power saver mode. */
     val isBlurSupported: StateFlow<Boolean>
+
+    /** Whether notification row translucency is enabled via user setting. */
+    val isTranslucentSupported: StateFlow<Boolean>
+
+    /** Whether lockscreen notification translucency is enabled via user setting. */
+    val isLockscreenTranslucentSupported: StateFlow<Boolean>
 
     @Deprecated("Will be removed once DepthControllerCleanup flag is launched.")
     var blurAppliedListener: BlurAppliedListener?
@@ -77,6 +91,7 @@ constructor(
     crossWindowBlurListeners: CrossWindowBlurListeners,
     @Main private val executor: Executor,
     @Application private val scope: CoroutineScope,
+    @Application private val context: Context,
 ) : WindowRootViewBlurRepository {
 
     @Deprecated("Will be removed once DepthControllerCleanup flag is launched.")
@@ -107,7 +122,113 @@ constructor(
             } // stateIn because this is backed by a binder call.
             .stateIn(scope, SharingStarted.Eagerly, false)
 
+    private val isTranslucentSettingEnabled =
+        conflatedCallbackFlow {
+            val sendUpdate = {
+                trySendWithFailureLogging(
+                    isTranslucentEnabled(),
+                    TAG,
+                    "unable to send notificationRowTransparency state change",
+                )
+            }
+            val observer =
+                object : ContentObserver(null) {
+                    override fun onChange(selfChange: Boolean) = sendUpdate()
+                }
+            val userSwitchReceiver =
+                object : BroadcastReceiver() {
+                    override fun onReceive(context: Context, intent: Intent) = sendUpdate()
+                }
+            val resolver = context.contentResolver
+            resolver.registerContentObserver(
+                Settings.Secure.getUriFor(Settings.Secure.NOTIFICATION_ROW_TRANSPARENCY),
+                false,
+                observer,
+                UserHandle.USER_ALL,
+            )
+            context.registerReceiver(
+                userSwitchReceiver,
+                IntentFilter(Intent.ACTION_USER_SWITCHED),
+                Context.RECEIVER_NOT_EXPORTED,
+            )
+            sendUpdate()
+            awaitClose {
+                resolver.unregisterContentObserver(observer)
+                try {
+                    context.unregisterReceiver(userSwitchReceiver)
+                } catch (_: IllegalArgumentException) {}
+            }
+        }
+
+    private val isLockscreenTranslucentSettingEnabled =
+        conflatedCallbackFlow {
+            val sendUpdate = {
+                trySendWithFailureLogging(
+                    isLockscreenTranslucentEnabled(),
+                    TAG,
+                    "unable to send notificationRowTransparency lockscreen state change",
+                )
+            }
+            val observer =
+                object : ContentObserver(null) {
+                    override fun onChange(selfChange: Boolean) = sendUpdate()
+                }
+            val userSwitchReceiver =
+                object : BroadcastReceiver() {
+                    override fun onReceive(context: Context, intent: Intent) = sendUpdate()
+                }
+            val resolver = context.contentResolver
+            resolver.registerContentObserver(
+                Settings.Secure.getUriFor(
+                    Settings.Secure.NOTIFICATION_ROW_TRANSPARENCY_LOCKSCREEN,
+                ),
+                false,
+                observer,
+                UserHandle.USER_ALL,
+            )
+            context.registerReceiver(
+                userSwitchReceiver,
+                IntentFilter(Intent.ACTION_USER_SWITCHED),
+                Context.RECEIVER_NOT_EXPORTED,
+            )
+            sendUpdate()
+            awaitClose {
+                resolver.unregisterContentObserver(observer)
+                try {
+                    context.unregisterReceiver(userSwitchReceiver)
+                } catch (_: IllegalArgumentException) {}
+            }
+        }
+
+    override val isTranslucentSupported: StateFlow<Boolean> =
+        combine(isTranslucentSettingEnabled, isBlurSupported) { settingEnabled, blurSupported ->
+                settingEnabled && blurSupported
+            }
+            .stateIn(scope, SharingStarted.WhileSubscribed(), false)
+
+    override val isLockscreenTranslucentSupported: StateFlow<Boolean> =
+        combine(isLockscreenTranslucentSettingEnabled, isBlurSupported) {
+                settingEnabled,
+                blurSupported ->
+                settingEnabled && blurSupported
+            }
+            .stateIn(scope, SharingStarted.WhileSubscribed(), false)
+
     override var blurAppliedListener: BlurAppliedListener? = null
+
+    private fun isTranslucentEnabled(): Boolean =
+        Settings.Secure.getIntForUser(
+            context.contentResolver,
+            Settings.Secure.NOTIFICATION_ROW_TRANSPARENCY,
+            1,
+            UserHandle.USER_CURRENT,
+        ) == 1
+
+    private fun isLockscreenTranslucentEnabled(): Boolean =
+        Settings.Secure.getIntForUser(
+            context.contentResolver,
+            Settings.Secure.NOTIFICATION_ROW_TRANSPARENCY_LOCKSCREEN,
+            1, UserHandle.USER_CURRENT) == 1
 
     private fun isBlurAllowed(): Boolean {
         return ActivityManager.isHighEndGfx() && !isDisableBlurSysPropSet()

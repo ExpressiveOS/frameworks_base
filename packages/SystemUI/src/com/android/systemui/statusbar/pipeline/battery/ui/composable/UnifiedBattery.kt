@@ -31,10 +31,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Measurable
@@ -44,14 +46,23 @@ import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onLayoutRectChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.util.fastFirst
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastFirstOrNull
+import com.android.systemui.battery.ThemedBatteryBody
 import com.android.systemui.common.ui.compose.load
 import com.android.systemui.compose.modifiers.sysuiResTag
+import com.android.systemui.res.R
 import com.android.systemui.statusbar.phone.domain.interactor.IsAreaDark
+import com.android.systemui.statusbar.pipeline.battery.data.repository.BatteryRepository
 import com.android.systemui.statusbar.pipeline.battery.shared.BATTERY_FULL
 import com.android.systemui.statusbar.pipeline.battery.shared.ui.BatteryColors
 import com.android.systemui.statusbar.pipeline.battery.shared.ui.BatteryFrame
@@ -99,7 +110,9 @@ fun UnifiedBattery(
 
     BatteryLayout(
         attribution = viewModel.attribution,
+        iconStyleProvider = { viewModel.batteryIconStyle },
         levelProvider = { viewModel.level },
+        showLevelProvider = { viewModel.isBatteryPercentInsideIconSettingEnabled },
         isFullProvider = { viewModel.isFull },
         glyphsProvider = { viewModel.glyphList },
         colorsProvider = colorProvider,
@@ -117,7 +130,9 @@ fun UnifiedBattery(
 @Composable
 fun BatteryLayout(
     attribution: BatteryGlyph?,
+    iconStyleProvider: () -> Int,
     levelProvider: () -> Int?,
+    showLevelProvider: () -> Boolean,
     isFullProvider: () -> Boolean,
     glyphsProvider: () -> List<BatteryGlyph>,
     colorsProvider: () -> BatteryColors,
@@ -127,32 +142,59 @@ fun BatteryLayout(
 ) {
     Layout(
         content = {
-            BatteryBody(
-                pathSpec = BatteryFrame.bodyPathSpec,
-                levelProvider = levelProvider,
-                glyphsProvider = glyphsProvider,
-                isFullProvider = isFullProvider,
-                colorsProvider = colorsProvider,
-                modifier = Modifier.layoutId(BatteryMeasurePolicy.LayoutId.Frame),
-                contentDescription = contentDescription,
-                showProtection = showProtection,
-            )
-            if (attribution != null) {
-                BatteryAttribution(
+            val iconStyle = iconStyleProvider()
+
+            if (iconStyle == BatteryRepository.ICON_STYLE_THEMED) {
+                ThemedBatteryBody(
+                    levelProvider = levelProvider,
+                    colorsProvider = colorsProvider,
+                    showLevelProvider = showLevelProvider,
                     attr = attribution,
-                    colorsProvider = colorsProvider,
-                    modifier =
-                        Modifier.layoutId(
-                            BatteryMeasurePolicy.LayoutId.Attribution(wrapped = attribution)
-                        ),
+                    contentDescription = contentDescription,
                 )
+            } else if (
+                iconStyle == BatteryRepository.ICON_STYLE_CIRCLE ||
+                    iconStyle == BatteryRepository.ICON_STYLE_CIRCLE_DOTTED
+            ) {
+                CircleBatteryBody(
+                    attr = attribution,
+                    iconStyleProvider = iconStyleProvider,
+                    levelProvider = levelProvider,
+                    showLevelProvider = showLevelProvider,
+                    colorsProvider = colorsProvider,
+                    modifier = Modifier.layoutId(BatteryMeasurePolicy.LayoutId.FrameCircle),
+                    contentDescription = contentDescription,
+                )
+            } else if (iconStyle == BatteryRepository.ICON_STYLE_TEXT) {
+                // Empty on purpose
             } else {
-                BatteryCap(
-                    colorsProvider = colorsProvider,
-                    isFullProvider = isFullProvider,
+                BatteryBody(
+                    pathSpec = BatteryFrame.bodyPathSpec,
+                    levelProvider = levelProvider,
                     glyphsProvider = glyphsProvider,
-                    modifier = Modifier.layoutId(BatteryMeasurePolicy.LayoutId.Cap),
+                    isFullProvider = isFullProvider,
+                    colorsProvider = colorsProvider,
+                    modifier = Modifier.layoutId(BatteryMeasurePolicy.LayoutId.Frame),
+                    contentDescription = contentDescription,
+                    showProtection = showProtection,
                 )
+                if (attribution != null) {
+                    BatteryAttribution(
+                        attr = attribution,
+                        colorsProvider = colorsProvider,
+                        modifier =
+                            Modifier.layoutId(
+                                BatteryMeasurePolicy.LayoutId.Attribution(wrapped = attribution)
+                            ),
+                    )
+                } else {
+                    BatteryCap(
+                        colorsProvider = colorsProvider,
+                        isFullProvider = isFullProvider,
+                        glyphsProvider = glyphsProvider,
+                        modifier = Modifier.layoutId(BatteryMeasurePolicy.LayoutId.Cap),
+                    )
+                }
             }
         },
         measurePolicy = BatteryMeasurePolicy(),
@@ -165,6 +207,10 @@ class BatteryMeasurePolicy : MeasurePolicy {
     sealed class LayoutId {
         data object Frame : LayoutId()
 
+        data object FrameCircle : LayoutId()
+
+        data class FrameThemed(val width: Float, val height: Float) : LayoutId()
+
         data object Cap : LayoutId()
 
         // We don't have to depend on the whole [BatteryGlyph] here, we just need to know the
@@ -176,7 +222,11 @@ class BatteryMeasurePolicy : MeasurePolicy {
         measurables: List<Measurable>,
         constraints: Constraints,
     ): MeasureResult {
-        val batteryFrame = measurables.fastFirst { it.layoutId == LayoutId.Frame }
+        val batteryFrame =
+            measurables.fastFirstOrNull {
+                it.layoutId == LayoutId.Frame || it.layoutId == LayoutId.FrameCircle
+                    || it.layoutId is LayoutId.FrameThemed
+            } ?: return layout(0, 0) {}
 
         // We will scale the entire battery icon based on the given height
         val scale =
@@ -185,14 +235,28 @@ class BatteryMeasurePolicy : MeasurePolicy {
         val protectionPathScaled = (scale * BatteryFrame.protectionPathWidth).roundToInt()
 
         val batterySize = BatteryFrame.bodyPathSpec.scaledSize(scale)
+        val frameW: Int
+        val frameH: Int
+        val themed = batteryFrame.layoutId as? LayoutId.FrameThemed
+        if (themed != null) {
+            val themedScale = constraints.maxHeight.toFloat() / themed.height
+            frameW = (themed.width * themedScale).roundToInt()
+            frameH = constraints.maxHeight
+        } else if (batteryFrame.layoutId == LayoutId.FrameCircle) {
+            frameW = batterySize.height.roundToInt()
+            frameH = batterySize.height.roundToInt()
+        } else {
+            frameW = batterySize.width.roundToInt()
+            frameH = batterySize.height.roundToInt()
+        }
         val batteryFramePlaceable =
             batteryFrame.measure(
                 constraints =
                     constraints.copy(
-                        minWidth = batterySize.width.roundToInt(),
-                        maxWidth = batterySize.width.roundToInt(),
-                        minHeight = batterySize.height.roundToInt(),
-                        maxHeight = batterySize.height.roundToInt(),
+                        minWidth = frameW,
+                        maxWidth = frameW,
+                        minHeight = frameH,
+                        maxHeight = frameH,
                     )
             )
 
@@ -232,9 +296,12 @@ class BatteryMeasurePolicy : MeasurePolicy {
         }
         // End attributions can utilize [BatteryFrame.protectionPathWidth] for padding, so that can
         // be subtracted from the total width
-        totalWidth -= protectionPathScaled
+        if (themed == null) {
+            totalWidth -= protectionPathScaled
+        }
 
-        val totalHeight = batterySize.height.roundToInt()
+        val totalHeight =
+            if (themed != null) frameH else batterySize.height.roundToInt()
         return layout(totalWidth, totalHeight) {
             if (layoutDirection == LayoutDirection.Rtl) {
                 val (offsetX, placeable) =
@@ -301,6 +368,106 @@ class BatteryMeasurePolicy : MeasurePolicy {
         private const val attrOverlap = 0.2f
     }
 }
+
+@Composable
+fun CircleBatteryBody(
+    attr: BatteryGlyph?,
+    iconStyleProvider: () -> Int,
+    levelProvider: () -> Int?,
+    showLevelProvider: () -> Boolean,
+    colorsProvider: () -> BatteryColors,
+    modifier: Modifier = Modifier,
+    contentDescription: String = "",
+) {
+    val density = LocalDensity.current
+    val dashEffect = remember(density) {
+        with(density) {
+            PathEffect.dashPathEffect(floatArrayOf(1.5.dp.toPx(), 1.dp.toPx()), 0f)
+        }
+    }
+    val textMeasurer = rememberTextMeasurer()
+
+    Canvas(modifier = modifier, contentDescription = contentDescription) {
+        val iconStyle = iconStyleProvider()
+        val level = levelProvider()
+        val showLevel = showLevelProvider()
+        val colors = colorsProvider()
+
+        val strokeWidth = size.height / 6.5f
+        val radius = size.height / 2f - strokeWidth / 2f
+        val center = Offset(size.width / 2, size.height / 2)
+
+        // Draw thin gray ring first
+        drawCircle(colors.backgroundOnly, radius, center, style = Stroke(strokeWidth))
+
+        // Draw colored arc representing charge level
+        if (level != null && level > 0) {
+            drawArc(
+                colors.fill,
+                270f,
+                3.6f * level.coerceIn(0, 100),
+                useCenter = false,
+                topLeft = Offset(center.x - radius, center.y - radius),
+                size = Size(radius * 2, radius * 2),
+                style =
+                    Stroke(
+                        strokeWidth,
+                        pathEffect =
+                            if (iconStyle == BatteryRepository.ICON_STYLE_CIRCLE_DOTTED) {
+                                dashEffect
+                            } else {
+                                null
+                            },
+                    ),
+            )
+        }
+
+        if (attr != null) {
+            // Draw attribution
+            inset(strokeWidth * 2f) {
+                val attrScale = attr.scaleTo(size.width, size.height)
+                val pathBounds = attr.path.getBounds()
+                withTransform({
+                    scale(attrScale, Offset.Zero)
+                    translate(
+                        (size.width - (pathBounds.width * attrScale)) / 2f,
+                        (size.height - (pathBounds.height * attrScale)) / 2f,
+                    )
+                }) {
+                    drawPath(
+                        path = attr.path,
+                        color = Color.Black,
+                        style = Stroke(2f),
+                        blendMode = BlendMode.Clear,
+                    )
+                    drawPath(attr.path, colors.attribution)
+                }
+            }
+        } else if (showLevel && level != null && level < 100) {
+            // Draw charge level
+            val textLayoutResult =
+                textMeasurer.measure(
+                    text = level.toString(),
+                    style =
+                        TextStyle(
+                            color = colors.attribution,
+                            fontSize = (size.height * 0.42f).toSp(),
+                            fontWeight = FontWeight.Bold,
+                        ),
+                )
+
+            drawText(
+                textLayoutResult = textLayoutResult,
+                topLeft =
+                    Offset(
+                        size.width / 2 - textLayoutResult.size.width / 2f,
+                        size.height / 2 - textLayoutResult.size.height / 2f,
+                    ),
+            )
+        }
+    }
+}
+
 
 /**
  * Draws just the round-rect piece of the battery frame. If [glyphsProvider] is non-empty, then this

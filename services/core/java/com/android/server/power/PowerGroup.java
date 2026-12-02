@@ -92,6 +92,9 @@ public class PowerGroup {
     /** The current wakefulness of this group */
     private int mWakefulness;
     private int mWakeLockSummary;
+    private boolean mButtonOn;
+    private boolean mButtonPressed;
+    private long mLastButtonActivityTime;
     private long mLastPowerOnTime;
     private long mLastUserActivityTime;
     private long mLastUserActivityTimeNoChangeLights;
@@ -228,8 +231,10 @@ public class PowerGroup {
      * as it can fail in that attempt
      */
     public void setDreamManagerAttemptedDozingLocked(boolean dreamManagerAttemptedDozing) {
-        Slog.i(TAG, "dreamManagerAttemptedDozing status changed to "
-                + dreamManagerAttemptedDozing + " for group " + mGroupId);
+        if (DEBUG) {
+            Slog.i(TAG, "dreamManagerAttemptedDozing status changed to "
+                    + dreamManagerAttemptedDozing + " for group " + mGroupId);
+        }
         mDreamManagerAttemptedDozing = dreamManagerAttemptedDozing;
     }
 
@@ -322,13 +327,15 @@ public class PowerGroup {
 
         Trace.traceBegin(Trace.TRACE_TAG_POWER, "wakePowerGroup" + mGroupId);
         try {
-            Slog.i(TAG, "Waking up power group from "
-                    + PowerManagerInternal.wakefulnessToString(mWakefulness)
-                    + " (groupId=" + mGroupId
-                    + ", uid=" + uid
-                    + ", reason=" + PowerManager.wakeReasonToString(reason)
-                    + ", details=" + details
-                    + ")...");
+            if (DEBUG) {
+                Slog.i(TAG, "Waking up power group from "
+                        + PowerManagerInternal.wakefulnessToString(mWakefulness)
+                        + " (groupId=" + mGroupId
+                        + ", uid=" + uid
+                        + ", reason=" + PowerManager.wakeReasonToString(reason)
+                        + ", details=" + details
+                        + ")...");
+            }
             Trace.asyncTraceBegin(Trace.TRACE_TAG_POWER, TRACE_SCREEN_ON, mGroupId);
             // The instrument will be timed out automatically after 2 seconds.
             latencyTracker.onActionStart(ACTION_TURN_ON_SCREEN, String.valueOf(mGroupId));
@@ -400,12 +407,14 @@ public class PowerGroup {
                     Math.max(reason, PowerManager.GO_TO_SLEEP_REASON_MIN));
             long millisSinceLastUserActivity = eventTime - Math.max(
                     mLastUserActivityTimeNoChangeLights, mLastUserActivityTime);
-            Slog.i(TAG, "Powering off display group due to "
-                    + PowerManager.sleepReasonToString(reason)
-                    + " (groupId= " + getGroupId() + ", uid= " + uid
-                    + ", millisSinceLastUserActivity=" + millisSinceLastUserActivity
-                    + ", lastUserActivityEvent=" + PowerManager.userActivityEventToString(
-                    mLastUserActivityEvent) + ")...");
+            if (DEBUG) {
+                Slog.i(TAG, "Powering off display group due to "
+                        + PowerManager.sleepReasonToString(reason)
+                        + " (groupId= " + getGroupId() + ", uid= " + uid
+                        + ", millisSinceLastUserActivity=" + millisSinceLastUserActivity
+                        + ", lastUserActivityEvent=" + PowerManager.userActivityEventToString(
+                        mLastUserActivityEvent) + ")...");
+            }
 
             setSandmanSummonedLocked(
                     /* isSandmanSummoned= */ true,
@@ -439,8 +448,32 @@ public class PowerGroup {
         return true;
     }
 
+    boolean getButtonOnLocked() {
+        return mButtonOn;
+    }
+
+    boolean getButtonPressedLocked() {
+        return mButtonPressed;
+    }
+
+    long getLastButtonActivityTimeLocked() {
+        return mLastButtonActivityTime;
+    }
+
     long getLastUserActivityTimeLocked() {
         return mLastUserActivityTime;
+    }
+
+    void setButtonOnLocked(boolean on) {
+        mButtonOn = on;
+    }
+
+    void setButtonPressedLocked(boolean pressed) {
+        mButtonPressed = pressed;
+    }
+
+    void setLastButtonActivityTimeLocked(long lastButtonActivityTime) {
+        mLastButtonActivityTime = lastButtonActivityTime;
     }
 
     void setLastUserActivityTimeLocked(long lastUserActivityTime,

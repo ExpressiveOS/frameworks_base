@@ -48,6 +48,7 @@ import com.android.systemui.util.maybeForceFullscreen
 import com.android.systemui.util.registerAnimationOnBackInvoked
 import java.util.concurrent.Executor
 import kotlin.math.roundToInt
+import com.android.systemui.util.BlurUtils
 
 private const val TAG = "DialogTransitionAnimator"
 
@@ -668,6 +669,7 @@ class AnimatedDialog(
     private var dialogTouchInterceptorView: ViewGroup? = null
 
     private var hasInstrumentedJank = false
+    private val blurUtils = BlurUtils(dialog.context.resources, dialog.context.contentResolver)
 
     private var startController: DialogTransitionAnimator.Controller? = null
 
@@ -978,6 +980,8 @@ class AnimatedDialog(
                  */
                 startController?.onExitAnimationCancelled()
             }
+            blurUtils.applyBlur(decorView.viewRootImpl, 0, false)
+            blurUtils.endEarlyWakeup()
             onAnimationFinished(false /* instantDismiss */)
             onDialogDismissed(this@AnimatedDialog)
             return
@@ -1015,6 +1019,7 @@ class AnimatedDialog(
                      */
                     startController?.stopDrawingInOverlay()
                 }
+                blurUtils.endEarlyWakeup()
                 synchronizeNextDraw(endController) {
                     onAnimationFinished(true /* instantDismiss */)
                     onDialogDismissed(this@AnimatedDialog)
@@ -1066,6 +1071,7 @@ class AnimatedDialog(
                 }
 
                 override fun onTransitionAnimationStart(isExpandingFullyAbove: Boolean) {
+                    blurUtils.refreshBlurSupported()
                     // During launch, onLaunchAnimationStart will be used to remove the temporary
                     // touch surface ghost so it is important to call this before calling
                     // onLaunchAnimationStart on the controller (which will create its own ghost).
@@ -1076,6 +1082,7 @@ class AnimatedDialog(
                 }
 
                 override fun onTransitionAnimationEnd(isExpandingFullyAbove: Boolean) {
+                    blurUtils.endEarlyWakeup()
                     val onEnd = {
                         startController.onTransitionAnimationEnd(isExpandingFullyAbove)
                         endController.onTransitionAnimationEnd(isExpandingFullyAbove)
@@ -1124,6 +1131,15 @@ class AnimatedDialog(
                     if (endController is GhostedViewTransitionAnimatorController) {
                         endController.fillGhostedViewState(endState)
                     }
+
+                    // Blur the background
+                    blurUtils.applyBlur(
+                        viewRootImpl = decorView.viewRootImpl,
+                        radius = blurUtils.blurRadiusOfRatio(
+                            if (isLaunching) progress else 1f - progress
+                        ).toInt(),
+                        opaque = false
+                    )
                 }
             }
 

@@ -16,15 +16,25 @@
 
 package com.android.systemui.statusbar.pipeline.shared.ui.composable
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Rect
 import android.view.Display
+import android.graphics.RenderEffect
+import android.graphics.Shader
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.ViewTreeObserver
+import android.view.animation.PathInterpolator
+import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.annotation.VisibleForTesting
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -34,6 +44,8 @@ import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -50,20 +62,29 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect as ComposeRect
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputChange
@@ -76,6 +97,7 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -120,13 +142,18 @@ import com.android.systemui.lifecycle.repeatWhenAttached
 import com.android.systemui.lifecycle.viewModel
 import com.android.systemui.plugins.DarkIconDispatcher
 import com.android.systemui.res.R
+import com.android.systemui.scene.shared.flag.SceneContainerFlag
 import com.android.systemui.scene.ui.view.WindowRootView
 import com.android.systemui.shade.TouchLogger
+import com.android.systemui.shade.ui.composable.VariableDayDate
+import com.android.systemui.axdynamicbar.ui.AxDynamicBarChipViewModel
+import com.android.systemui.axdynamicbar.ui.compose.AxDynamicBarChip
 import com.android.systemui.statusbar.chips.ui.compose.OngoingActivityChips
 import com.android.systemui.statusbar.core.NewStatusBarIcons
 import com.android.systemui.statusbar.core.StatusBarEventForwardingModernization
 import com.android.systemui.statusbar.core.StatusBarForDesktop
 import com.android.systemui.statusbar.events.domain.interactor.SystemStatusEventAnimationInteractor
+import com.android.systemui.statusbar.gesture.StatusBarScrollToTopGestureHandler
 import com.android.systemui.statusbar.layout.ui.viewmodel.AppHandlesViewModel
 import com.android.systemui.statusbar.layout.ui.viewmodel.StatusBarContentInsetsViewModel
 import com.android.systemui.statusbar.notification.icon.NotificationIconsInCompose
@@ -143,12 +170,13 @@ import com.android.systemui.statusbar.phone.domain.interactor.IsAreaDark
 import com.android.systemui.statusbar.phone.ui.DarkIconManager
 import com.android.systemui.statusbar.phone.ui.StatusBarIconController
 import com.android.systemui.statusbar.phone.ui.TintedIconManager
-import com.android.systemui.statusbar.pipeline.battery.ui.composable.UnifiedBattery
+import com.android.systemui.statusbar.pipeline.battery.ui.composable.BatteryWithPercent
 import com.android.systemui.statusbar.pipeline.battery.ui.viewmodel.BatteryViewModel
 import com.android.systemui.statusbar.pipeline.shared.ui.binder.HomeStatusBarIconBlockListBinder
 import com.android.systemui.statusbar.pipeline.shared.ui.binder.HomeStatusBarTouchExclusionRegionBinder
 import com.android.systemui.statusbar.pipeline.shared.ui.binder.HomeStatusBarViewBinder
 import com.android.systemui.statusbar.pipeline.shared.ui.model.VisibilityModel
+
 import com.android.systemui.statusbar.pipeline.shared.ui.view.SystemStatusIconsLayoutHelper
 import com.android.systemui.statusbar.pipeline.shared.ui.viewmodel.HomeStatusBarViewModel
 import com.android.systemui.statusbar.pipeline.shared.ui.viewmodel.HomeStatusBarViewModel.HomeStatusBarViewModelFactory
@@ -191,6 +219,9 @@ constructor(
     private val statusBarRegionSamplingViewModelFactory: StatusBarRegionSamplingViewModel.Factory,
     @DisplayAware private val statusBarContentInsetsViewModel: StatusBarContentInsetsViewModel,
     private val shadeWindowRootView: WindowRootView,
+    private val axDynamicBarChipViewModel: AxDynamicBarChipViewModel,
+    @DisplayAware
+    private val statusBarScrollToTopGestureHandler: StatusBarScrollToTopGestureHandler,
 ) {
     fun create(root: ViewGroup, andThen: (ViewGroup) -> Unit): ComposeView {
         val composeView = ComposeView(root.context)
@@ -234,6 +265,9 @@ constructor(
                                 eventAnimationInteractor = eventAnimationInteractor,
                                 statusBarRegionSamplingViewModelFactory =
                                     statusBarRegionSamplingViewModelFactory,
+                                axDynamicBarChipViewModel = axDynamicBarChipViewModel,
+                                statusBarScrollToTopGestureHandler =
+                                    statusBarScrollToTopGestureHandler,
                                 onViewCreated = andThen,
                                 modifier = Modifier.sysUiResTagContainer(),
                             )
@@ -287,6 +321,8 @@ fun StatusBarRoot(
     darkIconDispatcher: DarkIconDispatcher,
     eventAnimationInteractor: SystemStatusEventAnimationInteractor,
     statusBarRegionSamplingViewModelFactory: StatusBarRegionSamplingViewModel.Factory,
+    axDynamicBarChipViewModel: AxDynamicBarChipViewModel? = null,
+    statusBarScrollToTopGestureHandler: StatusBarScrollToTopGestureHandler? = null,
     onViewCreated: (ViewGroup) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -319,6 +355,31 @@ fun StatusBarRoot(
         }
     var touchableExclusionRegionDisposableHandle: DisposableHandle? = null
     var statusBarPositionInRoot by remember { mutableStateOf(Offset.Zero) }
+    var phoneStatusBarViewRef by remember { mutableStateOf<PhoneStatusBarView?>(null) }
+    val overlapController =
+        remember(phoneStatusBarViewRef, darkIconDispatcher) {
+            StatusBarOverlapController(darkIconDispatcher)
+        }
+
+    DisposableEffect(phoneStatusBarViewRef, overlapController) {
+        val barView = phoneStatusBarViewRef
+        val statusIconContainer = barView?.findViewById<StatusIconContainer>(R.id.statusIcons)
+        val dotParent = barView?.findViewById<ViewGroup>(R.id.status_bar_end_side_content)
+        val layoutListener =
+            if (barView != null && statusIconContainer != null && dotParent != null) {
+                View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                    overlapController.reapplyIfNeeded(statusIconContainer, dotParent)
+                }.also { barView.addOnLayoutChangeListener(it) }
+            } else {
+                null
+            }
+        onDispose {
+            if (barView != null && layoutListener != null) {
+                barView.removeOnLayoutChangeListener(layoutListener)
+            }
+            overlapController.dispose(statusIconContainer, dotParent)
+        }
+    }
 
     val touchSlop = LocalViewConfiguration.current.touchSlop
 
@@ -379,17 +440,22 @@ fun StatusBarRoot(
                 val phoneStatusBarView =
                     inflater.inflate(R.layout.status_bar, parent, false) as PhoneStatusBarView
 
+                val islandBoundsState = mutableStateOf(Rect())
+
                 addStartSideComposable(
                     phoneStatusBarView = phoneStatusBarView,
                     clockViewModelFactory = clockViewModelFactory,
                     statusBarViewModel = statusBarViewModel,
                     iconViewStore = iconViewStore,
                     appHandlesViewModel = appHandlesViewModel,
+                    axDynamicBarChipViewModel = axDynamicBarChipViewModel,
+                    statusBarScrollToTopGestureHandler = statusBarScrollToTopGestureHandler,
                     context = context,
                     notificationIconsViewModel = notificationIconsViewModel,
                     headlineComposer = headlineComposer,
                     headlineViewModel = headlineViewModel,
                     agentIconViewModel = agentIconViewModel,
+                    islandBoundsState = islandBoundsState,
                 )
 
                 touchableExclusionRegionDisposableHandle =
@@ -471,6 +537,7 @@ fun StatusBarRoot(
                 } else {
                     val statusIconContainer =
                         phoneStatusBarView.requireViewById<StatusIconContainer>(R.id.statusIcons)
+
                     val darkIconManager =
                         darkIconManagerFactory.create(
                             statusIconContainer,
@@ -500,6 +567,7 @@ fun StatusBarRoot(
                     statusBarRegionSamplingViewModelFactory,
                 )
 
+                // Legacy quickactions StatusBarDynamicIslandContainer retired (superseded by axdynamicbar).
                 // This binder handles everything else
                 statusBarViewBinder.bind(
                     context.displayId,
@@ -509,6 +577,7 @@ fun StatusBarRoot(
                     eventAnimationInteractor::animateStatusBarContentForChipExit,
                 )
                 onViewCreated(phoneStatusBarView)
+                phoneStatusBarViewRef = phoneStatusBarView
                 phoneStatusBarView
             },
             modifier =
@@ -533,6 +602,24 @@ fun StatusBarRoot(
                                     onTap = { statusBarViewModel.onStatusBarTap(it.x) },
                                     onLongPress = { offset ->
                                         if (!isClickOnExpandedHeadline(offset)) {
+                        Modifier.pointerInput(statusBarScrollToTopGestureHandler) {
+                                if (ViewFlags.scrollToTop()) {
+                                    detectTapGesturesStrict(
+                                        onTap = {
+                                            val handler = statusBarScrollToTopGestureHandler
+                                            if (handler == null) {
+                                                statusBarViewModel.onStatusBarTap(it.x)
+                                            } else {
+                                                handler.handleComposeTap(
+                                                    it.x,
+                                                    it.y,
+                                                    phoneStatusBarViewRef,
+                                                ) {
+                                                    statusBarViewModel.onStatusBarTap(it.x)
+                                                }
+                                            }
+                                        },
+                                        onLongPress = {
                                             statusBarViewModel.onStatusBarLongPressed()
                                         }
                                     },
@@ -547,7 +634,19 @@ fun StatusBarRoot(
                         }
                     }
                     .drawWithHeadlineScrim(headlineViewModel),
-            onRelease = { touchableExclusionRegionDisposableHandle?.dispose() },
+            onRelease = {
+                val barView = phoneStatusBarViewRef
+                overlapController.dispose(
+                    barView?.findViewById(R.id.statusIcons),
+                    barView?.findViewById(R.id.status_bar_end_side_content),
+                )
+                phoneStatusBarViewRef = null
+                statusBarScrollToTopGestureHandler?.cancelCurrentGesture()
+                statusBarScrollToTopGestureHandler?.updateAxDynamicBarChipBounds(null)
+                statusBarScrollToTopGestureHandler?.updateOngoingActivityChipsBounds(null)
+                statusBarScrollToTopGestureHandler?.updateDynamicIslandBounds(null)
+                touchableExclusionRegionDisposableHandle?.dispose()
+            },
         )
 
         // TODO: b/514310130 - Integrate agenticon as part of a nested STL with headline.
@@ -573,11 +672,14 @@ private fun addStartSideComposable(
     statusBarViewModel: HomeStatusBarViewModel,
     iconViewStore: NotificationIconContainerViewBinder.IconViewStore?,
     appHandlesViewModel: AppHandlesViewModel,
+    axDynamicBarChipViewModel: AxDynamicBarChipViewModel?,
+    statusBarScrollToTopGestureHandler: StatusBarScrollToTopGestureHandler?,
     context: Context,
     notificationIconsViewModel: NotificationIconContainerStatusBarViewModel,
     headlineComposer: Headline,
     headlineViewModel: HeadlineViewModel?,
     agentIconViewModel: AgentIconViewModel?,
+    islandBoundsState: MutableState<Rect>,
 ) {
     val startSideExceptHeadsUp =
         phoneStatusBarView.requireViewById<LinearLayout>(R.id.status_bar_start_side_except_heads_up)
@@ -593,9 +695,7 @@ private fun addStartSideComposable(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                     )
                     .apply {
-                        if (ClockModernization.isEnabled) {
-                            gravity = android.view.Gravity.CENTER_VERTICAL
-                        }
+                        gravity = android.view.Gravity.CENTER_VERTICAL
                     }
 
             setContent {
@@ -637,8 +737,71 @@ private fun addStartSideComposable(
                                 )
                             }
 
+                        if (axDynamicBarChipViewModel != null) {
+                            val axEnabled by
+                                axDynamicBarChipViewModel.interactor.settings.isEnabled.collectAsState()
+                            val axChipState by axDynamicBarChipViewModel.chipState.collectAsState()
+                            LaunchedEffect(axEnabled, axChipState) {
+                                if (!axEnabled || axChipState == null) {
+                                    statusBarScrollToTopGestureHandler?.updateAxDynamicBarChipBounds(null)
+                                }
+                            }
+                            DisposableEffect(statusBarScrollToTopGestureHandler) {
+                                onDispose {
+                                    statusBarScrollToTopGestureHandler?.updateAxDynamicBarChipBounds(null)
+                                }
+                            }
+                            if (axEnabled) {
+                                AxDynamicBarChip(
+                                    viewModel = axDynamicBarChipViewModel,
+                                    modifier =
+                                        Modifier.widthIn(max = chipsMaxWidth).onLayoutRectChanged {
+                                            relativeBounds ->
+                                            if (axChipState != null) {
+                                                val b = relativeBounds.boundsInScreen
+                                                statusBarScrollToTopGestureHandler
+                                                    ?.updateAxDynamicBarChipBounds(
+                                                        Rect(b.left, b.top, b.right, b.bottom)
+                                                    )
+                                            } else {
+                                                statusBarScrollToTopGestureHandler
+                                                    ?.updateAxDynamicBarChipBounds(null)
+                                            }
+                                        },
+                                )
+                            }
+                        }
+
                         val chipsVisibilityModel = statusBarViewModel.ongoingActivityChips
+                        val hasVisibleOngoingChips =
+                            chipsVisibilityModel.areChipsAllowed &&
+                                chipsVisibilityModel.chips.active.any { !it.isHidden }
+                        val currentHasVisibleOngoingChips by rememberUpdatedState(hasVisibleOngoingChips)
+                        LaunchedEffect(hasVisibleOngoingChips) {
+                            if (!hasVisibleOngoingChips) {
+                                statusBarScrollToTopGestureHandler?.updateOngoingActivityChipsBounds(null)
+                            }
+                        }
+                        DisposableEffect(statusBarScrollToTopGestureHandler) {
+                            onDispose {
+                                statusBarScrollToTopGestureHandler?.updateOngoingActivityChipsBounds(null)
+                            }
+                        }
                         if (chipsVisibilityModel.areChipsAllowed) {
+                            var chipRect by remember { mutableStateOf<Rect?>(null) }
+                            val overlapsIsland by remember {
+                                derivedStateOf {
+                                    val chip = chipRect
+                                    val island = islandBoundsState.value
+                                    chip != null && !island.isEmpty && Rect.intersects(chip, island)
+                                }
+                            }
+                            val hideProgress by
+                                animateFloatAsState(
+                                    targetValue = if (overlapsIsland) 1f else 0f,
+                                    animationSpec = tween(durationMillis = 240),
+                                    label = "chip_overlap_hide",
+                                )
                             AnimatedVisibility(
                                 visible = !chipsVisibilityModel.isSuppressed,
                                 enter = fadeIn(),
@@ -649,7 +812,37 @@ private fun addStartSideComposable(
                                     iconViewStore = iconViewStore,
                                     onChipBoundsChanged = statusBarViewModel::onChipBoundsChanged,
                                     modifier =
-                                        Modifier.sysUiResTagContainer().widthIn(max = chipsMaxWidth),
+                                        Modifier.sysUiResTagContainer()
+                                            .widthIn(max = chipsMaxWidth)
+                                            .graphicsLayer {
+                                                alpha = 1f - hideProgress
+                                                if (hideProgress > 0.01f) {
+                                                    val radius = 6.dp.toPx() * hideProgress
+                                                    renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
+                                                }
+                                            }
+                                            .onLayoutRectChanged { relativeBounds ->
+                                                if (currentHasVisibleOngoingChips) {
+                                                    val b = relativeBounds.boundsInScreen
+                                                    statusBarScrollToTopGestureHandler
+                                                        ?.updateOngoingActivityChipsBounds(
+                                                            Rect(b.left, b.top, b.right, b.bottom)
+                                                        )
+                                                } else {
+                                                    statusBarScrollToTopGestureHandler
+                                                        ?.updateOngoingActivityChipsBounds(null)
+                                                }
+                                            }
+                                            .onGloballyPositioned { coordinates ->
+                                                val b = coordinates.boundsInWindow()
+                                                chipRect =
+                                                    Rect(
+                                                        b.left.toInt(),
+                                                        b.top.toInt(),
+                                                        b.right.toInt(),
+                                                        b.bottom.toInt(),
+                                                    )
+                                            },
                                 )
                             }
                         }
@@ -743,6 +936,107 @@ private fun addStartSideComposable(
                     }
                 } else {
                     chips()
+                if (axDynamicBarChipViewModel != null) {
+                    val axEnabled by
+                        axDynamicBarChipViewModel.interactor.settings.isEnabled.collectAsState()
+                    val axChipState by axDynamicBarChipViewModel.chipState.collectAsState()
+                    LaunchedEffect(axEnabled, axChipState) {
+                        if (!axEnabled || axChipState == null) {
+                            statusBarScrollToTopGestureHandler?.updateAxDynamicBarChipBounds(null)
+                        }
+                    }
+                    DisposableEffect(statusBarScrollToTopGestureHandler) {
+                        onDispose {
+                            statusBarScrollToTopGestureHandler?.updateAxDynamicBarChipBounds(null)
+                        }
+                    }
+                    if (axEnabled) {
+                        AxDynamicBarChip(
+                            viewModel = axDynamicBarChipViewModel,
+                            modifier =
+                                Modifier.widthIn(max = chipsMaxWidth).onLayoutRectChanged {
+                                    relativeBounds ->
+                                    if (axChipState != null) {
+                                        val b = relativeBounds.boundsInScreen
+                                        statusBarScrollToTopGestureHandler
+                                            ?.updateAxDynamicBarChipBounds(
+                                                Rect(b.left, b.top, b.right, b.bottom)
+                                            )
+                                    } else {
+                                        statusBarScrollToTopGestureHandler
+                                            ?.updateAxDynamicBarChipBounds(null)
+                                    }
+                                },
+                        )
+                    }
+                }
+                val chipsVisibilityModel = statusBarViewModel.ongoingActivityChips
+                val hasVisibleOngoingChips =
+                    chipsVisibilityModel.areChipsAllowed &&
+                        chipsVisibilityModel.chips.active.any { !it.isHidden }
+                val currentHasVisibleOngoingChips by rememberUpdatedState(hasVisibleOngoingChips)
+                LaunchedEffect(hasVisibleOngoingChips) {
+                    if (!hasVisibleOngoingChips) {
+                        statusBarScrollToTopGestureHandler?.updateOngoingActivityChipsBounds(null)
+                    }
+                }
+                DisposableEffect(statusBarScrollToTopGestureHandler) {
+                    onDispose {
+                        statusBarScrollToTopGestureHandler?.updateOngoingActivityChipsBounds(null)
+                    }
+                }
+                if (chipsVisibilityModel.areChipsAllowed) {
+                    var chipRect by remember { mutableStateOf<Rect?>(null) }
+                    val overlapsIsland by remember {
+                        derivedStateOf {
+                            val chip = chipRect
+                            val island = islandBoundsState.value
+                            chip != null && !island.isEmpty && Rect.intersects(chip, island)
+                        }
+                    }
+                    val hideProgress by
+                        animateFloatAsState(
+                            targetValue = if (overlapsIsland) 1f else 0f,
+                            animationSpec = tween(durationMillis = 240),
+                            label = "chip_overlap_hide",
+                        )
+                    OngoingActivityChips(
+                        chips = chipsVisibilityModel.chips,
+                        iconViewStore = iconViewStore,
+                        onChipBoundsChanged = statusBarViewModel::onChipBoundsChanged,
+                        modifier =
+                            Modifier.sysUiResTagContainer()
+                                .widthIn(max = chipsMaxWidth)
+                                .graphicsLayer {
+                                    alpha = 1f - hideProgress
+                                    if (hideProgress > 0.01f) {
+                                        val radius = 6.dp.toPx() * hideProgress
+                                        renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
+                                    }
+                                }
+                                .onLayoutRectChanged { relativeBounds ->
+                                    if (currentHasVisibleOngoingChips) {
+                                        val b = relativeBounds.boundsInScreen
+                                        statusBarScrollToTopGestureHandler
+                                            ?.updateOngoingActivityChipsBounds(
+                                                Rect(b.left, b.top, b.right, b.bottom)
+                                            )
+                                    } else {
+                                        statusBarScrollToTopGestureHandler
+                                            ?.updateOngoingActivityChipsBounds(null)
+                                    }
+                                }
+                                .onGloballyPositioned { coordinates ->
+                                    val b = coordinates.boundsInWindow()
+                                    chipRect =
+                                        Rect(
+                                            b.left.toInt(),
+                                            b.top.toInt(),
+                                            b.right.toInt(),
+                                            b.bottom.toInt(),
+                                        )
+                                },
+                    )
                 }
             }
         }
@@ -875,20 +1169,21 @@ private fun addBatteryComposable(
     val batteryComposeView =
         ComposeView(phoneStatusBarView.context).apply {
             setContent {
-                val height = dimensionResource(R.dimen.status_bar_composable_battery_icon_height)
                 val viewModel =
                     rememberViewModel(traceName = "UnifiedBattery") {
                         statusBarViewModel.unifiedBatteryViewModel.create()
                     }
-                UnifiedBattery(
-                    modifier = Modifier.sysUiResTagContainer().height(height).wrapContentWidth(),
+                BatteryWithPercent(
+                    modifier = Modifier.sysUiResTagContainer().wrapContentSize(),
                     viewModel = viewModel,
                     isDarkProvider = { statusBarViewModel.areaDark },
+                    showPercent = viewModel.isBatteryPercentSettingEnabled,
                 )
             }
+            setId(R.id.battery_composable_view)
         }
     phoneStatusBarView.findViewById<ViewGroup>(R.id.system_icons).apply {
-        addView(batteryComposeView, -1)
+        addView(batteryComposeView, getChildCount() - 1)
     }
 }
 
@@ -958,11 +1253,11 @@ fun SystemStatusIconsContainer(
             systemStatusIconBlocklistInteractor = systemStatusIconBlockListInteractor,
         )
 
-        val height = dimensionResource(R.dimen.status_bar_composable_battery_icon_height)
-        UnifiedBattery(
+        BatteryWithPercent(
             viewModel = batteryViewModel,
             isDarkProvider = { isDark },
-            modifier = Modifier.height(height).wrapContentWidth(),
+            modifier = Modifier.wrapContentSize(),
+            showPercent = batteryViewModel.isBatteryPercentSettingEnabled,
         )
     }
 }
@@ -1143,4 +1438,233 @@ private fun Modifier.animateHorizontalPlacement(
                 placeable.placeRelative(offsetX, 0)
             }
         }
+private const val ICON_BLUR_DURATION_MS = 240L
+private const val ICON_BLUR_MAX_RADIUS_DP = 6f
+
+private class IconBlurAnim(
+    val animator: ValueAnimator,
+    val hiding: Boolean,
+    val originalAlpha: Float,
+) {
+    var progress = 0f
+}
+
+/**
+ * Per-[StatusBarRoot] overlap controller so multi-display and foldable instances (e.g. cover/inner
+ * displays) never share mutable views, animators, or layout state.
+ */
+private class StatusBarOverlapController(
+    private val darkIconDispatcher: DarkIconDispatcher,
+) {
+    private var overlapDotView: TextView? = null
+    private var pendingOverlapCheck: Runnable? = null
+    private var lastIslandBounds = Rect()
+    private val hiddenByOverlap = mutableSetOf<View>()
+    private val iconBlurAnims = mutableMapOf<View, IconBlurAnim>()
+    private var darkReceiverRegistered = false
+    private var lastAreas: ArrayList<Rect> = ArrayList()
+    private var lastTint: Int = DarkIconDispatcher.DEFAULT_ICON_TINT
+
+    private val darkReceiver =
+        object : DarkIconDispatcher.DarkReceiver {
+            override fun onDarkChanged(areas: ArrayList<Rect>?, darkIntensity: Float, tint: Int) {
+                lastAreas = areas?.let { ArrayList(it) } ?: ArrayList()
+                lastTint = tint
+                applyDotTint()
+            }
+        }
+
+    private fun applyDotTint() {
+        val dot = overlapDotView ?: return
+        dot.setTextColor(DarkIconDispatcher.getTint(lastAreas, dot, lastTint))
+    }
+
+    private fun ensureDarkReceiverRegistered() {
+        if (!darkReceiverRegistered) {
+            darkReceiverRegistered = true
+            darkIconDispatcher.addDarkReceiver(darkReceiver)
+        }
+    }
+
+    private fun unregisterDarkReceiver() {
+        if (darkReceiverRegistered) {
+            darkReceiverRegistered = false
+            darkIconDispatcher.removeDarkReceiver(darkReceiver)
+        }
+    }
+
+    fun collapseOverlappingStatusIcons(
+        statusIconContainer: StatusIconContainer?,
+        dotParent: ViewGroup?,
+        islandBounds: Rect,
+    ) {
+        if (statusIconContainer == null || dotParent == null) return
+        lastIslandBounds = Rect(islandBounds)
+        pendingOverlapCheck?.let { statusIconContainer.removeCallbacks(it) }
+        val runnable = Runnable {
+            pendingOverlapCheck = null
+            applyOverlapState(statusIconContainer, dotParent, lastIslandBounds)
+        }
+        pendingOverlapCheck = runnable
+        statusIconContainer.postDelayed(runnable, 300L)
+    }
+
+    fun reapplyIfNeeded(statusIconContainer: StatusIconContainer, dotParent: ViewGroup) {
+        if (lastIslandBounds.isEmpty && hiddenByOverlap.isEmpty() && overlapDotView == null) return
+        applyOverlapState(statusIconContainer, dotParent, lastIslandBounds)
+    }
+
+    fun applyOverlapState(
+        statusIconContainer: StatusIconContainer,
+        dotParent: ViewGroup,
+        islandBounds: Rect,
+    ) {
+        val childRect = Rect()
+        val loc = IntArray(2)
+        var anyOverlap = false
+        val hasIsland = !islandBounds.isEmpty
+
+        for (i in 0 until statusIconContainer.childCount) {
+            val child = statusIconContainer.getChildAt(i)
+            if (child.width == 0) continue
+            child.getLocationInWindow(loc)
+            childRect.set(loc[0], loc[1], loc[0] + child.width, loc[1] + child.height)
+            val overlaps = hasIsland && Rect.intersects(childRect, islandBounds)
+
+            if (overlaps) {
+                if (child.visibility == View.VISIBLE) {
+                    hiddenByOverlap.add(child)
+                    hideIconWithBlur(child)
+                }
+                anyOverlap = true
+            } else {
+                if (hiddenByOverlap.remove(child)) {
+                    showIconWithBlur(child)
+                }
+            }
+        }
+
+        if (!anyOverlap && overlapDotView == null) return
+
+        ensureDarkReceiverRegistered()
+        val dot =
+            overlapDotView
+                ?: TextView(dotParent.context)
+                    .apply {
+                        text = "•"
+                        textSize = 10f
+                        setTextColor(DarkIconDispatcher.getTint(lastAreas, this, lastTint))
+                        gravity = Gravity.CENTER
+                        dotParent.addView(this, 0)
+                    }
+                    .also {
+                        overlapDotView = it
+                        darkIconDispatcher.applyDark(darkReceiver)
+                    }
+        val dotVisibility = if (anyOverlap) View.VISIBLE else View.GONE
+        if (dot.visibility != dotVisibility) {
+            dot.visibility = dotVisibility
+        }
+        if (anyOverlap) {
+            applyDotTint()
+        }
+    }
+
+    fun dispose(statusIconContainer: StatusIconContainer?, dotParent: ViewGroup?) {
+        pendingOverlapCheck?.let { statusIconContainer?.removeCallbacks(it) }
+        pendingOverlapCheck = null
+        lastIslandBounds.setEmpty()
+        unregisterDarkReceiver()
+        for (child in hiddenByOverlap) {
+            iconBlurAnims.remove(child)?.let { anim ->
+                anim.animator.cancel()
+                child.alpha = anim.originalAlpha
+            }
+            child.setRenderEffect(null)
+            child.visibility = View.VISIBLE
+        }
+        hiddenByOverlap.clear()
+        for ((view, anim) in iconBlurAnims.entries.toList()) {
+            anim.animator.cancel()
+            view.setRenderEffect(null)
+            view.alpha = anim.originalAlpha
+        }
+        iconBlurAnims.clear()
+        overlapDotView?.let { dot ->
+            (dot.parent as? ViewGroup ?: dotParent)?.removeView(dot)
+            overlapDotView = null
+        }
+    }
+
+    private fun applyIconBlur(view: View, progress: Float, originalAlpha: Float) {
+        val radius = ICON_BLUR_MAX_RADIUS_DP * view.resources.displayMetrics.density * progress
+        view.setRenderEffect(
+            if (radius < 0.5f) null
+            else RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP)
+        )
+        view.alpha = originalAlpha * (1f - progress)
+    }
+
+    private fun hideIconWithBlur(view: View) {
+        val existing = iconBlurAnims[view]
+        if (existing != null && existing.hiding) return
+        val originalAlpha = existing?.originalAlpha ?: view.alpha
+        val from = existing?.progress ?: 0f
+        existing?.animator?.cancel()
+        runIconBlur(view, hiding = true, from = from, to = 1f, originalAlpha = originalAlpha)
+    }
+
+    private fun showIconWithBlur(view: View) {
+        val existing = iconBlurAnims[view]
+        if (existing != null && !existing.hiding) return
+        val originalAlpha = existing?.originalAlpha ?: view.alpha
+        val from = existing?.progress ?: 1f
+        existing?.animator?.cancel()
+        view.visibility = View.VISIBLE
+        runIconBlur(view, hiding = false, from = from, to = 0f, originalAlpha = originalAlpha)
+    }
+
+    private fun runIconBlur(
+        view: View,
+        hiding: Boolean,
+        from: Float,
+        to: Float,
+        originalAlpha: Float,
+    ) {
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            iconBlurAnims.remove(view)?.animator?.cancel()
+            view.setRenderEffect(null)
+            view.alpha = originalAlpha
+            view.visibility = if (hiding) View.INVISIBLE else View.VISIBLE
+            return
+        }
+        val animator = ValueAnimator.ofFloat(from, to)
+        val anim = IconBlurAnim(animator, hiding, originalAlpha).also { it.progress = from }
+        iconBlurAnims[view] = anim
+        animator.duration = ICON_BLUR_DURATION_MS
+        animator.interpolator = PathInterpolator(0.4f, 0f, 0.2f, 1f)
+        animator.addUpdateListener {
+            anim.progress = it.animatedValue as Float
+            applyIconBlur(view, anim.progress, originalAlpha)
+        }
+        animator.addListener(
+            object : AnimatorListenerAdapter() {
+                private var canceled = false
+
+                override fun onAnimationCancel(animation: Animator) {
+                    canceled = true
+                }
+
+                override fun onAnimationEnd(animation: Animator) {
+                    if (canceled) return
+                    iconBlurAnims.remove(view)
+                    view.setRenderEffect(null)
+                    view.alpha = originalAlpha
+                    if (hiding) view.visibility = View.INVISIBLE
+                }
+            }
+        )
+        applyIconBlur(view, from, originalAlpha)
+        animator.start()
+    }
 }

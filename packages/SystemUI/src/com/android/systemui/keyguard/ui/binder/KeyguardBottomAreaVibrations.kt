@@ -16,7 +16,9 @@
 
 package com.android.systemui.keyguard.ui.binder
 
+import android.app.ActivityThread
 import android.os.VibrationEffect
+import android.os.Vibrator
 import com.android.systemui.Flags
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -38,6 +40,25 @@ object KeyguardBottomAreaVibrations {
     private const val SmallVibrationScale = 0.3f
     private const val BigVibrationScale = 0.6f
 
+    @Volatile
+    private var cachedPrimitivesSupported: Boolean? = null
+
+    val areAllPrimitivesSupported: Boolean
+        get() {
+            cachedPrimitivesSupported?.let { return it }
+            val app = ActivityThread.currentApplication() ?: return false
+            val vibrator = app.getSystemService(Vibrator::class.java)
+            val supported =
+                vibrator?.areAllPrimitivesSupported(
+                    VibrationEffect.Composition.PRIMITIVE_TICK,
+                    VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
+                    VibrationEffect.Composition.PRIMITIVE_QUICK_FALL,
+                ) ?: false
+            cachedPrimitivesSupported = supported
+            return supported
+        }
+
+    val ShakeAlt = VibrationEffect.createPredefined(VibrationEffect.EFFECT_DOUBLE_CLICK)
     val Shake =
         VibrationEffect.startComposition()
             .apply {
@@ -56,12 +77,14 @@ object KeyguardBottomAreaVibrations {
             }
             .compose()
 
+    val ActivatedAlt = VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
     val Activated =
         VibrationEffect.startComposition()
             .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, BigVibrationScale, 0)
             .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.1f, 0)
             .compose()
 
+    val DeactivatedAlt = VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
     val Deactivated =
         VibrationEffect.startComposition()
             .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, BigVibrationScale, 0)

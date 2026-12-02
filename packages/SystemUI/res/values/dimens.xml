@@ -160,6 +160,12 @@
     <!-- Spacing between system icons in composables in the status bar -->
     <dimen name="status_bar_composable_icon_spacing">6sp</dimen>
 
+    <!-- Height of the system icons container view in the status bar -->
+    <dimen name="status_bar_system_icons_height">@dimen/status_bar_icon_size_sp</dimen>
+
+     <!-- Height for shrink-wrapped icons displayed in composables in the status bar -->
+    <dimen name="status_bar_composable_icon_height_sp">13sp</dimen>
+
     <!-- Height of the icon container views in the status bar -->
     <dimen name="status_bar_icon_container_height">@dimen/status_bar_icon_size_sp</dimen>
 
@@ -224,6 +230,10 @@
         match the core/status_bar_system_icon_size and change to sp unit -->
     <dimen name="status_bar_mobile_signal_size">15sp</dimen>
     <dimen name="status_bar_mobile_signal_size_updated">12sp</dimen>
+    <dimen name="status_bar_signal_overlay_width">17dp</dimen>
+    <dimen name="status_bar_signal_overlay_height">12dp</dimen>
+    <dimen name="status_bar_wifi_overlay_width">17dp</dimen>
+    <dimen name="status_bar_wifi_overlay_height">12.58dp</dimen>
 
     <!-- Size of the view displaying the mobile signal icon in the status bar. This value should
         match the viewport height of mobile signal drawables such as ic_lte_mobiledata
@@ -515,7 +525,7 @@
     <dimen name="large_screen_screenshot_width">192dp</dimen>
     <dimen name="large_screen_screenshot_height">107dp</dimen>
     <!-- Radius of the chip background on floating overlay actions -->
-    <dimen name="overlay_button_corner_radius">16dp</dimen>
+    <dimen name="overlay_button_corner_radius">1000dp</dimen>
     <!-- Margin between successive chips -->
     <dimen name="overlay_action_chip_margin_start">8dp</dimen>
     <dimen name="shelf_action_chip_margin_start">12dp</dimen>
@@ -541,7 +551,7 @@
     <!-- Keep in sync with overlay_action_container_minimum_edge_spacing -->
     <dimen name="negative_overlay_action_container_minimum_edge_spacing">-12dp</dimen>
     <dimen name="overlay_bg_protection_height">242dp</dimen>
-    <dimen name="overlay_action_container_corner_radius">20dp</dimen>
+    <dimen name="overlay_action_container_corner_radius">28dp</dimen>
     <dimen name="overlay_action_container_padding_vertical">8dp</dimen>
     <dimen name="overlay_action_container_padding_right">8dp</dimen>
     <dimen name="overlay_action_container_padding_end">8dp</dimen>
@@ -578,6 +588,8 @@
     <!-- The height of the container that holds the system icons in the quick settings header in the
          car setting. -->
     <dimen name="car_qs_header_system_icons_area_height">54dp</dimen>
+
+    <dimen name="qs_footer_action_corner_radius">20dp</dimen>
 
     <!-- (48dp - 40dp) / 2 -->
     <dimen name="qs_footer_action_inset">4dp</dimen>
@@ -1138,9 +1150,9 @@
     <dimen name="global_actions_controls_y_translation">20dp</dimen>
 
     <!-- Shutdown and restart actions are larger in power options dialog -->
-    <dimen name="global_actions_power_dialog_item_height">190dp</dimen>
-    <dimen name="global_actions_power_dialog_item_width">255dp</dimen>
-    <dimen name="global_actions_power_dialog_item_bottom_margin">45dp</dimen>
+    <dimen name="global_actions_power_dialog_item_height">128dp</dimen>
+    <dimen name="global_actions_power_dialog_item_width">128dp</dimen>
+    <dimen name="global_actions_power_dialog_item_bottom_margin">22dp</dimen>
 
     <!-- Power Menu Lite -->
     <dimen name="global_actions_button_size">96dp</dimen>
@@ -1280,8 +1292,8 @@
 
     <!-- Biometric Auth Credential values -->
     <dimen name="biometric_auth_icon_size">48dp</dimen>
-    <dimen name="biometric_auth_close_button_size">40dp</dimen>
-    <dimen name="biometric_auth_back_button_size">40dp</dimen>
+    <dimen name="biometric_auth_close_button_size">48dp</dimen>
+    <dimen name="biometric_auth_back_button_size">48dp</dimen>
 
     <!-- Biometric Auth pattern view size, better to align keyguard_security_width -->
     <dimen name="biometric_auth_pattern_view_size">348dp</dimen>
@@ -1615,7 +1627,7 @@
     <dimen name="media_output_dialog_margin_horizontal">16dp</dimen>
     <dimen name="media_output_dialog_app_icon_size">16dp</dimen>
     <dimen name="media_output_dialog_app_icon_bottom_margin">11dp</dimen>
-    <dimen name="media_output_dialog_corner_radius">20dp</dimen>
+    <dimen name="media_output_dialog_corner_radius">28dp</dimen>
     <dimen name="media_output_dialog_button_gap">8dp</dimen>
     <dimen name="media_output_item_content_vertical_margin">4dp</dimen>
     <dimen name="media_output_item_content_vertical_margin_active">0dp</dimen>
@@ -2233,7 +2245,7 @@
     <dimen name="volume_dialog_background_top_margin">-28dp</dimen>
     <dimen name="volume_dialog_background_margin">6dp</dimen>
     <dimen name="volume_dialog_background_margin_negative">-6dp</dimen>
-    <dimen name="volume_dialog_background_surface_blur_radius">34dp</dimen>
+    <dimen name="volume_dialog_background_surface_blur_radius">28dp</dimen>
 
     <dimen name="volume_dialog_window_margin">12dp</dimen>
     <dimen name="volume_dialog_horizontal_window_margin">48dp</dimen>
@@ -2267,13 +2279,13 @@
     <dimen name="volume_dialog_slider_horizontal_margin_no_buttons">38dp</dimen>
     <dimen name="volume_dialog_half_opened_offset">-128dp</dimen>
     <dimen name="volume_dialog_slider_max_deviation">56dp</dimen>
-    <dimen name="volume_dialog_floating_slider_background_corner_radius">20dp</dimen>
+    <dimen name="volume_dialog_floating_slider_background_corner_radius">28dp</dimen>
 
-    <dimen name="volume_dialog_background_square_corner_radius">12dp</dimen>
+    <dimen name="volume_dialog_background_square_corner_radius">14dp</dimen>
 
     <dimen name="volume_dialog_ringer_drawer_button_size">@dimen/volume_dialog_button_size</dimen>
-    <dimen name="volume_dialog_ringer_drawer_button_icon_radius">10dp</dimen>
-    <dimen name="volume_dialog_ringer_selected_button_background_radius">20dp</dimen>
+    <dimen name="volume_dialog_ringer_drawer_button_icon_radius">12dp</dimen>
+    <dimen name="volume_dialog_ringer_selected_button_background_radius">24dp</dimen>
 
     <dimen name="volume_panel_slice_vertical_padding">8dp</dimen>
     <dimen name="volume_panel_slice_horizontal_padding">24dp</dimen>

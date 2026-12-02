@@ -42,6 +42,7 @@ import android.os.Binder;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.Looper;
 import android.os.IBinder;
 import android.os.Message;
 import android.os.Process;
@@ -682,7 +683,7 @@ public class TelephonyRegistry extends ITelephonyRegistry.Stub {
     private static final int MSG_USER_SWITCHED = 1;
     private static final int MSG_UPDATE_DEFAULT_SUB = 2;
 
-    private final Handler mHandler = new Handler() {
+    private final Handler mHandler = new Handler(Looper.myLooper() != null ? Looper.myLooper() : Looper.getMainLooper()) {
         @Override
         public void handleMessage(Message msg) {
             switch (msg.what) {
@@ -1810,7 +1811,8 @@ public class TelephonyRegistry extends ITelephonyRegistry.Stub {
                         .isRegistrationLimitEnabledInPlatformCompat(callingUid)) {
                     throw new IllegalStateException(errorMsg);
                 }
-            } else if (numRecordsForPid
+            } else if (doesLimitApply
+                    && numRecordsForPid
                     >= TelephonyCallback.DEFAULT_PER_PID_REGISTRATION_LIMIT / 2) {
                 // Log the warning independently of the dynamically set limit -- apps shouldn't be
                 // doing this regardless of whether we're throwing them an exception for it.
@@ -3925,6 +3927,9 @@ public class TelephonyRegistry extends ITelephonyRegistry.Stub {
         synchronized (mRecords) {
             int phoneId = getPhoneIdFromSubId(subId);
             if (!validatePhoneId(phoneId)) {
+                if (shouldIgnoreInvalidCarrierRoamingNtnSubId(subId)) {
+                    return;
+                }
                 loge("Invalid phone ID " + phoneId + " for " + subId);
                 return;
             }
@@ -3976,6 +3981,9 @@ public class TelephonyRegistry extends ITelephonyRegistry.Stub {
         synchronized (mRecords) {
             int phoneId = getPhoneIdFromSubId(subId);
             if (!validatePhoneId(phoneId)) {
+                if (shouldIgnoreInvalidCarrierRoamingNtnSubId(subId)) {
+                    return;
+                }
                 loge("Invalid phone ID " + phoneId + " for " + subId);
                 return;
             }
@@ -4015,6 +4023,9 @@ public class TelephonyRegistry extends ITelephonyRegistry.Stub {
         synchronized (mRecords) {
             int phoneId = getPhoneIdFromSubId(subId);
             if (!validatePhoneId(phoneId)) {
+                if (shouldIgnoreInvalidCarrierRoamingNtnSubId(subId)) {
+                    return;
+                }
                 loge("Invalid phone ID " + phoneId + " for " + subId);
                 return;
             }
@@ -4911,6 +4922,16 @@ public class TelephonyRegistry extends ITelephonyRegistry.Stub {
 
     private static void loge(String s) {
         Rlog.e(TAG, s);
+    }
+
+    private boolean shouldIgnoreInvalidCarrierRoamingNtnSubId(int subId) {
+        if (SubscriptionManager.isValidSubscriptionId(subId)) {
+            return false;
+        }
+        if (VDBG) {
+            log("Ignoring carrier roaming NTN update for invalid subId=" + subId);
+        }
+        return true;
     }
 
     /**

@@ -17,6 +17,8 @@
 package com.android.systemui.screencapture.record.smallscreen.ui.compose
 
 import android.content.res.Resources
+import android.media.MediaCodecList
+import android.media.MediaFormat
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -72,6 +74,10 @@ import com.android.systemui.screencapture.common.ui.compose.loadIcon
 import com.android.systemui.screencapture.common.ui.viewmodel.DrawableLoaderViewModel
 import com.android.systemui.screencapture.record.smallscreen.ui.viewmodel.RecordDetailsTargetViewModel
 import com.android.systemui.screencapture.record.ui.viewmodel.ScreenCaptureRecordParametersViewModel
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun RecordDetailsSettings(
@@ -181,6 +187,45 @@ fun RecordDetailsSettings(
                     label = stringResource(R.string.screen_record_should_show_touches_label),
                     checked = parametersViewModel.shouldShowTaps,
                     onCheckedChange = { parametersViewModel.shouldShowTaps = it },
+                    modifier = Modifier,
+                )
+                RichSwitch(
+                    visible = true,
+                    icon =
+                        loadIcon(
+                            viewModel = drawableLoaderViewModel,
+                            resId = R.drawable.ic_sr_quality,
+                            contentDescription = null,
+                        ),
+                    label = stringResource(R.string.screenrecord_lowquality_label),
+                    checked = parametersViewModel.lowQuality,
+                    onCheckedChange = { parametersViewModel.setLowQuality(it) },
+                    modifier = Modifier,
+                )
+                RichSwitch(
+                    visible = true,
+                    icon =
+                        loadIcon(
+                            viewModel = drawableLoaderViewModel,
+                            resId = R.drawable.ic_storage,
+                            contentDescription = null,
+                        ),
+                    label = stringResource(R.string.screenrecord_longer_timeout_switch_label),
+                    checked = parametersViewModel.longerDuration,
+                    onCheckedChange = { parametersViewModel.setLongerDuration(it) },
+                    modifier = Modifier,
+                )
+                RichSwitch(
+                    visible = rememberHasHevcHwEncoder(),
+                    icon =
+                        loadIcon(
+                            viewModel = drawableLoaderViewModel,
+                            resId = R.drawable.ic_hevc,
+                            contentDescription = null,
+                        ),
+                    label = stringResource(R.string.screenrecord_hevc_switch_label),
+                    checked = parametersViewModel.hevc,
+                    onCheckedChange = { parametersViewModel.setHevc(it) },
                     modifier = Modifier,
                 )
             }
@@ -375,4 +420,33 @@ private fun SettingsRow(
             content = content,
         )
     }
+}
+
+@Volatile private var cachedHasHevcHwEncoderSmall: Boolean? = null
+
+@Composable
+private fun rememberHasHevcHwEncoder(): Boolean {
+    val cached = cachedHasHevcHwEncoderSmall
+    if (cached != null) return cached
+    val result by produceState(initialValue = false) {
+        value = withContext(Dispatchers.IO) {
+            queryHasHevcHwEncoder().also { cachedHasHevcHwEncoderSmall = it }
+        }
+    }
+    return result
+}
+
+private fun queryHasHevcHwEncoder(): Boolean {
+    val mediaCodecList = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+    for (codecInfo in mediaCodecList.codecInfos) {
+        if (!codecInfo.isEncoder || !codecInfo.isHardwareAccelerated) {
+            continue
+        }
+        for (type in codecInfo.supportedTypes) {
+            if (type.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, ignoreCase = true)) {
+                return true
+            }
+        }
+    }
+    return false
 }

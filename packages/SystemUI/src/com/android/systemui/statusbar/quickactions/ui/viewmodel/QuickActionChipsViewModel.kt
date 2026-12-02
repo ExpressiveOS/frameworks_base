@@ -140,6 +140,7 @@ constructor(
     }
 
     override suspend fun onActivated() {
+        if (!StatusBarQuickActionChips.isEnabled) return
         coroutineScope {
             launch { avControlsChip.activate() }
             launch { mediaControlChip.activate() }

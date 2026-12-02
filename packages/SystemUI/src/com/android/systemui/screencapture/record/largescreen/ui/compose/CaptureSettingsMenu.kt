@@ -16,6 +16,8 @@
 
 package com.android.systemui.screencapture.record.largescreen.ui.compose
 
+import android.media.MediaCodecList
+import android.media.MediaFormat
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -52,6 +54,9 @@ import com.android.systemui.screencapture.common.ui.compose.LoadingIcon
 import com.android.systemui.screencapture.common.ui.compose.StyledTooltip
 import com.android.systemui.screencapture.common.ui.compose.loadIcon
 import com.android.systemui.screencapture.record.largescreen.ui.viewmodel.PreCaptureToolbarViewModel
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -161,6 +166,53 @@ fun CaptureSettingsMenu(viewModel: PreCaptureToolbarViewModel, screenRecordingSe
                 )
             }
 
+            val lowQualityIcon by
+                loadIcon(
+                    viewModel = viewModel,
+                    resId = R.drawable.ic_sr_quality,
+                    contentDescription = null,
+                )
+
+            SettingsMenuItem(
+                text = stringResource(R.string.screenrecord_lowquality_label),
+                leadingIcon = lowQualityIcon,
+                checked = recordParameters.lowQuality,
+                onCheckedChange = { recordParameters.setLowQuality(it) },
+                enabled = screenRecordingSelected,
+            )
+
+            val storageIcon by
+                loadIcon(
+                    viewModel = viewModel,
+                    resId = R.drawable.ic_storage,
+                    contentDescription = null,
+                )
+
+            SettingsMenuItem(
+                text = stringResource(R.string.screenrecord_longer_timeout_switch_label),
+                leadingIcon = storageIcon,
+                checked = recordParameters.longerDuration,
+                onCheckedChange = { recordParameters.setLongerDuration(it) },
+                enabled = screenRecordingSelected,
+            )
+
+            if (rememberHasHevcHwEncoder()) {
+                val hevcIcon by
+                    loadIcon(
+                        viewModel = viewModel,
+                        resId = R.drawable.ic_hevc,
+                        contentDescription = null,
+                    )
+
+                SettingsMenuItem(
+                    text = stringResource(R.string.screenrecord_hevc_switch_label),
+                    leadingIcon = hevcIcon,
+                    checked = recordParameters.hevc,
+                    onCheckedChange = { recordParameters.setHevc(it) },
+                    enabled = screenRecordingSelected,
+                )
+            }
+
             if (viewModel.customSaveLocationSupported) {
                 SaveLocationDropdown(
                     viewModel = viewModel,
@@ -211,4 +263,33 @@ private fun SettingsMenuItem(
         },
         enabled = enabled,
     )
+}
+
+@Volatile private var cachedHasHevcHwEncoder: Boolean? = null
+
+@Composable
+private fun rememberHasHevcHwEncoder(): Boolean {
+    val cached = cachedHasHevcHwEncoder
+    if (cached != null) return cached
+    val result by produceState(initialValue = false) {
+        value = withContext(Dispatchers.IO) {
+            queryHasHevcHwEncoder().also { cachedHasHevcHwEncoder = it }
+        }
+    }
+    return result
+}
+
+private fun queryHasHevcHwEncoder(): Boolean {
+    val mediaCodecList = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+    for (codecInfo in mediaCodecList.codecInfos) {
+        if (!codecInfo.isEncoder || !codecInfo.isHardwareAccelerated) {
+            continue
+        }
+        for (type in codecInfo.supportedTypes) {
+            if (type.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, ignoreCase = true)) {
+                return true
+            }
+        }
+    }
+    return false
 }

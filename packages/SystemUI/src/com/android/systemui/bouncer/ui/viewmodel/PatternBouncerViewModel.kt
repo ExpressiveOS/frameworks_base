@@ -32,6 +32,7 @@ import com.android.systemui.res.R
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -55,11 +56,16 @@ constructor(
         bouncerHapticPlayer = bouncerHapticPlayer,
     ) {
 
+    /** The current pattern size. */
+    val patternSize: StateFlow<Byte> = interactor.patternSize
+
     /** The number of columns in the dot grid. */
-    val columnCount = 3
+    val columnCount: Byte
+        get() = interactor.patternSize.value
 
     /** The number of rows in the dot grid. */
-    val rowCount = 3
+    val rowCount: Byte
+        get() = interactor.patternSize.value
 
     private var selectedDotSet: MutableSet<PatternDotViewModel> = SnapshotStateSet()
     /** The dots that were selected by the user, in the order of selection. */
@@ -89,6 +95,17 @@ constructor(
 
     override val lockoutMessageId = R.string.kg_too_many_failed_pattern_attempts_dialog_message
 
+    override suspend fun onActivated(): Nothing {
+        coroutineScope {
+            launch { super.onActivated() }
+            launch {
+                interactor.patternSize.collect {
+                    clearInput()
+                }
+            }
+            awaitCancellation()
+        }
+    }
     /** Notifies that the user has started a drag gesture across the dot grid. */
     fun onDragStart(startOffset: Offset) {
         onDown()
@@ -119,8 +136,10 @@ constructor(
         verticalOffsetPx: Float = 0f,
     ) {
         inputPosition = Offset(xPx, yPx)
-        val cellWidthPx = containerSizePx / columnCount
-        val cellHeightPx = containerSizePx / rowCount
+        val localX = xPx - horizontalOffset
+        val localY = yPx - verticalOffset
+        val cellWidthPx = containerSizePx.toFloat() / columnCount
+        val cellHeightPx = containerSizePx.toFloat() / rowCount
 
         val adjustedXPx = xPx - horizontalOffsetPx
         val adjustedYPx = yPx - verticalOffsetPx
@@ -135,8 +154,8 @@ constructor(
             return
         }
 
-        val dotPixelX = dotColumn * cellWidthPx + cellWidthPx / 2
-        val dotPixelY = dotRow * cellHeightPx + cellHeightPx / 2
+        val dotPixelX = dotColumn * cellWidthPx + cellWidthPx / 2f
+        val dotPixelY = dotRow * cellHeightPx + cellHeightPx / 2f
 
         val distance = sqrt((adjustedXPx - dotPixelX).pow(2) + (adjustedYPx - dotPixelY).pow(2))
         val hitRadius = hitFactor * min(cellWidthPx, cellHeightPx) / 2
@@ -148,27 +167,26 @@ constructor(
         if (hitDot != null && !selectedDotSet.contains(hitDot)) {
             val skippedOverDots =
                 currentDot?.let { previousDot ->
-                    buildList {
-                        var dot = previousDot
-                        while (dot != hitDot) {
-                            // Move along the direction of the line connecting the previously
-                            // selected dot and current hit dot, and see if they were skipped over
-                            // but fall on that line.
-                            if (dot.isOnLineSegment(previousDot, hitDot)) {
-                                add(dot)
+                    val dRow = hitDot.y - previousDot.y
+                    val dColumn = hitDot.x - previousDot.x
+                    if (dRow == 0 || dColumn == 0 || abs(dRow) == abs(dColumn)) {
+                        buildList {
+                            var fillInRow = previousDot.y
+                            var fillInColumn = previousDot.x
+                            val stepRow = if (dRow > 0) 1 else if (dRow < 0) -1 else 0
+                            val stepCol = if (dColumn > 0) 1 else if (dColumn < 0) -1 else 0
+                            while (true) {
+                                fillInRow += stepRow
+                                fillInColumn += stepCol
+                                if (fillInRow == hitDot.y && fillInColumn == hitDot.x) break
+                                val gapDot = PatternDotViewModel(x = fillInColumn, y = fillInRow)
+                                if (!selectedDotSet.contains(gapDot)) {
+                                    add(gapDot)
+                                }
                             }
-                            dot =
-                                PatternDotViewModel(
-                                    x =
-                                        if (hitDot.x > dot.x) {
-                                            dot.x + 1
-                                        } else if (hitDot.x < dot.x) dot.x - 1 else dot.x,
-                                    y =
-                                        if (hitDot.y > dot.y) {
-                                            dot.y + 1
-                                        } else if (hitDot.y < dot.y) dot.y - 1 else dot.y,
-                                )
                         }
+                    } else {
+                        emptyList()
                     }
                 } ?: emptyList()
 
@@ -245,34 +263,6 @@ constructor(
     companion object {
         private const val MIN_DOT_HIT_FACTOR = 0.2f
     }
-}
-
-/**
- * Determines whether [this] dot is present on the line segment connecting [first] and [second]
- * dots.
- */
-private fun PatternDotViewModel.isOnLineSegment(
-    first: PatternDotViewModel,
-    second: PatternDotViewModel,
-): Boolean {
-    val anotherPoint = this
-    // No need to consider any points outside the bounds of two end points
-    val isWithinBounds =
-        anotherPoint.x.isBetween(first.x, second.x) && anotherPoint.y.isBetween(first.y, second.y)
-    if (!isWithinBounds) {
-        return false
-    }
-
-    // Uses the 2 point line equation: (y-y1)/(x-x1) = (y2-y1)/(x2-x1)
-    // which can be rewritten as:      (y-y1)*(x2-x1) = (x-x1)*(y2-y1)
-    // This is true for any point on the line passing through these two points
-    return (anotherPoint.y - first.y) * (second.x - first.x) ==
-        (anotherPoint.x - first.x) * (second.y - first.y)
-}
-
-/** Is [this] Int between [a] and [b] */
-private fun Int.isBetween(a: Int, b: Int): Boolean {
-    return (this in a..b) || (this in b..a)
 }
 
 data class PatternDotViewModel(val x: Int, val y: Int) {

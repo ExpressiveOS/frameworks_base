@@ -26,10 +26,15 @@ import static com.android.systemui.biometrics.shared.model.FaceSensorInfoKt.toFa
 import static com.android.systemui.biometrics.shared.model.FingerprintSensorInfoKt.toFingerprintSensorInfo;
 
 import android.animation.Animator;
+import android.animation.ValueAnimator;
 import android.annotation.IntDef;
 import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.app.AlertDialog;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.PixelFormat;
@@ -56,6 +61,9 @@ import android.view.ViewPropertyAnimator;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.os.PowerManager;
+import android.view.CrossWindowBlurListeners;
+import java.util.function.Consumer;
 import android.view.animation.Interpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -72,6 +80,9 @@ import com.android.internal.jank.InteractionJankMonitor;
 import com.android.internal.widget.LockPatternUtils;
 import com.android.systemui.biometrics.AuthPanelController;
 import com.android.systemui.biometrics.Utils;
+import com.android.internal.widget.LockPatternView;
+import com.android.systemui.Flags;
+import com.android.systemui.biometrics.AuthController.ScaleFactorProvider;
 import com.android.systemui.biometrics.domain.interactor.PromptSelectorInteractor;
 import com.android.systemui.biometrics.plugins.AuthContextPlugins;
 import com.android.systemui.biometrics.shared.model.BiometricModalities;
@@ -177,6 +188,15 @@ public class AuthContainerView extends LinearLayout
     private final AuthPanelController mPanelController;
     private final ViewGroup mLayout;
     private final ImageView mBackgroundView;
+    private boolean mCrossWindowBlurRegistered;
+    private final Consumer<Boolean> mCrossWindowBlurListener =
+            enabled -> updateBackdropBlur();
+    private final BroadcastReceiver mPowerSaveReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            updateBackdropBlur();
+        }
+    };
     private final View mPanelView;
     private final float mTranslationY;
     @VisibleForTesting @ContainerState int mContainerState = STATE_UNKNOWN;
@@ -350,7 +370,7 @@ public class AuthContainerView extends LinearLayout
         mFallbackViewModelFactory = fallbackViewModelFactory;
         mTranslationY = getResources()
                 .getDimension(R.dimen.biometric_dialog_animation_translation_offset);
-        mLinearOutSlowIn = Interpolators.LINEAR_OUT_SLOW_IN;
+        mLinearOutSlowIn = Interpolators.EMPHASIZED_DECELERATE;
         mBiometricCallback = new BiometricCallback();
         mMSDLPlayer = msdlPlayer;
 
@@ -500,6 +520,11 @@ public class AuthContainerView extends LinearLayout
             final CredentialViewModel vm = mCredentialViewModelFactory.create();
             ((CredentialView) mCredentialView).init(vm, this, mPanelController, false,
                     mBiometricCallback, mAuthContextPlugins);
+            if (credentialType instanceof PromptKind.Pattern) {
+                LockPatternView lockPatternView = mCredentialView.findViewById(R.id.lockPattern);
+                lockPatternView.setLockPatternSize(
+                        mLockPatternUtils.getLockPatternSize(mConfig.mUserId));
+            }
             credentialView.addView(mCredentialView);
         }
     }
@@ -679,6 +704,17 @@ public class AuthContainerView extends LinearLayout
                 startEnterAnimation();
             }
         }
+        if (Flags.blurOnMoreSurfaces() && CrossWindowBlurListeners.CROSS_WINDOW_BLUR_SUPPORTED
+                && !mCrossWindowBlurRegistered) {
+            CrossWindowBlurListeners.getInstance().addListener(
+                    mContext.getMainExecutor(), mCrossWindowBlurListener);
+            mContext.registerReceiver(
+                    mPowerSaveReceiver,
+                    new IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+                    Context.RECEIVER_NOT_EXPORTED);
+            mCrossWindowBlurRegistered = true;
+            updateBackdropBlur();
+        }
         OnBackInvokedDispatcher dispatcher = findOnBackInvokedDispatcher();
         if (dispatcher != null) {
             dispatcher.registerOnBackInvokedCallback(
@@ -705,7 +741,7 @@ public class AuthContainerView extends LinearLayout
             mSurfaceView.setAlpha(0f);
         }
         final long animateDuration =
-                mConfig.mSkipAnimation ? 0 : ANIMATION_DURATION_SHOW_MS;
+                (mConfig.mSkipAnimation || !ValueAnimator.areAnimatorsEnabled()) ? 0 : ANIMATION_DURATION_SHOW_MS;
         postOnAnimation(() -> {
             animate()
                     .alpha(1f)
@@ -773,6 +809,15 @@ public class AuthContainerView extends LinearLayout
 
     @Override
     public void onDetachedFromWindow() {
+        if (mCrossWindowBlurRegistered) {
+            CrossWindowBlurListeners.getInstance().removeListener(mCrossWindowBlurListener);
+            try {
+                mContext.unregisterReceiver(mPowerSaveReceiver);
+            } catch (IllegalArgumentException ignored) {
+                // Already unregistered.
+            }
+            mCrossWindowBlurRegistered = false;
+        }
         OnBackInvokedDispatcher dispatcher = findOnBackInvokedDispatcher();
         if (dispatcher != null) {
             findOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(mBackCallback);
@@ -791,9 +836,51 @@ public class AuthContainerView extends LinearLayout
     public void show(WindowManager wm) {
         final boolean isDesktop =
                 mContext.getPackageManager().hasSystemFeature(PackageManager.FEATURE_PC);
-        wm.addView(this, getLayoutParams(mWindowToken, mConfig.mPromptInfo.getTitle(),
+        final WindowManager.LayoutParams lp = getLayoutParams(
+                mWindowToken,
+                mConfig.mPromptInfo.getTitle(),
                 mPromptViewModel.getPromptKind().getValue().isCredential(),
-                mConfig.mPromptInfo.isEmbeddedPrompt(), isDesktop));
+                mConfig.mPromptInfo.isEmbeddedPrompt(),
+                isDesktop);
+        applyBackdropBlurParams(lp, isBackdropBlurEnabled());
+        wm.addView(this, lp);
+    }
+
+    private boolean isBackdropBlurEnabled() {
+        if (!Flags.blurOnMoreSurfaces() || !CrossWindowBlurListeners.CROSS_WINDOW_BLUR_SUPPORTED) {
+            return false;
+        }
+        final PowerManager pm = mContext.getSystemService(PowerManager.class);
+        if (pm != null && pm.isPowerSaveMode()) {
+            return false;
+        }
+        return CrossWindowBlurListeners.getInstance().isCrossWindowBlurEnabled();
+    }
+
+    private void applyBackdropBlurParams(WindowManager.LayoutParams lp, boolean enabled) {
+        if (enabled) {
+            lp.flags |= WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
+            lp.setBlurBehindRadius(
+                    getResources().getDimensionPixelSize(R.dimen.max_window_blur_radius) / 2);
+        } else {
+            lp.flags &= ~WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
+            lp.setBlurBehindRadius(0);
+        }
+    }
+
+    private void updateBackdropBlur() {
+        if (!isAttachedToWindow() || mWindowManager == null || getViewRootImpl() == null) {
+            return;
+        }
+        final WindowManager.LayoutParams lp = getViewRootImpl().mWindowAttributes;
+        final boolean shouldBlur = isBackdropBlurEnabled();
+        final boolean currentlyBlurred =
+                (lp.flags & WindowManager.LayoutParams.FLAG_BLUR_BEHIND) != 0
+                        && lp.getBlurBehindRadius() > 0;
+        if (shouldBlur != currentlyBlurred) {
+            applyBackdropBlurParams(lp, shouldBlur);
+            mWindowManager.updateViewLayout(this, lp);
+        }
     }
 
     private void forceExecuteAnimatedIn() {
@@ -932,7 +1019,7 @@ public class AuthContainerView extends LinearLayout
         boolean isEmbeddedPrompt = embeddedBpApi() && mConfig.mPromptInfo.isEmbeddedPrompt();
 
         final long animateDuration;
-        if (mConfig.mSkipAnimation) {
+        if (mConfig.mSkipAnimation || !ValueAnimator.areAnimatorsEnabled()) {
             animateDuration = 0;
         } else if (isEmbeddedPrompt) {
             animateDuration = ANIMATION_DURATION_EMBEDDED_AWAY_MS;
@@ -974,7 +1061,7 @@ public class AuthContainerView extends LinearLayout
             }
 
             animator.setDuration(animateDuration)
-                    .setInterpolator(mLinearOutSlowIn)
+                    .setInterpolator(Interpolators.EMPHASIZED_ACCELERATE)
                     .setListener(getJankListener(this, DISMISS, animateDuration))
                     .setUpdateListener(animation -> {
                         if (mSurfaceView != null) {

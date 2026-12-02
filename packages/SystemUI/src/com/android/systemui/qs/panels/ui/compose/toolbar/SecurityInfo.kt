@@ -35,7 +35,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import android.view.HapticFeedbackConstants
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -61,7 +63,11 @@ fun SecurityInfo(
     val onClick: ((Expandable) -> Unit)? =
         viewModel.onClick?.let { onClick ->
             val context = LocalContext.current
-            { expandable -> onClick(context, expandable) }
+            val view = LocalView.current
+            { expandable ->
+                view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                onClick(context, expandable)
+            }
         }
     val interactionSource = remember { MutableInteractionSource() }
     Tooltip(text = viewModel.model.text, modifier = modifier, enabled = qsToolbarTweaks()) {

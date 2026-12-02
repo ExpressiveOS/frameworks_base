@@ -61,6 +61,8 @@ constructor(
 
     val credentialKind: Flow<CredentialKind> = promptSelectorInteractor.credentialKind
 
+    val patternSize: Flow<Byte> = promptSelectorInteractor.patternSize
+
     val isAnyKeyboardConnected: Flow<Boolean> = keyguardKeyboardInteractor.isAnyKeyboardConnected
 
     /**
@@ -271,10 +273,12 @@ constructor(
      */
     suspend fun checkCredential(
         pattern: List<LockPatternView.Cell>,
+        patternSize: Byte,
         header: CredentialHeaderViewModel,
     ): ByteArray? =
         checkCredential(
-            promptCredentialInteractor.checkCredential(header.asRequest(), pattern = pattern)
+            promptCredentialInteractor.checkCredential(header.asRequest(), pattern = pattern,
+            patternSize = patternSize)
         )
 
     /**

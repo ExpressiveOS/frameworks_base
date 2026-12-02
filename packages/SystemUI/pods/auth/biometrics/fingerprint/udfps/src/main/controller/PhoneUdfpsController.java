@@ -24,6 +24,7 @@ import static android.hardware.biometrics.BiometricRequestConstants.REASON_AUTH_
 import static android.hardware.biometrics.BiometricRequestConstants.REASON_AUTH_KEYGUARD;
 import static android.hardware.biometrics.BiometricRequestConstants.REASON_ENROLL_ENROLLING;
 import static android.hardware.biometrics.BiometricRequestConstants.REASON_ENROLL_FIND_SENSOR;
+import static android.hardware.biometrics.BiometricSourceType.FINGERPRINT;
 
 import static com.android.internal.util.LatencyTracker.ACTION_UDFPS_ILLUMINATE;
 import static com.android.internal.util.LatencyTracker.ACTION_UDFPS_OVERLAY_ATTACHED_AFTER_GOING_TO_SLEEP;
@@ -34,9 +35,11 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.res.Configuration;
 import android.graphics.Rect;
 import android.hardware.biometrics.BiometricFingerprintConstants;
 import android.hardware.biometrics.BiometricPrompt;
+import android.hardware.biometrics.BiometricSourceType;
 import android.hardware.biometrics.SensorProperties;
 import android.hardware.display.DisplayManager;
 import android.hardware.fingerprint.FingerprintManager;
@@ -51,6 +54,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.Trace;
+import android.os.UserHandle;
 import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.provider.Settings;
@@ -70,6 +74,7 @@ import com.android.internal.annotations.VisibleForTesting;
 import com.android.internal.logging.InstanceId;
 import com.android.internal.util.LatencyTracker;
 import com.android.keyguard.KeyguardUpdateMonitor;
+import com.android.keyguard.KeyguardUpdateMonitorCallback;
 import com.android.keyguard.UserActivityNotifier;
 import com.android.systemui.Dumpable;
 import com.android.systemui.Flags;
@@ -79,6 +84,9 @@ import com.android.systemui.biometrics.BiometricDisplayListener;
 import com.android.systemui.biometrics.UdfpsControllerOverlay;
 import com.android.systemui.biometrics.UdfpsHapticsSimulator;
 import com.android.systemui.biometrics.UdfpsShell;
+import com.android.systemui.biometrics.AuthController;
+import com.android.systemui.biometrics.MtkUdfpsScrimController;
+import com.android.systemui.biometrics.UdfpsAnimation;
 import com.android.systemui.biometrics.dagger.BiometricsBackground;
 import com.android.systemui.biometrics.dagger.UdfpsUiThread;
 import com.android.systemui.biometrics.domain.interactor.UdfpsOverlayInteractor;
@@ -88,11 +96,13 @@ import com.android.systemui.biometrics.udfps.NormalizedTouchData;
 import com.android.systemui.biometrics.udfps.SinglePointerTouchProcessor;
 import com.android.systemui.biometrics.udfps.TouchProcessor;
 import com.android.systemui.biometrics.udfps.TouchProcessorResult;
+import com.android.systemui.biometrics.ui.view.UdfpsTouchOverlay;
 import com.android.systemui.biometrics.ui.viewmodel.DefaultUdfpsTouchOverlayViewModel;
 import com.android.systemui.biometrics.ui.viewmodel.DeviceEntryUdfpsTouchOverlayViewModel;
 import com.android.systemui.biometrics.ui.viewmodel.PromptUdfpsTouchOverlayViewModel;
 import com.android.systemui.bouncer.domain.interactor.AlternateBouncerInteractor;
 import com.android.systemui.bouncer.domain.interactor.PrimaryBouncerInteractor;
+import com.android.systemui.brightness.domain.interactor.BrightnessMirrorShowingInteractor;
 import com.android.systemui.dagger.SysUISingleton;
 import com.android.systemui.dagger.qualifiers.Application;
 import com.android.systemui.dagger.qualifiers.Main;
@@ -130,6 +140,7 @@ import kotlinx.coroutines.CoroutineScope;
 import java.io.PrintWriter;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Executor;
 
@@ -233,6 +244,8 @@ public class PhoneUdfpsController implements UdfpsController {
     @NonNull
     private final Handler mUdfpsUiHandler;
     @NonNull private final Handler mMainHandler;
+    @NonNull private final BrightnessMirrorShowingInteractor mBrightnessMirrorShowingInteractor;
+    @NonNull private final AuthController mAuthController;
     private final boolean mIgnoreRefreshRate;
     private final KeyguardTransitionInteractor mKeyguardTransitionInteractor;
 
@@ -280,9 +293,21 @@ public class PhoneUdfpsController implements UdfpsController {
     private boolean mAttemptedToDismissKeyguard;
     private final Set<UdfpsController.Callback> mCallbacks = new HashSet<>();
 
+    private boolean mUseMtkGhbmDimming;
+
+    private UdfpsAnimation mUdfpsAnimation;
+    private boolean mKeyguardCallbackRegistered = false;
+
+    private boolean mDisableSmartPixels;
+    private boolean mSmartPixelsFlag;
+    private boolean mSmartPixelsEnabled;
+
     private final ScreenLifecycle.Observer mScreenObserver = new ScreenLifecycle.Observer() {
         @Override
         public void onScreenTurnedOn() {
+            if (mDisableSmartPixels) {
+                isSmartPixelsEnabled();
+            }
             mScreenOn = true;
             if (mAodInterruptRunnable != null) {
                 mAodInterruptRunnable.run();
@@ -310,6 +335,56 @@ public class PhoneUdfpsController implements UdfpsController {
 
 
 
+    private ConfigurationController.ConfigurationListener mConfigurationListener =
+            new ConfigurationController.ConfigurationListener() {
+                @Override
+                public void onThemeChanged() {
+                    updateUdfpsAnimation();
+                }
+
+                @Override
+                public void onUiModeChanged() {
+                    updateUdfpsAnimation();
+                }
+
+                @Override
+                public void onConfigChanged(Configuration newConfig) {
+                    updateUdfpsAnimation();
+                }
+            };
+
+    private final KeyguardUpdateMonitorCallback mKeyguardCallback = new KeyguardUpdateMonitorCallback() {
+        @Override
+        public void onBiometricAuthFailed(@NonNull BiometricSourceType type) {
+            if (type == FINGERPRINT && mOverlay != null) {
+                mFgExecutor.execute(() -> hideUdfpsAnimation());
+            }
+        }
+
+        @Override
+        public void onBiometricError(int msgId, String errString,
+                @NonNull BiometricSourceType type) {
+            if (type == FINGERPRINT && mOverlay != null) {
+                mFgExecutor.execute(() -> hideUdfpsAnimation());
+            }
+        }
+
+        @Override
+        public void onLockedOutStateChanged(@NonNull BiometricSourceType type) {
+            if (type == FINGERPRINT && mOverlay != null) {
+                mFgExecutor.execute(() -> hideUdfpsAnimation());
+            }
+        }
+
+        @Override
+        public void onBiometricAuthenticated(int userId, BiometricSourceType type,
+                boolean isStrongBiometric) {
+            if (mOverlay != null) {
+                mFgExecutor.execute(() -> hideUdfpsAnimation());
+            }
+        }
+    };
+
     @Override
     public void dump(@NonNull PrintWriter pw, @NonNull String[] args) {
         final int touchConfigId = mContext.getResources().getInteger(
@@ -327,6 +402,7 @@ public class PhoneUdfpsController implements UdfpsController {
                     () ->
                             PhoneUdfpsController.this.showUdfpsOverlay(
                                     new UdfpsControllerOverlay(
+                                            mContext,
                                             mInflater,
                                             mWindowManager,
                                             mAccessibilityManager,
@@ -341,8 +417,10 @@ public class PhoneUdfpsController implements UdfpsController {
                                             mDeviceEntryUdfpsTouchOverlayViewModel,
                                             mDefaultUdfpsTouchOverlayViewModel,
                                             mPromptUdfpsTouchOverlayViewModel,
+                                            mShadeInteractor,
                                             mUdfpsOverlayInteractor,
                                             mPowerInteractor,
+                                            mBrightnessMirrorShowingInteractor,
                                             mScope,
                                             mLegacySceneInteractorLazy,
                                             mUdfpsUiHandler,
@@ -372,13 +450,13 @@ public class PhoneUdfpsController implements UdfpsController {
             if (isUltrasonic()) {
                 if (acquiredInfo == FINGERPRINT_ACQUIRED_START) {
                     mFgExecutor.execute(() -> {
-                        for (Callback cb : mCallbacks) {
+                        for (UdfpsController.Callback cb : mCallbacks) {
                             cb.onFingerDown();
                         }
                     });
                 } else {
                     mFgExecutor.execute(() -> {
-                        for (Callback cb : mCallbacks) {
+                        for (UdfpsController.Callback cb : mCallbacks) {
                             cb.onFingerUp();
                         }
                     });
@@ -464,6 +542,9 @@ public class PhoneUdfpsController implements UdfpsController {
          * Debug to run setIgnoreDisplayTouches
          */
         public void debugSetIgnoreDisplayTouches(boolean ignoreTouch) {
+            if (UdfpsController.this.mFingerprintManager == null || mSensorProps == null) {
+                return;
+            }
             final long requestId = (mOverlay != null) ? mOverlay.getRequestId() : 0L;
             PhoneUdfpsController.this.mFingerprintManager.setIgnoreDisplayTouches(
                     requestId, mSensorProps.sensorId, ignoreTouch);
@@ -478,8 +559,12 @@ public class PhoneUdfpsController implements UdfpsController {
      */
     public void updateOverlayParams(@NonNull FingerprintSensorPropertiesInternal sensorProps,
             @NonNull UdfpsOverlayParams overlayParams) {
-        if (mSensorProps.sensorId != sensorProps.sensorId) {
+        final boolean sensorChanged = mSensorProps == null
+                || mSensorProps.sensorId != sensorProps.sensorId
+                || mSensorProps.sensorType != sensorProps.sensorType;
+        if (sensorChanged) {
             mSensorProps = sensorProps;
+            updateDisableSmartPixelsFlag();
             Log.w(TAG, "updateUdfpsParams | sensorId has changed");
         }
 
@@ -491,6 +576,13 @@ public class PhoneUdfpsController implements UdfpsController {
             } else {
                 redrawOverlay();
             }
+        }
+
+        if (sensorChanged && com.android.internal.util.expressiveos.Utils.isPackageInstalled(
+                mContext, "org.expressiveos.udfps.animations")) {
+            updateUdfpsAnimation();
+        } else if (mUdfpsAnimation != null) {
+            mUdfpsAnimation.updatePosition(mOverlayParams);
         }
     }
 
@@ -745,12 +837,14 @@ public class PhoneUdfpsController implements UdfpsController {
             Lazy<PromptUdfpsTouchOverlayViewModel> promptUdfpsTouchOverlayViewModel,
             @NonNull UdfpsOverlayInteractor udfpsOverlayInteractor,
             @NonNull PowerInteractor powerInteractor,
+            @NonNull BrightnessMirrorShowingInteractor brightnessMirrorShowingInteractor,
             @Application CoroutineScope scope,
             UserActivityNotifier userActivityNotifier,
             Lazy<WakefulnessLifecycle> wakefulnessLifecycle,
             MSDLPlayer msdlPlayer,
             Lazy<LegacySceneInteractor> sceneInteractorLazy,
-            @UdfpsUiThread Handler udfpsUiHandler) {
+            @UdfpsUiThread Handler udfpsUiHandler,
+            @NonNull AuthController authController) {
         mContext = context;
         mExecution = execution;
         mVibrator = vibrator;
@@ -778,7 +872,8 @@ public class PhoneUdfpsController implements UdfpsController {
         mSystemClock = systemClock;
         mLatencyTracker = latencyTracker;
         mActivityTransitionAnimator = activityTransitionAnimator;
-        mSensorProps = new FingerprintSensorPropertiesInternal(
+        FingerprintSensorPropertiesInternal udfpsProps = findFirstUdfps();
+        mSensorProps = udfpsProps != null ? udfpsProps : new FingerprintSensorPropertiesInternal(
                 -1 /* sensorId */,
                 SensorProperties.STRENGTH_CONVENIENCE,
                 0 /* maxEnrollmentsPerUser */,
@@ -792,6 +887,7 @@ public class PhoneUdfpsController implements UdfpsController {
         mAlternateBouncerInteractor = alternateBouncerInteractor;
         mUdfpsOverlayInteractor = udfpsOverlayInteractor;
         mPowerInteractor = powerInteractor;
+        mBrightnessMirrorShowingInteractor = brightnessMirrorShowingInteractor;
         mScope = scope;
         mInputManager = inputManager;
         mSelectedUserInteractor = selectedUserInteractor;
@@ -808,6 +904,8 @@ public class PhoneUdfpsController implements UdfpsController {
         mMainHandler = mainHandler;
 
         mDumpManager.registerDumpable(TAG, this);
+        
+        mAuthController = authController;
 
         mOrientationListener = new BiometricDisplayListener(
                 context,
@@ -823,7 +921,9 @@ public class PhoneUdfpsController implements UdfpsController {
         mDeviceEntryFaceAuthInteractor = deviceEntryFaceAuthInteractor;
 
         final UdfpsOverlayController mUdfpsOverlayController = new UdfpsOverlayController();
-        mFingerprintManager.setUdfpsOverlayController(mUdfpsOverlayController);
+        if (mFingerprintManager != null) {
+            mFingerprintManager.setUdfpsOverlayController(mUdfpsOverlayController);
+        }
 
         final IntentFilter filter = new IntentFilter();
         filter.addAction(Intent.ACTION_CLOSE_SYSTEM_DIALOGS);
@@ -836,6 +936,66 @@ public class PhoneUdfpsController implements UdfpsController {
         mWakefulnessLifecycle = wakefulnessLifecycle.get();
         if (mWakefulnessLifecycle != null) {
             mWakefulnessLifecycle.addObserver(mWakefulnessLifecycleObserver);
+        }
+
+        mUseMtkGhbmDimming = mContext.getResources().getBoolean(
+            com.android.systemui.res.R.bool.config_udfpsMtkGhbmDimming);
+
+        updateDisableSmartPixelsFlag();
+
+        if (com.android.internal.util.expressiveos.Utils.isPackageInstalled(mContext,
+                "org.expressiveos.udfps.animations")) {
+            updateUdfpsAnimation();
+            mConfigurationController.addCallback(mConfigurationListener);
+        }
+    }
+
+    private void updateDisableSmartPixelsFlag() {
+        mDisableSmartPixels = mContext.getResources().getBoolean(
+                com.android.systemui.res.R.bool.config_disableSmartPixelsOnUDFPS)
+                || (mSensorProps != null && mSensorProps.isOpticalUdfps());
+    }
+
+    private void updateUdfpsAnimation() {
+        final boolean wasKeyguard = mUdfpsAnimation != null && mUdfpsAnimation.isKeyguard();
+        if (mUdfpsAnimation != null) {
+            mUdfpsAnimation.removeAnimation();
+            mUdfpsAnimation = null;
+        }
+        if (mSensorProps == null || !mSensorProps.isAnyUdfpsType()) {
+            return;
+        }
+        mUdfpsAnimation = new UdfpsAnimation(mContext, mWindowManager, mSensorProps, mAuthController);
+        mUdfpsAnimation.updatePosition(mOverlayParams);
+        if (wasKeyguard || (mOverlay != null
+                && (mOverlay.getRequestReason() == REASON_AUTH_KEYGUARD
+                        || mKeyguardStateController.isShowing()
+                        || mStatusBarStateController.isDozing()))) {
+            mUdfpsAnimation.setIsKeyguard(true);
+        }
+    }
+
+    private void isSmartPixelsEnabled() {
+        if (!mSmartPixelsFlag) {
+            mSmartPixelsEnabled = Settings.Secure.getIntForUser(
+                    mContext.getContentResolver(), Settings.Secure.SMART_PIXEL_FILTER_ENABLED,
+                    0, UserHandle.USER_CURRENT) != 0;
+        }
+    }
+
+    private void disableSmartPixels() {
+        if (mSmartPixelsEnabled) {
+            Settings.Secure.putIntForUser(mContext.getContentResolver(),
+                    Settings.Secure.SMART_PIXEL_FILTER_ENABLED,
+                    0, UserHandle.USER_CURRENT);
+        }
+    }
+
+    private void enableSmartPixels() {
+        if (mSmartPixelsEnabled) {
+            Settings.Secure.putIntForUser(mContext.getContentResolver(),
+                    Settings.Secure.SMART_PIXEL_FILTER_ENABLED,
+                    1, UserHandle.USER_CURRENT);
         }
     }
 
@@ -855,6 +1015,24 @@ public class PhoneUdfpsController implements UdfpsController {
                         + "vibration. Either the controller overlay is null or has no view");
             }
         }
+    }
+
+    @Nullable
+    private FingerprintSensorPropertiesInternal findFirstUdfps() {
+        if (mFingerprintManager == null) {
+            return null;
+        }
+        List<FingerprintSensorPropertiesInternal> sensorProps =
+                mFingerprintManager.getSensorPropertiesInternal();
+        if (sensorProps == null) {
+            return null;
+        }
+        for (FingerprintSensorPropertiesInternal props : sensorProps) {
+            if (props.isAnyUdfpsType()) {
+                return props;
+            }
+        }
+        return null;
     }
 
     @Override
@@ -880,6 +1058,17 @@ public class PhoneUdfpsController implements UdfpsController {
 
         mOverlay = overlay;
         final int requestReason = overlay.getRequestReason();
+
+        if (mDisableSmartPixels) {
+            isSmartPixelsEnabled();
+        }
+        if (mUdfpsAnimation != null) {
+            mUdfpsAnimation.setIsKeyguard(
+                    requestReason == REASON_AUTH_KEYGUARD
+                            || mKeyguardStateController.isShowing()
+                            || mStatusBarStateController.isDozing());
+        }
+
         if (requestReason == REASON_AUTH_KEYGUARD
                 && !mKeyguardUpdateMonitor.isFingerprintDetectionRunning()) {
             Log.d(TAG, "Attempting to showUdfpsOverlay when fingerprint detection"
@@ -929,6 +1118,11 @@ public class PhoneUdfpsController implements UdfpsController {
         } else {
             Log.d(TAG, "showUdfpsOverlay | the overlay is already showing");
         }
+
+        if (!mKeyguardCallbackRegistered) {
+            mKeyguardUpdateMonitor.registerCallback(mKeyguardCallback);
+            mKeyguardCallbackRegistered = true;
+        }
     }
 
     private void hideUdfpsOverlay() {
@@ -937,14 +1131,41 @@ public class PhoneUdfpsController implements UdfpsController {
         if (mOverlay != null) {
             // Reset the controller back to its starting state.
             onFingerUp(mOverlay.getRequestId());
-            final boolean removed = mOverlay.hide();
+
+            // Ensure HBM views are removed from WindowManager
+            if (mUseMtkGhbmDimming) {
+                View hbmView = mOverlay.getHbmView();
+                if (hbmView != null) {
+                    hbmView.setVisibility(View.GONE);
+                }
+            }
+
+            boolean removed = false;
+            try {
+                removed = mOverlay.hide();
+            } catch (IllegalArgumentException e) {
+                Log.w(TAG, "hideUdfpsOverlay | view already detached", e);
+            }
             mKeyguardViewManager.hideAlternateBouncer(
                     /* updateScrim */ true,
                     /* clearDismissAction */ false
             );
+            hideUdfpsAnimation();
             Log.v(TAG, "hideUdfpsOverlay | removing window: " + removed);
         } else {
             Log.v(TAG, "hideUdfpsOverlay | the overlay is already hidden");
+        }
+
+        if (mDisableSmartPixels && mSmartPixelsFlag) {
+            if (mSmartPixelsEnabled) {
+                enableSmartPixels();
+            }
+            mSmartPixelsFlag = false;
+        }
+
+        if (mKeyguardCallbackRegistered) {
+            mKeyguardUpdateMonitor.removeCallback(mKeyguardCallback);
+            mKeyguardCallbackRegistered = false;
         }
 
         mOverlay = null;
@@ -957,6 +1178,9 @@ public class PhoneUdfpsController implements UdfpsController {
         }
         if (mUdfpsDisplayMode != null) {
             mUdfpsDisplayMode.disable(null);
+        }
+        if (mOverlay != null) {
+            mOverlay.setIlluminationRequested(false);
         }
     }
 
@@ -1142,6 +1366,12 @@ public class PhoneUdfpsController implements UdfpsController {
                     + " current: " + mOverlay.getRequestId());
             return;
         }
+        if (mDisableSmartPixels) {
+            if (!mSmartPixelsFlag && mSmartPixelsEnabled) {
+                disableSmartPixels();
+            }
+            mSmartPixelsFlag = true;
+        }
         if (isOptical()) {
             mLatencyTracker.onActionStart(ACTION_UDFPS_ILLUMINATE);
         }
@@ -1162,10 +1392,36 @@ public class PhoneUdfpsController implements UdfpsController {
         mOnFingerDown = true;
         mFingerprintManager.onPointerDown(requestId, mSensorProps.sensorId, pointerId, x, y,
                 minor, major, orientation, time, gestureStart, isAod);
+
+        if (mUseMtkGhbmDimming && mOverlay != null) {
+            View hbmView = mOverlay.getHbmView(); // Ensure UdfpsControllerOverlay exposes this
+            WindowManager.LayoutParams hbmParams = mOverlay.getHbmLayoutParamsFull();
+
+            if (hbmView != null && hbmParams != null) {
+                MtkUdfpsScrimController mtkController = MtkUdfpsScrimController.getInstance(mContext);
+
+                int brightness = mtkController.getSystemBrightness();
+                float alpha = mtkController.calculateAlpha(brightness);
+
+                Log.d(TAG, "UDFPS Scrim: Brightness=" + brightness + " CalculatedAlpha=" + alpha);
+
+                if (hbmView.getVisibility() != View.VISIBLE) {
+                    hbmView.setVisibility(View.VISIBLE);
+                }
+
+                if (Math.abs(hbmParams.alpha - alpha) > 0.001f) {
+                    hbmParams.alpha = alpha;
+                    mWindowManager.updateViewLayout(hbmView, hbmParams);
+                }
+            }
+        }
+
         Trace.endAsyncSection("UdfpsController.e2e.onPointerDown", 0);
 
-        final View view = mOverlay.getTouchOverlay();
-        if (view != null && isOptical()) {
+        if (isOptical()) {
+            if (mOverlay != null) {
+                mOverlay.setIlluminationRequested(true);
+            }
             if (mIgnoreRefreshRate) {
                 dispatchOnUiReady(requestId);
             } else {
@@ -1174,10 +1430,11 @@ public class PhoneUdfpsController implements UdfpsController {
         }
 
         if (isOptical()) {
-            for (Callback cb : mCallbacks) {
+            for (UdfpsController.Callback cb : mCallbacks) {
                 cb.onFingerDown();
             }
         }
+        showUdfpsAnimation();
     }
 
     private void onFingerUp(long requestId) {
@@ -1208,17 +1465,49 @@ public class PhoneUdfpsController implements UdfpsController {
         mExecution.assertIsMainThread();
         mActivePointerId = MotionEvent.INVALID_POINTER_ID;
         mAcquiredReceived = false;
+
+        if (mDisableSmartPixels) {
+            if (mSmartPixelsFlag && mSmartPixelsEnabled) {
+                enableSmartPixels();
+            }
+            mSmartPixelsFlag = false;
+        }
+
         if (mOnFingerDown) {
             mFingerprintManager.onPointerUp(requestId, mSensorProps.sensorId, pointerId, x,
                     y, minor, major, orientation, time, gestureStart, isAod);
             if (isOptical()) {
-                for (Callback cb : mCallbacks) {
+                for (UdfpsController.Callback cb : mCallbacks) {
                     cb.onFingerUp();
                 }
             }
+            hideUdfpsAnimation();
         }
         mOnFingerDown = false;
+        if (mUseMtkGhbmDimming && mOverlay != null) {
+            View hbmView = mOverlay.getHbmView();
+            if (hbmView != null) {
+                hbmView.setVisibility(View.GONE);
+            }
+        }
+
         unconfigureDisplay();
         cancelAodSendFingerUpAction();
+    }
+
+    public boolean isAnimationEnabled() {
+        return mUdfpsAnimation != null && mUdfpsAnimation.isAnimationEnabled();
+    }
+
+    private void showUdfpsAnimation() {
+        if (mUdfpsAnimation != null) {
+            mUdfpsAnimation.show();
+        }
+    }
+
+    private void hideUdfpsAnimation() {
+        if (mUdfpsAnimation != null) {
+            mUdfpsAnimation.hide();
+        }
     }
 }

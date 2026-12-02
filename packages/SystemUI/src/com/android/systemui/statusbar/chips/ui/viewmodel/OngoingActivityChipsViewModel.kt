@@ -36,6 +36,8 @@ import com.android.systemui.statusbar.chips.screenrecord.ui.viewmodel.ScreenReco
 import com.android.systemui.statusbar.chips.sharetoapp.ui.viewmodel.ShareToAppChipViewModel
 import com.android.systemui.statusbar.chips.ui.model.MultipleOngoingActivityChipsModel
 import com.android.systemui.statusbar.chips.ui.model.OngoingActivityChipModel
+import com.android.systemui.axdynamicbar.domain.AxDynamicBarChipsRefiner
+import com.android.systemui.statusbar.notification.shared.StatusBarHeadline
 import com.android.systemui.util.kotlin.filterValuesNotNull
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
@@ -45,7 +47,10 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 
 /**
@@ -195,9 +200,16 @@ constructor(
             }
         }
 
+    private val refinerInvalidation: Flow<Unit> =
+        chipsRefiners
+            .filterIsInstance<AxDynamicBarChipsRefiner>()
+            .map { it.invalidationFlow }
+            .let { flows ->
+                if (flows.isEmpty()) flowOf(Unit) else flows.merge().onStart { emit(Unit) }
+            }
+
     val chips: StateFlow<MultipleOngoingActivityChipsModel> =
-        unrefinedChips
-            .map { unrefinedChips ->
+        combine(unrefinedChips, refinerInvalidation) { unrefinedChips, _ ->
                 chipsRefiners.fold(unrefinedChips) { currentOutput, refiner ->
                     refiner.transform(currentOutput)
                 }

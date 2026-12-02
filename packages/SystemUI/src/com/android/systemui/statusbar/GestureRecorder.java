@@ -17,6 +17,7 @@
 package com.android.systemui.statusbar;
 
 import android.os.Handler;
+import android.os.Looper;
 import android.os.Message;
 import android.os.SystemClock;
 import android.util.Log;
@@ -33,7 +34,7 @@ import java.util.LinkedList;
  * Convenience class for capturing gestures for later analysis.
  */
 public class GestureRecorder {
-    public static final boolean DEBUG = true; // for now
+    public static final boolean DEBUG = false; // for now
     public static final String TAG = GestureRecorder.class.getSimpleName();
 
     public class Gesture {
@@ -143,7 +144,7 @@ public class GestureRecorder {
 
     // TODO(b/539669861): Refactor Handler to avoid memory leak.
     @SuppressWarnings("HandlerLeak")
-    private Handler mHandler = new Handler() {
+    private Handler mHandler = new Handler(Looper.myLooper() != null ? Looper.myLooper() : Looper.getMainLooper()) {
         @Override
         public void handleMessage(Message msg) {
             if (msg.what == SAVE_MESSAGE) {

@@ -24,6 +24,7 @@ import android.widget.CheckBox
 import com.android.systemui.animation.DialogTransitionAnimator
 import com.android.systemui.animation.Expandable
 import com.android.systemui.animation.TransitionAnimator
+import com.android.systemui.dagger.qualifiers.Background
 import com.android.systemui.dagger.qualifiers.Main
 import com.android.systemui.qs.tiles.base.domain.actions.QSTileIntentUserInputHandler
 import com.android.systemui.qs.tiles.base.domain.interactor.QSTileUserActionInteractor
@@ -33,6 +34,7 @@ import com.android.systemui.qs.tiles.dialog.InternetDialogManager
 import com.android.systemui.qs.tiles.impl.cell.data.repository.MobileDataTileRepository
 import com.android.systemui.qs.tiles.impl.cell.domain.model.MobileDataTileModel
 import com.android.systemui.res.R
+import com.android.systemui.settings.UserFileManager
 import com.android.systemui.shade.ShadeDisplayAware
 import com.android.systemui.statusbar.connectivity.AccessPointController
 import com.android.systemui.statusbar.phone.SystemUIDialog
@@ -41,6 +43,7 @@ import com.android.systemui.statusbar.pipeline.mobile.data.repository.MobileConn
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.CoroutineContext
 
 class MobileDataTileUserActionInteractor
 @Inject
@@ -50,6 +53,7 @@ constructor(
     private val qsTileIntentUserActionHandler: QSTileIntentUserInputHandler,
     private val systemUIDialogFactory: SystemUIDialog.Factory,
     @Main val mainDispatcher: CoroutineDispatcher,
+    @Background private val backgroundContext: CoroutineContext,
     private val dialogTransitionAnimator: DialogTransitionAnimator,
     private val internetDialogManager: InternetDialogManager,
     private val accessPointController: AccessPointController,
@@ -118,7 +122,7 @@ constructor(
             getDataRepo()?.setDataEnabled(true)
         }
 
-        dialog.setNegativeButton(android.R.string.cancel) { _, _ -> /* Do nothing */ }
+        dialog.setNegativeButton(android.R.string.cancel, null, true)
 
         val controller = expandable?.dialogTransitionController()
         if (controller != null) {
@@ -142,5 +146,10 @@ constructor(
         return mobileConnectionsRepository.defaultDataSubId.value?.let {
             mobileConnectionsRepository.getRepoForSubId(it)
         }
+    }
+
+    companion object {
+        private const val PREFS_FILE = "mobile_data_tile"
+        private const val PREF_DONT_ASK_AGAIN = "mobile_data_dont_ask_again"
     }
 }

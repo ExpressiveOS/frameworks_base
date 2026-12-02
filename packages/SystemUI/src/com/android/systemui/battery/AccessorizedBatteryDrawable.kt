@@ -27,7 +27,7 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.drawable.DrawableWrapper
 import android.util.PathParser
-import com.android.settingslib.graph.ThemedBatteryDrawable
+import com.android.systemui.battery.ThemedBatteryDrawable
 import com.android.systemui.res.R
 import com.android.systemui.battery.BatterySpecs.BATTERY_HEIGHT
 import com.android.systemui.battery.BatterySpecs.BATTERY_HEIGHT_WITH_SHIELD
@@ -109,8 +109,8 @@ class AccessorizedBatteryDrawable(
         )
 
         if (displayShield) {
-            val sx = b.right / BATTERY_WIDTH_WITH_SHIELD
-            val sy = b.bottom / BATTERY_HEIGHT_WITH_SHIELD
+            val sx = b.width() / BATTERY_WIDTH_WITH_SHIELD
+            val sy = b.height() / BATTERY_HEIGHT_WITH_SHIELD
             scaleMatrix.setScale(sx, sy)
             shieldPath.transform(scaleMatrix, scaledShield)
 
@@ -211,7 +211,16 @@ class AccessorizedBatteryDrawable(
 
     private fun loadPaths() {
         val shieldPathString = context.resources.getString(R.string.config_batterymeterShieldPath)
-        shieldPath.set(PathParser.createPathFromPathData(shieldPathString))
+        val parsed = if (shieldPathString.isNullOrEmpty()) null else try {
+            PathParser.createPathFromPathData(shieldPathString)
+        } catch (_: RuntimeException) {
+            null
+        }
+        if (parsed != null) {
+            shieldPath.set(parsed)
+        } else {
+            shieldPath.reset()
+        }
     }
 
     private val invalidateRunnable: () -> Unit = { invalidateSelf() }

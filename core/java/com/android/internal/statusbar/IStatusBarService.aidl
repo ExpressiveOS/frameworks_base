@@ -130,7 +130,7 @@ interface IStatusBarService
      * These methods are needed for global actions control which the UI is shown in sysui.
      */
     void shutdown();
-    void reboot(boolean safeMode);
+    void reboot(boolean safeMode, String reason);
 
     /** just restarts android without rebooting device. Used for some feature flags. */
     void restart();
@@ -270,4 +270,16 @@ interface IStatusBarService
 
     /** Requests the current on-screen bounds of the agent state icon for the given display via callback. */
     void getAgentStateScreenLocation(String packageName, int userId, int displayId, in AndroidFuture future /* T=Rect */);
+
+    /**
+     * Starts the default assistant app.
+     */
+    void startAssist(in Bundle args);
+
+    /**
+     * Toggle recent apps.
+     */
+    void toggleRecentApps();
+
+    void restartSystemUI();
 }

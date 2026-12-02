@@ -323,6 +323,9 @@ constructor(
     private suspend fun startRecording() {
         val audioSource = recordDetailsParametersViewModel.audioSource
         val target = captureTargetModel?.currentTargetModel?.screenCaptureTarget ?: return
+        val lowQuality = recordDetailsParametersViewModel.lowQuality
+        val longerDuration = recordDetailsParametersViewModel.longerDuration
+        val hevc = recordDetailsParametersViewModel.hevc
         when (target) {
             is ScreenCaptureTarget.Fullscreen -> {
                 val shouldShowTaps = recordDetailsParametersViewModel.shouldShowTaps
@@ -333,6 +336,9 @@ constructor(
                         shouldShowTaps = shouldShowTaps,
                         audioSource = audioSource,
                         outputUri = recordDetailsParametersViewModel.outputUri,
+                        lowQuality = lowQuality,
+                        longerDuration = longerDuration,
+                        hevc = hevc,
                     )
                 )
             }
@@ -370,6 +376,9 @@ constructor(
                         shouldShowTaps = false,
                         audioSource = audioSource,
                         outputUri = recordDetailsParametersViewModel.outputUri,
+                        lowQuality = lowQuality,
+                        longerDuration = longerDuration,
+                        hevc = hevc,
                     )
                 )
             }

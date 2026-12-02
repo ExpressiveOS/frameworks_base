@@ -19,8 +19,6 @@ import static android.view.WindowInsets.Type.displayCutout;
 import static android.view.WindowInsets.Type.systemBars;
 
 import android.app.Activity;
-import android.app.Fragment;
-import android.app.FragmentTransaction;
 import android.graphics.Insets;
 import android.os.Bundle;
 import android.util.Log;
@@ -31,45 +29,58 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.Toolbar;
 
+import androidx.annotation.NonNull;
+import androidx.fragment.app.Fragment;
+import androidx.fragment.app.FragmentFactory;
+import androidx.fragment.app.FragmentTransaction;
 import androidx.preference.Preference;
-import androidx.preference.PreferenceFragment;
+import androidx.preference.PreferenceFragmentCompat;
 import androidx.preference.PreferenceScreen;
 
+import com.android.settingslib.collapsingtoolbar.CollapsingToolbarBaseActivity;
 import com.android.systemui.Dependency;
 import com.android.systemui.demomode.DemoModeController;
 import com.android.systemui.fragments.FragmentService;
 import com.android.systemui.res.R;
 import com.android.systemui.util.settings.GlobalSettings;
 
+import com.google.android.material.color.DynamicColors;
+
 import javax.inject.Inject;
 
-public class TunerActivity extends Activity implements
-        PreferenceFragment.OnPreferenceStartFragmentCallback,
-        PreferenceFragment.OnPreferenceStartScreenCallback {
+public class TunerActivity extends CollapsingToolbarBaseActivity implements
+        PreferenceFragmentCompat.OnPreferenceStartFragmentCallback,
+        PreferenceFragmentCompat.OnPreferenceStartScreenCallback {
 
     private static final String TAG_TUNER = "tuner";
 
     private final DemoModeController mDemoModeController;
-    private final TunerService mTunerService;
     private final GlobalSettings mGlobalSettings;
 
     @Inject
     TunerActivity(
             DemoModeController demoModeController,
-            TunerService tunerService,
             GlobalSettings globalSettings
     ) {
         super();
         mDemoModeController = demoModeController;
-        mTunerService = tunerService;
         mGlobalSettings = globalSettings;
     }
 
     protected void onCreate(Bundle savedInstanceState) {
+        getSupportFragmentManager().setFragmentFactory(new FragmentFactory() {
+            @NonNull
+            @Override
+            public Fragment instantiate(@NonNull ClassLoader classLoader,
+                    @NonNull String className) {
+                if (DemoModeFragment.class.getName().equals(className)) {
+                    return new DemoModeFragment(mDemoModeController, mGlobalSettings);
+                }
+                return super.instantiate(classLoader, className);
+            }
+        });
+        DynamicColors.applyToActivityIfAvailable(this);
         super.onCreate(savedInstanceState);
-
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-        requestWindowFeature(Window.FEATURE_NO_TITLE);
         setContentView(R.layout.tuner_activity);
         Toolbar toolbar = findViewById(R.id.action_bar);
         if (toolbar != null) {
@@ -89,14 +100,19 @@ public class TunerActivity extends Activity implements
             });
         }
 
-        if (getFragmentManager().findFragmentByTag(TAG_TUNER) == null) {
+
+        if (getSupportFragmentManager().findFragmentByTag(TAG_TUNER) == null) {
             final String action = getIntent().getAction();
-            boolean showDemoMode = action != null && action.equals(
-                    "com.android.settings.action.DEMO_MODE");
-            final PreferenceFragment fragment = showDemoMode
-                    ? new DemoModeFragment(mDemoModeController, mGlobalSettings)
-                    : new TunerFragment(mTunerService);
-            getFragmentManager().beginTransaction().replace(R.id.content_frame,
+            final PreferenceFragmentCompat fragment;
+            if ("com.android.settings.action.DEMO_MODE".equals(action)) {
+                fragment = new DemoModeFragment(mDemoModeController, mGlobalSettings);
+            } else if ("com.android.settings.action.STATUS_BAR_TUNER".equals(action)) {
+                fragment = new StatusBarTuner();
+            } else {
+                fragment = new TunerFragment();
+            }
+
+            getSupportFragmentManager().beginTransaction().replace(R.id.content_frame,
                     fragment, TAG_TUNER).commit();
         }
     }
@@ -108,47 +124,47 @@ public class TunerActivity extends Activity implements
     }
 
     @Override
-    public boolean onMenuItemSelected(int featureId, MenuItem item) {
-        if (item.getItemId() == android.R.id.home) {
-            onBackPressed();
-            return true;
-        }
-        return super.onMenuItemSelected(featureId, item);
-    }
-
-    @Override
     public void onBackPressed() {
-        if (!getFragmentManager().popBackStackImmediate()) {
+        if (!getSupportFragmentManager().popBackStackImmediate()) {
             super.onBackPressed();
         }
     }
 
     @Override
-    public boolean onPreferenceStartFragment(PreferenceFragment caller, Preference pref) {
+    public boolean onPreferenceStartFragment(PreferenceFragmentCompat caller, Preference pref) {
+        final String fragmentName = pref.getFragment();
+        if (fragmentName == null) {
+            return false;
+        }
         try {
-            Class<?> cls = Class.forName(pref.getFragment());
-            Fragment fragment = (Fragment) cls.newInstance();
+            Fragment raw = getSupportFragmentManager().getFragmentFactory()
+                    .instantiate(getClassLoader(), fragmentName);
+            if (!(raw instanceof PreferenceFragmentCompat)) {
+                Log.w("TunerActivity", "Fragment is not PreferenceFragmentCompat: " + fragmentName);
+                return false;
+            }
+            PreferenceFragmentCompat fragment = (PreferenceFragmentCompat) raw;
             final Bundle b = new Bundle(1);
-            b.putString(PreferenceFragment.ARG_PREFERENCE_ROOT, pref.getKey());
+            b.putString(PreferenceFragmentCompat.ARG_PREFERENCE_ROOT, pref.getKey());
             fragment.setArguments(b);
-            FragmentTransaction transaction = getFragmentManager().beginTransaction();
+            FragmentTransaction transaction = getSupportFragmentManager().beginTransaction();
             setTitle(pref.getTitle());
             transaction.replace(R.id.content_frame, fragment);
             transaction.addToBackStack("PreferenceFragment");
             transaction.commit();
             return true;
-        } catch (ClassNotFoundException | InstantiationException | IllegalAccessException e) {
+        } catch (Fragment.InstantiationException | ClassCastException e) {
             Log.d("TunerActivity", "Problem launching fragment", e);
             return false;
         }
     }
 
     @Override
-    public boolean onPreferenceStartScreen(PreferenceFragment caller, PreferenceScreen pref) {
-        FragmentTransaction transaction = getFragmentManager().beginTransaction();
+    public boolean onPreferenceStartScreen(PreferenceFragmentCompat caller, PreferenceScreen pref) {
+        FragmentTransaction transaction = getSupportFragmentManager().beginTransaction();
         SubSettingsFragment fragment = new SubSettingsFragment();
         final Bundle b = new Bundle(1);
-        b.putString(PreferenceFragment.ARG_PREFERENCE_ROOT, pref.getKey());
+        b.putString(PreferenceFragmentCompat.ARG_PREFERENCE_ROOT, pref.getKey());
         fragment.setArguments(b);
         fragment.setTargetFragment(caller, 0);
         transaction.replace(R.id.content_frame, fragment);
@@ -157,14 +173,24 @@ public class TunerActivity extends Activity implements
         return true;
     }
 
-    public static class SubSettingsFragment extends PreferenceFragment {
+    public static class SubSettingsFragment extends PreferenceFragmentCompat {
         private PreferenceScreen mParentScreen;
 
         @Override
         public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
-            mParentScreen =
-                    (PreferenceScreen) ((PreferenceFragment) getTargetFragment())
-                            .getPreferenceScreen().findPreference(rootKey);
+            Fragment target = getTargetFragment();
+            if (!(target instanceof PreferenceFragmentCompat)) {
+                return;
+            }
+            PreferenceScreen targetScreen = ((PreferenceFragmentCompat) target)
+                    .getPreferenceScreen();
+            if (targetScreen == null) {
+                return;
+            }
+            mParentScreen = (PreferenceScreen) targetScreen.findPreference(rootKey);
+            if (mParentScreen == null) {
+                return;
+            }
             PreferenceScreen screen =
                     getPreferenceManager().createPreferenceScreen(
                             getPreferenceManager().getContext());
@@ -182,10 +208,12 @@ public class TunerActivity extends Activity implements
             super.onDestroy();
             // Copy all the preferences back so we don't lose them.
             PreferenceScreen screen = getPreferenceScreen();
-            while (screen.getPreferenceCount() > 0) {
-                Preference p = screen.getPreference(0);
-                screen.removePreference(p);
-                mParentScreen.addPreference(p);
+            if (screen != null && mParentScreen != null) {
+                while (screen.getPreferenceCount() > 0) {
+                    Preference p = screen.getPreference(0);
+                    screen.removePreference(p);
+                    mParentScreen.addPreference(p);
+                }
             }
         }
     }

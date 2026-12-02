@@ -1,5 +1,7 @@
 /*
  * Copyright (C) 2023 The Android Open Source Project
+ * Copyright (C) 2015 The CyanogenMod Project
+ * Copyright (C) 2017 The LineageOS Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -305,6 +307,8 @@ public final class NotificationAttentionHelper {
     private final PolitenessStrategy mStrategy;
     private int mCurrentWorkProfileId = UserHandle.USER_NULL;
 
+    private boolean mSoundVibScreenOn;
+
     private final int mCooldownPoliteMillis;
     private final int mCooldownMuteMillis;
     private final int mCooldownVolumePolitePercentage;
@@ -481,6 +485,9 @@ public final class NotificationAttentionHelper {
         mContext.getContentResolver().registerContentObserver(
                 SettingsObserver.NOTIFICATION_LIGHT_PULSE_URI, false, mSettingsObserver,
                 UserHandle.USER_ALL);
+        mContext.getContentResolver().registerContentObserver(
+                SettingsObserver.NOTIFICATION_SOUND_VIB_SCREEN_ON_URI, false, mSettingsObserver,
+                UserHandle.USER_ALL);
 
         if (favoritesIncomingCallLights()) {
             mContext.getContentResolver()
@@ -509,6 +516,7 @@ public final class NotificationAttentionHelper {
         mContext.getContentResolver().registerContentObserver(
                 SettingsObserver.NOTIFICATION_COOLDOWN_VIBRATE_UNLOCKED_URI, false,
                 mSettingsObserver, UserHandle.USER_ALL);
+        mSettingsObserver.onChange(false, null);
     }
 
     private void loadUserSettings() {
@@ -690,7 +698,8 @@ public final class NotificationAttentionHelper {
         }
 
         if (aboveThreshold && isNotificationForCurrentUser(record, signals)) {
-            if (mSystemReady && mAudioManager != null) {
+            boolean skipSound = mScreenOn && !mSoundVibScreenOn;
+            if (!skipSound && mSystemReady && mAudioManager != null) {
                 Uri soundUri = record.getSound();
                 hasValidSound = soundUri != null && !Uri.EMPTY.equals(soundUri);
                 VibrationEffect vibration = record.getVibration();
@@ -2258,13 +2267,15 @@ public final class NotificationAttentionHelper {
                 Settings.System.NOTIFICATION_COOLDOWN_ALL);
         private static final Uri NOTIFICATION_COOLDOWN_VIBRATE_UNLOCKED_URI =
                 Settings.System.getUriFor(Settings.System.NOTIFICATION_COOLDOWN_VIBRATE_UNLOCKED);
+        private static final Uri NOTIFICATION_SOUND_VIB_SCREEN_ON_URI =
+                Settings.System.getUriFor(Settings.System.NOTIFICATION_SOUND_VIB_SCREEN_ON);
         public SettingsObserver() {
             super(null);
         }
 
         @Override
         public void onChange(boolean selfChange, Uri uri) {
-            if (NOTIFICATION_LIGHT_PULSE_URI.equals(uri)) {
+            if (uri == null || NOTIFICATION_LIGHT_PULSE_URI.equals(uri)) {
                 boolean pulseEnabled = Settings.System.getIntForUser(
                         mContext.getContentResolver(),
                         Settings.System.NOTIFICATION_LIGHT_PULSE, 0,
@@ -2304,7 +2315,7 @@ public final class NotificationAttentionHelper {
                 }
             }
             if (messagingLights()
-                    && LIGHT_ANIMATION_FAVORITE_MESSAGES_ENABLED_URI.equals(uri)) {
+                    && (uri == null || LIGHT_ANIMATION_FAVORITE_MESSAGES_ENABLED_URI.equals(uri))) {
                 mFavoritesMessagingLightsEnabled =
                         Settings.Secure.getIntForUser(
                                 mContext.getContentResolver(),
@@ -2329,7 +2340,13 @@ public final class NotificationAttentionHelper {
                     updateLightsLocked(LIGHT_REASON_MESSAGING_LIGHT_DISABLED);
                 }
             }
-            if (NOTIFICATION_COOLDOWN_ENABLED_URI.equals(uri)) {
+            if (uri == null || NOTIFICATION_SOUND_VIB_SCREEN_ON_URI.equals(uri)) {
+                mSoundVibScreenOn = Settings.System.getIntForUser(
+                        mContext.getContentResolver(),
+                        Settings.System.NOTIFICATION_SOUND_VIB_SCREEN_ON, 1,
+                        UserHandle.USER_CURRENT) == 1;
+            }
+            if (uri == null || NOTIFICATION_COOLDOWN_ENABLED_URI.equals(uri)) {
                 mNotificationCooldownEnabled = Settings.System.getIntForUser(
                         mContext.getContentResolver(),
                         Settings.System.NOTIFICATION_COOLDOWN_ENABLED,
@@ -2347,7 +2364,7 @@ public final class NotificationAttentionHelper {
                     mNotificationCooldownForWorkEnabled = false;
                 }
             }
-            if (NOTIFICATION_COOLDOWN_ALL_URI.equals(uri)) {
+            if (uri == null || NOTIFICATION_COOLDOWN_ALL_URI.equals(uri)) {
                 mNotificationCooldownApplyToAll = Settings.System.getIntForUser(
                         mContext.getContentResolver(),
                         Settings.System.NOTIFICATION_COOLDOWN_ALL,
@@ -2356,7 +2373,7 @@ public final class NotificationAttentionHelper {
                 mStrategy.setApplyCooldownPerPackage(mNotificationCooldownApplyToAll);
             }
             if (Flags.vibrateWhileUnlocked()) {
-                if (NOTIFICATION_COOLDOWN_VIBRATE_UNLOCKED_URI.equals(uri)) {
+                if (uri == null || NOTIFICATION_COOLDOWN_VIBRATE_UNLOCKED_URI.equals(uri)) {
                     mNotificationCooldownVibrateUnlocked = Settings.System.getIntForUser(
                             mContext.getContentResolver(),
                             Settings.System.NOTIFICATION_COOLDOWN_VIBRATE_UNLOCKED,

@@ -676,6 +676,9 @@ final class DatabaseHelper extends SQLiteOpenHelper {
                    Secure.LOCK_PATTERN_ENABLED,
                    Secure.LOCK_PATTERN_VISIBLE,
                    Secure.LOCK_PATTERN_TACTILE_FEEDBACK_ENABLED,
+                   Secure.LOCK_PATTERN_SIZE,
+                   Secure.LOCK_DOTS_VISIBLE,
+                   Secure.LOCK_SHOW_ERROR_PATH,
                    "lockscreen.password_type",
                    "lockscreen.lockoutattemptdeadline",
                    "lockscreen.patterneverchosen",
@@ -1918,10 +1921,11 @@ final class DatabaseHelper extends SQLiteOpenHelper {
                 // Convert lock pattern
                 try {
                     LockPatternUtils lpu = new LockPatternUtils(mContext);
+                    byte size = lpu.getLockPatternSize(mUserHandle);
                     List<LockPatternView.Cell> cellPattern =
-                            LockPatternUtils.byteArrayToPattern(lockPattern.getBytes());
+                            LockPatternUtils.byteArrayToPattern(lockPattern.getBytes(), size);
                     lpu.setLockCredential(
-                            LockscreenCredential.createPattern(cellPattern),
+                            LockscreenCredential.createPattern(cellPattern, size),
                             LockscreenCredential.createNone(),
                             USER_SYSTEM);
                 } catch (IllegalArgumentException e) {
@@ -2129,6 +2133,13 @@ final class DatabaseHelper extends SQLiteOpenHelper {
 
             loadIntegerSetting(stmt, Settings.System.POINTER_SPEED,
                     R.integer.def_pointer_speed);
+
+            loadBooleanSetting(stmt, Settings.System.STATUS_BAR_SCROLL_TO_TOP,
+                    R.bool.def_status_bar_scroll_to_top);
+            loadIntegerSetting(stmt, Settings.System.STATUS_BAR_SCROLL_TO_TOP_ZONE,
+                    R.integer.def_status_bar_scroll_to_top_zone);
+            loadBooleanSetting(stmt, Settings.System.STATUS_BAR_SCROLL_TO_TOP_RESTORE,
+                    R.bool.def_status_bar_scroll_to_top_restore);
 
             /*
              * IMPORTANT: Do not add any more upgrade steps here as the global,
@@ -2475,6 +2486,16 @@ final class DatabaseHelper extends SQLiteOpenHelper {
             }
             loadSetting(stmt, Settings.Global.LID_BEHAVIOR, defaultLidBehavior);
 
+            loadIntegerSetting(stmt, Settings.Global.TETHER_DUN_REQUIRED,
+                    R.integer.def_tether_dun_required);
+
+            loadIntegerSetting(stmt, Settings.Global.OTA_DISABLE_AUTOMATIC_UPDATE,
+                    R.integer.def_ota_disable_automatic_update);
+
+            // The per-app network access switch only works in restricted networking mode.
+            loadBooleanSetting(stmt, Settings.Global.RESTRICTED_NETWORKING_MODE,
+                    R.bool.def_restricted_networking_mode);
+
             /*
              * IMPORTANT: Do not add any more upgrade steps here as the global,
              * secure, and system settings are no longer stored in a database
@@ -2544,7 +2565,8 @@ final class DatabaseHelper extends SQLiteOpenHelper {
     }
 
     private String getDefaultDeviceName() {
-        return mContext.getResources().getString(R.string.def_device_name_simple, Build.MODEL);
+        return mContext.getResources().getString(R.string.def_device_name_simple,
+            SystemProperties.get("ro.product.marketname", Build.MODEL));
     }
 
     private TelephonyManager getTelephonyManager() {

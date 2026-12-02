@@ -48,6 +48,7 @@ import com.android.systemui.qs.tiles.impl.cell.domain.interactor.MobileDataTileD
 import com.android.systemui.qs.tiles.impl.cell.domain.interactor.MobileDataTileUserActionInteractor
 import com.android.systemui.qs.tiles.impl.cell.domain.model.MobileDataTileModel
 import com.android.systemui.qs.tiles.impl.cell.ui.mapper.MobileDataTileMapper
+import com.android.systemui.statusbar.policy.KeyguardStateController
 import com.android.systemui.user.data.repository.UserRepository
 import com.android.systemui.utils.lifecycle.repeatOnLifecycle
 import javax.inject.Inject
@@ -58,6 +59,7 @@ class MobileDataTile
 @Inject
 constructor(
     private val host: QSHost,
+    keyguardStateController: KeyguardStateController,
     private val uiEventLogger: QsEventLogger,
     @Background private val backgroundLooper: Looper,
     @Main private val mainHandler: Handler,
@@ -74,7 +76,7 @@ constructor(
     private val internetDetailsViewModelFactory: InternetDetailsViewModel.Factory,
     private val qsTileLogger: QSTileLogger,
 ) :
-    QSTileImpl<QSTile.State?>(
+    SecureQSTile<QSTile.State?>(
         host,
         uiEventLogger,
         backgroundLooper,
@@ -84,6 +86,7 @@ constructor(
         statusBarStateController,
         activityStarter,
         qsLogger,
+        keyguardStateController,
     ) {
 
     private lateinit var tileState: QSTileState
@@ -103,11 +106,13 @@ constructor(
         return QSTile.State().apply { state = Tile.STATE_INACTIVE }
     }
 
-    override fun handleClick(expandable: Expandable?) {
+    override fun handleClick(expandable: Expandable?, keyguardShowing: Boolean) {
+        if (checkKeyguard(expandable, keyguardShowing)) return
         lifecycle.coroutineScope.launch { userActionInteractor.handleClick(expandable) }
     }
 
-    override fun handleSecondaryClick(expandable: Expandable?) {
+    override fun handleSecondaryClick(expandable: Expandable?, keyguardShowing: Boolean) {
+        if (checkKeyguardSecondary(expandable, keyguardShowing)) return
         lifecycle.coroutineScope.launch { userActionInteractor.handleSecondaryClick(expandable) }
     }
 

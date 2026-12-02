@@ -3983,8 +3983,8 @@ public class AlarmManagerService extends SystemService {
                         mMaxDelayTime = thisDelayTime;
                     }
                     final ArrayList<Alarm> triggerList = new ArrayList<>(mPendingNonWakeupAlarms);
-                    deliverAlarmsLocked(triggerList, nowELAPSED);
                     mPendingNonWakeupAlarms.clear();
+                    deliverAlarmsLocked(triggerList, nowELAPSED);
                 }
                 if (mNonInteractiveStartTime > 0) {
                     long dur = nowELAPSED - mNonInteractiveStartTime;
@@ -5448,7 +5448,7 @@ public class AlarmManagerService extends SystemService {
             }
         }
         if (oldCount < decrement) {
-            Slog.wtf(TAG, "Attempt to decrement existing alarm count " + oldCount + " by "
+            Slog.w(TAG, "Attempt to decrement existing alarm count " + oldCount + " by "
                     + decrement + " for uid " + uid);
         }
     }

@@ -26,6 +26,7 @@ import android.media.projection.MediaProjectionInfo;
 import android.media.projection.MediaProjectionManager;
 import android.media.projection.StopReason;
 import android.os.Handler;
+import android.os.Looper;
 import android.util.ArrayMap;
 
 import androidx.annotation.NonNull;
@@ -81,7 +82,10 @@ public class CastControllerImpl implements CastController {
             mProjection = null;
         } else {
             mProjection = mProjectionManager.getActiveProjectionInfo();
-            mProjectionManager.addCallback(mProjectionCallback, new Handler());
+            Looper myLooper = Looper.myLooper();
+            mProjectionManager.addCallback(
+                    mProjectionCallback,
+                    new Handler(myLooper != null ? myLooper : Looper.getMainLooper()));
         }
         dumpManager.registerNormalDumpable(TAG, this);
     }
@@ -183,7 +187,7 @@ public class CastControllerImpl implements CastController {
 
     @Override
     public void startCasting(CastDevice device) {
-        if (device == null || device.getTag() == null) return;
+        if (device == null || !(device.getTag() instanceof RouteInfo)) return;
         final RouteInfo route = (RouteInfo) device.getTag();
         mLogger.logStartCasting(route);
         mMediaRouter.selectRoute(ROUTE_TYPE_REMOTE_DISPLAY, route);

@@ -1233,8 +1233,13 @@ class PermissionPolicy : Policy() {
                     sourcePermissions?.anyIndexed { _, sourcePermissionName ->
                         val sourcePermission =
                             newState.permissionSystemState.permissions[sourcePermissionName]
-                        checkNotNull(sourcePermission) {
-                            "Unknown source permission $sourcePermissionName in split permissions"
+                        if (sourcePermission == null) {
+                            if (sourcePermissionName.contains(".permission.ACTIVITY_RECOGNITION")) {
+                                return@anyIndexed false
+                            }
+                            checkNotNull(sourcePermission) {
+                                "Unknown source permission $sourcePermissionName in split permissions"
+                            }
                         }
                         !sourcePermission.isRuntime
                     } ?: false
@@ -1405,8 +1410,13 @@ class PermissionPolicy : Policy() {
             sourcePermissions.forEachIndexed sourcePermissions@{ _, sourcePermissionName ->
                 val sourcePermission =
                     newState.permissionSystemState.permissions[sourcePermissionName]
-                checkNotNull(sourcePermission) {
-                    "Unknown source permission $sourcePermissionName in split permissions"
+                if (sourcePermission == null) {
+                    if (sourcePermissionName.contains(".permission.ACTIVITY_RECOGNITION")) {
+                        return@sourcePermissions
+                    }
+                    checkNotNull(sourcePermission) {
+                        "Unknown source permission $sourcePermissionName in split permissions"
+                    }
                 }
                 val sourceFlags = getPermissionFlags(appId, userId, sourcePermissionName)
                 val isSourceGranted = PermissionFlags.isPermissionGranted(sourceFlags)
@@ -1959,10 +1969,13 @@ class PermissionPolicy : Policy() {
 
     override fun MutateStateScope.onSystemReady() {
         if (!privilegedPermissionAllowlistViolations.isEmpty()) {
-            throw IllegalStateException(
-                "Signature|privileged permissions not in privileged" +
+            val msg = "Signature|privileged permissions not in privileged" +
                     " permission allowlist: $privilegedPermissionAllowlistViolations"
-            )
+            if (Build.isDebuggable()) {
+                Slog.e(LOG_TAG, msg)
+            } else {
+                throw IllegalStateException(msg)
+            }
         }
     }
 

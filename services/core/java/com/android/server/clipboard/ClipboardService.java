@@ -685,13 +685,17 @@ public class ClipboardService extends SystemService {
             }
         }
 
+        private boolean isAutoClearEnabled() {
+            return Settings.Secure.getInt(getContext().getContentResolver(),
+                Settings.Secure.CLIPBOARD_AUTO_CLEAR_ENABLED, 1) == 1;
+        }
+
         private void scheduleAutoClear(
                 @UserIdInt int intendingUserId, int uid, int intendingDeviceId,
                 @Nullable ClipData clip) {
             final long oldIdentity = Binder.clearCallingIdentity();
             try {
-                if (DeviceConfig.getBoolean(DeviceConfig.NAMESPACE_CLIPBOARD,
-                        PROPERTY_AUTO_CLEAR_ENABLED, true)) {
+                if (isAutoClearEnabled()) {
                     Pair<Integer, Integer> userIdDeviceId = new Pair<>(intendingUserId,
                             intendingDeviceId);
                     mClipboardClearHandler.removeEqualMessages(ClipboardClearHandler.MSG_CLEAR,
@@ -719,9 +723,8 @@ public class ClipboardService extends SystemService {
         }
 
         private long getTimeoutForAutoClear() {
-            return DeviceConfig.getLong(DeviceConfig.NAMESPACE_CLIPBOARD,
-                    PROPERTY_AUTO_CLEAR_TIMEOUT,
-                    DEFAULT_CLIPBOARD_TIMEOUT_MILLIS);
+            return Settings.Secure.getLong(getContext().getContentResolver(),
+                Settings.Secure.CLIPBOARD_AUTO_CLEAR_TIMEOUT, DEFAULT_CLIPBOARD_TIMEOUT_MILLIS);
         }
 
         @Override

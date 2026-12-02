@@ -112,6 +112,8 @@ public class NotificationBackgroundView extends View implements Dumpable,
                 }
             });
 
+    private boolean mIsBlurSupported = false;
+
     public NotificationBackgroundView(Context context, AttributeSet attrs) {
         super(context, attrs);
         mDontModifyCorners = getResources().getBoolean(R.bool.config_clipNotificationsToOutline);
@@ -119,9 +121,29 @@ public class NotificationBackgroundView extends View implements Dumpable,
                 R.color.notification_state_color_light);
         mDarkColoredStatefulColors = getResources().getColorStateList(
                 R.color.notification_state_color_dark);
-        mNormalColor = SurfaceEffectColors.surfaceEffect1(getContext());
+        updateNormalColor();
         mBlurRadius = getResources().getDimensionPixelSize(
                 R.dimen.notification_background_blur_radius);
+        mFocusOverlayStroke = getResources().getDimension(R.dimen.notification_focus_stroke_width);
+    }
+
+    private void updateNormalColor() {
+        if (mIsBlurSupported) {
+            mNormalColor = SurfaceEffectColors.surfaceEffect1(getContext());
+        } else {
+            mNormalColor = mContext.getColor(
+                    com.android.internal.R.color.materialColorSurfaceContainerHigh);
+        }
+    }
+
+    /** Sets whether blur/translucency is supported for notification rows. */
+    public void setIsBlurSupported(boolean isBlurSupported) {
+        if (mIsBlurSupported != isBlurSupported) {
+            mIsBlurSupported = isBlurSupported;
+            updateNormalColor();
+            setStatefulColors();
+            invalidate();
+        }
     }
 
     @Override
@@ -427,7 +449,12 @@ public class NotificationBackgroundView extends View implements Dumpable,
 
     public void setTint(int tintColor) {
         Drawable baseLayer = getBaseBackgroundLayer();
-        ((GradientDrawable) baseLayer.mutate()).setColor(tintColor);
+        if (mIsBlurSupported) {
+            ((GradientDrawable) baseLayer.mutate()).setColor(tintColor);
+        } else {
+            baseLayer.mutate().setTintMode(PorterDuff.Mode.SRC_ATOP);
+            baseLayer.setTint(tintColor);
+        }
         mTintColor = tintColor;
         setStatefulColors();
         invalidate();

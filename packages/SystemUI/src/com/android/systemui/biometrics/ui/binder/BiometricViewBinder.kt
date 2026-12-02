@@ -274,16 +274,21 @@ object BiometricViewBinder {
                 )
             }
 
-            if (modalities.hasUdfps) {
-                val udfpsGuidanceViewStub =
-                    view.findViewById<ViewStub>(R.id.biometric_prompt_udfps_accessibility_overlay)
-                if (udfpsGuidanceViewStub != null) {
-                    UdfpsAccessibilityOverlayBinder.bind(
-                        udfpsGuidanceViewStub.inflate() as UdfpsAccessibilityOverlay,
-                        viewModel.udfpsAccessibilityOverlayViewModel,
-                    )
+            val udfpsAnimController: UdfpsPromptAnimationController? =
+                if (modalities.hasUdfps) {
+                    val udfpsGuidanceViewStub =
+                        view.findViewById<ViewStub>(R.id.biometric_prompt_udfps_accessibility_overlay)
+                    if (udfpsGuidanceViewStub != null) {
+                        UdfpsAccessibilityOverlayBinder.bind(
+                            udfpsGuidanceViewStub.inflate() as UdfpsAccessibilityOverlay,
+                            viewModel.udfpsAccessibilityOverlayViewModel,
+                        )
+                    }
+                    val udfpsAnimView = view.requireViewById<ImageView>(R.id.biometric_prompt_udfps_anim)
+                    UdfpsPromptAnimationBinder.bind(udfpsAnimView, viewModel)
+                } else {
+                    null
                 }
-            }
 
             BiometricCustomizedViewBinder.bind(
                 customizedViewContainer,
@@ -292,6 +297,7 @@ object BiometricViewBinder {
             )
 
             // set button listeners
+
             closeButton.setOnClickListener { legacyCallback.onUserCanceled() }
             cancelButton.setOnClickListener { legacyCallback.onUserCanceled() }
             credentialFallbackButton.setOnClickListener {
@@ -689,12 +695,20 @@ object BiometricViewBinder {
                         }
                 }
 
-                // reuse the icon as a confirm button
+                // reuse the icon as a confirm button (or forward UDFPS prompt animation touches)
                 launch {
                     viewModel.isIconConfirmButton.collect { isButton ->
-                        if (isButton && !accessibilityManager.isEnabled) {
+                        if (accessibilityManager.isTouchExplorationEnabled) {
+                            iconView.setOnTouchListener(null)
+                        } else if (isButton && !accessibilityManager.isEnabled) {
                             iconView.onTouchListener { _: View, event: MotionEvent ->
+                                udfpsAnimController?.onTouchEvent(event)
                                 viewModel.onOverlayTouch(event)
+                            }
+                        } else if (udfpsAnimController != null) {
+                            iconView.onTouchListener { _: View, event: MotionEvent ->
+                                udfpsAnimController.onTouchEvent(event)
+                                false
                             }
                         } else {
                             iconView.setOnTouchListener(null)

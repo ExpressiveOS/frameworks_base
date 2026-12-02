@@ -875,6 +875,8 @@ public class TextView extends View implements ViewTreeObserver.OnPreDrawListener
     // more bold.
     private int mFontWeightAdjustment;
     private Typeface mOriginalTypeface;
+    private String mFontFamily;
+    private String mLastResolvedSystemFont;
 
     // True if setKeyListener() has been explicitly called
     private boolean mListenerChanged = false;
@@ -4367,6 +4369,7 @@ public class TextView extends View implements ViewTreeObserver.OnPreDrawListener
                     attributes.mTypefaceIndex = appearance.getInt(attr, attributes.mTypefaceIndex);
                     if (attributes.mTypefaceIndex != -1 && !attributes.mFontFamilyExplicit) {
                         attributes.mFontFamily = null;
+                        mFontFamily = null;
                     }
                     break;
                 case com.android.internal.R.styleable.TextAppearance_fontFamily:
@@ -4379,6 +4382,7 @@ public class TextView extends View implements ViewTreeObserver.OnPreDrawListener
                     }
                     if (attributes.mFontTypeface == null) {
                         attributes.mFontFamily = appearance.getString(attr);
+                        mFontFamily = attributes.mFontFamily;
                     }
                     attributes.mFontFamilyExplicit = true;
                     break;
@@ -4474,6 +4478,7 @@ public class TextView extends View implements ViewTreeObserver.OnPreDrawListener
 
         if (attributes.mTypefaceIndex != -1 && !attributes.mFontFamilyExplicit) {
             attributes.mFontFamily = null;
+            mFontFamily = null;
         }
         setTypefaceFromAttrs(attributes.mFontTypeface, attributes.mFontFamily,
                 attributes.mTypefaceIndex, attributes.mTextStyle, attributes.mFontWeight);
@@ -4648,6 +4653,14 @@ public class TextView extends View implements ViewTreeObserver.OnPreDrawListener
                 invalidate();
             }
         }
+
+        if (!TextUtils.equals(mLastResolvedSystemFont, Typeface.getFontName())) {
+            if (mFontFamily != null) {
+                setTypeface(Typeface.getOverrideTypeface(mFontFamily));
+            }
+            mLastResolvedSystemFont = Typeface.getFontName();
+        }
+
         if (mFontWeightAdjustment != newConfig.fontWeightAdjustment) {
             mFontWeightAdjustment = newConfig.fontWeightAdjustment;
             setTypeface(getTypeface());

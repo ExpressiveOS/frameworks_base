@@ -60,6 +60,8 @@ val Kosmos.statusBarRootFactory by Kosmos.Fixture {
         agentIconViewModel = agentIconViewModel,
         statusBarContentInsetsViewModel = statusBarContentInsetsViewModel,
         headlineViewModelFactory = displayAwareHeadlineViewModelImplFactory,
+        axDynamicBarChipViewModel = mock(),
+        statusBarScrollToTopGestureHandler = mock(),
     )
 }
 

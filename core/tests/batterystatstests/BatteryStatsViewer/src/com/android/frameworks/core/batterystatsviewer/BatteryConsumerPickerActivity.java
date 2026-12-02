@@ -18,12 +18,16 @@ package com.android.frameworks.core.batterystatsviewer;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.graphics.drawable.Drawable;
 import android.os.BatteryStatsManager;
 import android.os.BatteryUsageStats;
 import android.os.BatteryUsageStatsQuery;
 import android.os.Bundle;
 import android.os.UidBatteryConsumer;
+import android.util.Log;
+import android.util.LruCache;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -31,26 +35,31 @@ import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
-import androidx.appcompat.app.AppCompatActivity;
 import androidx.loader.app.LoaderManager;
 import androidx.loader.content.Loader;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
+import com.android.settingslib.collapsingtoolbar.CollapsingToolbarBaseActivity;
 import com.android.settingslib.utils.AsyncLoaderCompat;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 /**
  * Picker, showing a sorted lists of applications and other types of entities consuming power.
  * Opens BatteryStatsViewerActivity upon item selection.
  */
-public class BatteryConsumerPickerActivity extends AppCompatActivity {
+public class BatteryConsumerPickerActivity extends CollapsingToolbarBaseActivity {
+    private static final String TAG = "BatteryConsumerPicker";
     private static final String PREF_SELECTED_BATTERY_CONSUMER = "batteryConsumerId";
     private static final int BATTERY_STATS_REFRESH_RATE_MILLIS = 60 * 1000;
     private static final String FORCE_FRESH_STATS = "force_fresh_stats";
@@ -58,6 +67,8 @@ public class BatteryConsumerPickerActivity extends AppCompatActivity {
     private RecyclerView mAppList;
     private SwipeRefreshLayout mSwipeRefreshLayout;
     private final Runnable mBatteryStatsRefresh = this::refreshPeriodically;
+    private ExecutorService mIconExecutor;
+    private final LruCache<String, Drawable> mIconCache = new LruCache<>(128);
 
     private interface OnBatteryConsumerSelectedListener {
         void onBatteryConsumerSelected(String batteryConsumerId);
@@ -68,25 +79,30 @@ public class BatteryConsumerPickerActivity extends AppCompatActivity {
         super.onCreate(icicle);
 
         setContentView(R.layout.battery_consumer_picker_layout);
-        setSupportActionBar(findViewById(R.id.toolbar));
 
         mSwipeRefreshLayout = findViewById(R.id.swipe_refresh);
-        mSwipeRefreshLayout.setColorSchemeResources(android.R.color.holo_green_light);
         mSwipeRefreshLayout.setRefreshing(true);
         mSwipeRefreshLayout.setOnRefreshListener(this::onRefresh);
         mAppList = findViewById(R.id.list_view);
+        mIconExecutor = Executors.newFixedThreadPool(2, r -> {
+            Thread t = new Thread(r, "BSV-IconLoader");
+            t.setDaemon(true);
+            return t;
+        });
         mAppList.setLayoutManager(new LinearLayoutManager(this));
         mBatteryConsumerListAdapter =
                 new BatteryConsumerListAdapter((this::setSelectedBatteryConsumer));
         mAppList.setAdapter(mBatteryConsumerListAdapter);
+    }
 
-        if (icicle == null) {
-            final String batteryConsumerId = getPreferences(Context.MODE_PRIVATE)
-                    .getString(PREF_SELECTED_BATTERY_CONSUMER, null);
-            if (batteryConsumerId != null) {
-                startBatteryStatsActivity(batteryConsumerId);
-            }
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (mIconExecutor != null) {
+            mIconExecutor.shutdownNow();
+            mIconExecutor = null;
         }
+        mIconCache.evictAll();
     }
 
     public void setSelectedBatteryConsumer(String batteryConsumerId) {
@@ -145,31 +161,39 @@ public class BatteryConsumerPickerActivity extends AppCompatActivity {
 
         @Override
         public List<BatteryConsumerInfoHelper.BatteryConsumerInfo> loadInBackground() {
+            if (mBatteryStatsManager == null) {
+                return Collections.emptyList();
+            }
             final BatteryUsageStatsQuery query = mForceFreshStats
                     ? new BatteryUsageStatsQuery.Builder().setMaxStatsAgeMs(0).build()
                     : BatteryUsageStatsQuery.DEFAULT;
-            final BatteryUsageStats batteryUsageStats =
-                    mBatteryStatsManager.getBatteryUsageStats(query);
             List<BatteryConsumerInfoHelper.BatteryConsumerInfo> batteryConsumerList =
                     new ArrayList<>();
+            try (BatteryUsageStats batteryUsageStats =
+                    mBatteryStatsManager.getBatteryUsageStats(query)) {
+                if (batteryUsageStats == null) {
+                    return Collections.emptyList();
+                }
 
-            batteryConsumerList.add(
-                    BatteryConsumerInfoHelper.makeBatteryConsumerInfo(
-                            batteryUsageStats,
-                            BatteryConsumerData.AGGREGATE_BATTERY_CONSUMER_ID,
-                            mPackageManager));
-
-            for (UidBatteryConsumer consumer : batteryUsageStats.getUidBatteryConsumers()) {
                 batteryConsumerList.add(
-                        BatteryConsumerInfoHelper.makeBatteryConsumerInfo(batteryUsageStats,
-                                BatteryConsumerData.batteryConsumerId(consumer),
+                        BatteryConsumerInfoHelper.makeBatteryConsumerInfo(
+                                batteryUsageStats,
+                                BatteryConsumerData.AGGREGATE_BATTERY_CONSUMER_ID,
                                 mPackageManager));
-            }
 
-            batteryConsumerList.sort(
-                    Comparator.comparing(
-                            (BatteryConsumerInfoHelper.BatteryConsumerInfo a) -> a.powerMah)
-                            .reversed());
+                for (UidBatteryConsumer consumer : batteryUsageStats.getUidBatteryConsumers()) {
+                    batteryConsumerList.add(
+                            BatteryConsumerInfoHelper.makeBatteryConsumerInfo(
+                                    consumer, mPackageManager));
+                }
+
+                batteryConsumerList.sort(
+                        Comparator.comparing(
+                                (BatteryConsumerInfoHelper.BatteryConsumerInfo a) -> a.powerMah)
+                                .reversed());
+            } catch (IOException e) {
+                Log.w(TAG, "Failed to close BatteryUsageStats", e);
+            }
 
             return batteryConsumerList;
         }
@@ -249,9 +273,45 @@ public class BatteryConsumerPickerActivity extends AppCompatActivity {
             }
             viewHolder.powerView.setText(
                     String.format(Locale.getDefault(), "%.1f mAh", item.powerMah));
+            final String itemId = item.id;
+            viewHolder.iconView.setTag(itemId);
             if (item.iconInfo != null) {
-                viewHolder.iconView.setImageDrawable(
-                        item.iconInfo.loadIcon(getPackageManager()));
+                final ApplicationInfo iconInfo = item.iconInfo;
+                final String cacheKey = iconInfo.packageName + ":" + iconInfo.uid;
+                final Drawable cached = mIconCache.get(cacheKey);
+                if (cached != null) {
+                    viewHolder.iconView.setImageDrawable(cached);
+                } else {
+                    viewHolder.iconView.setImageResource(R.drawable.gm_device_24);
+                    final ExecutorService executor = mIconExecutor;
+                    if (executor != null && !executor.isShutdown()) {
+                        final PackageManager pm = getPackageManager();
+                        try {
+                            executor.execute(() -> {
+                            Drawable loaded = null;
+                            try {
+                                loaded = iconInfo.loadIcon(pm);
+                            } catch (RuntimeException e) {
+                                Log.w(TAG, "Failed to load icon for " + iconInfo.packageName, e);
+                            }
+                            if (loaded == null) {
+                                return;
+                            }
+                            mIconCache.put(cacheKey, loaded);
+                            final Drawable iconToBind = loaded;
+                            getMainThreadHandler().post(() -> {
+                                if (!isDestroyed() && !isFinishing()
+                                        && itemId != null
+                                        && itemId.equals(viewHolder.iconView.getTag())) {
+                                    viewHolder.iconView.setImageDrawable(iconToBind);
+                                }
+                            });
+                        });
+                        } catch (RejectedExecutionException ignored) {
+                            // Activity is tearing down
+                        }
+                    }
+                }
             } else {
                 viewHolder.iconView.setImageResource(R.drawable.gm_device_24);
             }

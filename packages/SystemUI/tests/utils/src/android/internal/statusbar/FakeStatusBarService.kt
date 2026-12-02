@@ -340,7 +340,7 @@ class FakeStatusBarService : IStatusBarService.Stub() {
 
     override fun shutdown() {}
 
-    override fun reboot(safeMode: Boolean) {}
+    override fun reboot(safeMode: Boolean, reason: String) {}
 
     override fun restart() {}
 
@@ -464,6 +464,10 @@ class FakeStatusBarService : IStatusBarService.Stub() {
         displayId: Int,
         future: AndroidFuture<*>,
     ) {}
+
+    override fun startAssist(args: Bundle) {}
+    override fun toggleRecentApps() {}
+    override fun restartSystemUI() {}
 
     companion object {
         const val DEFAULT_DISPLAY_ID = Display.DEFAULT_DISPLAY

@@ -23,8 +23,10 @@ import android.app.ActivityManager
 import android.app.AppOpsManager
 import android.content.Context
 import android.content.PermissionChecker
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.pm.UserInfo
+import android.os.Process
 import android.os.UserHandle
 import com.android.internal.annotations.GuardedBy
 import com.android.internal.annotations.VisibleForTesting
@@ -79,7 +81,8 @@ constructor(
                 AppOpsManager.OP_RECEIVE_EXPLICIT_USER_INTERACTION_AUDIO,
                 AppOpsManager.OP_RECEIVE_SANDBOX_TRIGGER_AUDIO,
             )
-        val OPS_LOCATION = intArrayOf(AppOpsManager.OP_FINE_LOCATION)
+        val OPS_LOCATION =
+            intArrayOf(AppOpsManager.OP_FINE_LOCATION, AppOpsManager.OP_COARSE_LOCATION)
         val OPS = OPS_MIC_CAMERA + OPS_LOCATION
         val USER_INDEPENDENT_OPS =
             intArrayOf(AppOpsManager.OP_PHONE_CALL_CAMERA, AppOpsManager.OP_PHONE_CALL_MICROPHONE)
@@ -134,6 +137,10 @@ constructor(
                         return
                     }
                     if (code in OPS_LOCATION && !locationAvailable) {
+                        return
+                    }
+                    // Hide incoming chip only for the platform-signed system sense package
+                    if (isVerifiedSensePackage(uid, packageName)) {
                         return
                     }
                     if (
@@ -268,7 +275,7 @@ constructor(
                     .filter {
                         currentUserProfiles.any { user -> user.id == UserHandle.getUserId(it.uid) }
                     }
-                    .filter { item -> item.code == AppOpsManager.OP_FINE_LOCATION }
+                    .filter { item -> item.code in OPS_LOCATION }
                     .distinct()
             val locationOpBySystem = locationOp.any { item -> isSystemApp(item) }
             val locationOpByBackground = locationOp.any { item -> isBackgroundApp(item.uid) }
@@ -383,7 +390,8 @@ constructor(
             when (appOpItem.code) {
                 AppOpsManager.OP_PHONE_CALL_CAMERA,
                 AppOpsManager.OP_CAMERA -> PrivacyType.TYPE_CAMERA
-                AppOpsManager.OP_FINE_LOCATION -> PrivacyType.TYPE_LOCATION
+                AppOpsManager.OP_FINE_LOCATION,
+                AppOpsManager.OP_COARSE_LOCATION -> PrivacyType.TYPE_LOCATION
                 AppOpsManager.OP_PHONE_CALL_MICROPHONE,
                 AppOpsManager.OP_RECEIVE_AMBIENT_TRIGGER_AUDIO,
                 AppOpsManager.OP_RECEIVE_EXPLICIT_USER_INTERACTION_AUDIO,
@@ -391,8 +399,35 @@ constructor(
                 AppOpsManager.OP_RECORD_AUDIO -> PrivacyType.TYPE_MICROPHONE
                 else -> return null
             }
+        // Hide incoming chip only for the platform-signed system sense package
+        if (isVerifiedSensePackage(appOpItem.uid, appOpItem.packageName)) {
+            return null
+        }
         val app = PrivacyApplication(appOpItem.packageName, appOpItem.uid)
         return PrivacyItem(type, app, appOpItem.timeStartedElapsed, appOpItem.isDisabled)
+    }
+
+    private fun isVerifiedSensePackage(uid: Int, packageName: String): Boolean {
+        if (packageName != "co.aospa.sense") {
+            return false
+        }
+        return try {
+            val appInfo =
+                packageManager.getApplicationInfoAsUser(
+                    packageName,
+                    0,
+                    UserHandle.getUserId(uid),
+                )
+            val isSystem =
+                (appInfo.flags and
+                    (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
+            isSystem &&
+                appInfo.uid == uid &&
+                packageManager.checkSignatures(Process.SYSTEM_UID, uid) ==
+                    PackageManager.SIGNATURE_MATCH
+        } catch (_: PackageManager.NameNotFoundException) {
+            false
+        }
     }
 
     private fun onCurrentProfilesChanged() {
@@ -424,7 +459,7 @@ constructor(
             return true
         }
 
-        if (item.code == AppOpsManager.OP_FINE_LOCATION) {
+        if (item.code in OPS_LOCATION) {
             val isSystem = isSystemApp(item)
             val isBackground = isBackgroundApp(item.uid)
             if (isSystem) {

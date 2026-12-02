@@ -47,6 +47,9 @@ internal fun SettingsSwitch(
             modifier = Modifier.contentDescription(contentDescription),
             enabled = changeable(),
             interactionSource = interactionSource,
+            colors = SwitchDefaults.colors(
+                checkedIconColor = MaterialTheme.colorScheme.primary,
+            ),
             thumbContent =
                 if (isSpaExpressiveEnabled) {
                     if (checked) {

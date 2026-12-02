@@ -261,7 +261,7 @@ public class NotificationIconContainer extends ViewGroup {
         mIconSize = size;
     }
 
-    private void updateState() {
+    public void updateState() {
         resetViewStates();
         calculateIconXTranslations();
         applyIconStates();
@@ -789,11 +789,17 @@ public class NotificationIconContainer extends ViewGroup {
                     }
                 }
                 icon.setVisibleState(visibleState, animationsAllowed);
-                if (mOverrideIconColor) {
-                    int overrideIconColor = mUseInverseOverrideIconColor
-                            ? mThemedTextColorPrimaryInverse : mThemedTextColorPrimary;
-                    icon.setIconColor(overrideIconColor,
-                            /* animate= */ needsCannedAnimation && animationsAllowed);
+                boolean newIconStyle = StatusBarIconView.useColoredIcons(getContext());
+                StatusBarIcon sbi = icon.getStatusBarIcon();
+                boolean isSystemUi = sbi != null && sbi.pkg != null
+                        && sbi.pkg.contains("systemui");
+                if (isSystemUi || !newIconStyle) {
+                    if (mOverrideIconColor) {
+                        int overrideIconColor = mUseInverseOverrideIconColor
+                                ? mThemedTextColorPrimaryInverse : mThemedTextColorPrimary;
+                        icon.setIconColor(overrideIconColor,
+                                /* animate= */ needsCannedAnimation && animationsAllowed);
+                    }
                 }
                 if (animate) {
                     animateTo(icon, animationProperties);
@@ -823,7 +829,16 @@ public class NotificationIconContainer extends ViewGroup {
         public void initFrom(View view) {
             super.initFrom(view);
             if (view instanceof StatusBarIconView) {
-                iconColor = ((StatusBarIconView) view).getStaticDrawableColor();
+                StatusBarIconView icon = (StatusBarIconView) view;
+                boolean newIconStyle = StatusBarIconView.useColoredIcons(getContext());
+                StatusBarIcon sbi = icon.getStatusBarIcon();
+                boolean isSystemUi = sbi != null && sbi.pkg != null
+                        && sbi.pkg.contains("systemui");
+                if (isSystemUi || !newIconStyle) {
+                    iconColor = ((StatusBarIconView) view).getStaticDrawableColor();
+                } else {
+                    iconColor = StatusBarIconView.NO_COLOR;
+                }
             }
         }
     }

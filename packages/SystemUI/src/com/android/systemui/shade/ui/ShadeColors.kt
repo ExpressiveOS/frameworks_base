@@ -17,11 +17,46 @@
 package com.android.systemui.shade.ui
 
 import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Color
+import android.os.UserHandle
+import android.provider.Settings
 import com.android.internal.graphics.ColorUtils
 import com.android.systemui.common.shared.colors.BlurPanelColors.panelColor
 import com.android.systemui.res.R
 
 object ShadeColors {
+    // High-opacity obsidian frosted scrims for Pure Black Theme when blur is active (~88% panel,
+    // ~90-92% notification scrim preserving depth & true OLED black feel).
+    private const val BLACK_THEME_SHADE_PANEL_BLUR = 0xE0000000.toInt()
+    private const val BLACK_THEME_NOTIFICATION_SCRIM_BLUR = 0xE60D0D0D.toInt()
+    private const val BLACK_THEME_CLASSIC_NOTIFICATION_SCRIM_BLUR = 0xEB0A0A0A.toInt()
+    private const val BLACK_THEME_NOTIFICATION_SCRIM_FALLBACK = 0xFF0D0D0D.toInt()
+    private const val SETTING_BERRY_BLACK_THEME = "berry_black_theme"
+
+    @JvmStatic
+    fun isBlackTheme(context: Context): Boolean {
+        val isNightMode =
+            (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+        if (!isNightMode) {
+            return false
+        }
+        val cr = context.contentResolver
+        return Settings.Secure.getIntForUser(
+            cr,
+            Settings.Secure.EOS_BLACK_THEME,
+            0,
+            UserHandle.USER_CURRENT,
+        ) == 1 ||
+            Settings.Secure.getIntForUser(
+                cr,
+                SETTING_BERRY_BLACK_THEME,
+                0,
+                UserHandle.USER_CURRENT,
+            ) == 1
+    }
+
     /**
      * Calculate notification shade panel color.
      *
@@ -33,7 +68,9 @@ object ShadeColors {
     @JvmStatic
     fun shadePanel(context: Context, blurSupported: Boolean, withScrim: Boolean): Int {
         return if (blurSupported) {
-            if (withScrim) {
+            if (isBlackTheme(context)) {
+                shadePanelStandard(context)
+            } else if (withScrim) {
                 ColorUtils.compositeColors(
                     panelColor(context, true),
                     shadePanelScrimBehind(context),
@@ -63,8 +100,65 @@ object ShadeColors {
         )
     }
 
+    /**
+     * Background color of the rounded cornered rect behind Notifications in Single- or SplitShade.
+     */
+    @JvmStatic
+    fun classicShadeNotificationScrimBg(
+        context: Context,
+        blurSupported: Boolean,
+        composited: Boolean,
+    ): Int {
+        if (isBlackTheme(context)) {
+            return if (blurSupported) {
+                if (composited) {
+                    BLACK_THEME_CLASSIC_NOTIFICATION_SCRIM_BLUR
+                } else {
+                    BLACK_THEME_NOTIFICATION_SCRIM_BLUR
+                }
+            } else {
+                BLACK_THEME_NOTIFICATION_SCRIM_FALLBACK
+            }
+        }
+        val surfaceEffect0Color =
+            context.resources.getColor(
+                com.android.internal.R.color.customColorSurfaceEffect0,
+                context.theme,
+            )
+        if (!composited) {
+            // SplitShade (avoid adding the shade panel with scrim)
+            return surfaceEffect0Color
+        }
+        // SingleShade
+        val shadePanelWithScrim = shadePanel(context, blurSupported, withScrim = true)
+        return ColorUtils.compositeColors(surfaceEffect0Color, shadePanelWithScrim)
+    }
+
+    @JvmStatic
+    private fun shadePanelStandard(context: Context): Int {
+        if (isBlackTheme(context)) {
+            return BLACK_THEME_SHADE_PANEL_BLUR
+        }
+        val layerAbove =
+            context.resources.getColor(com.android.internal.R.color.shade_panel_fg, context.theme)
+        val layerBelow =
+            context.resources.getColor(com.android.internal.R.color.shade_panel_bg, context.theme)
+        return ColorUtils.compositeColors(layerAbove, layerBelow)
+    }
+
+    @JvmStatic
+    private fun shadePanelFallback(context: Context): Int {
+        return if (isBlackTheme(context)) {
+            Color.BLACK
+        } else {
+            context.getColor(R.color.shade_panel_fallback)
+        }
+    }
     @JvmStatic
     private fun notificationScrimStandard(context: Context): Int {
+        if (isBlackTheme(context)) {
+            return BLACK_THEME_NOTIFICATION_SCRIM_BLUR
+        }
         return ColorUtils.setAlphaComponent(
             context.getColor(R.color.notification_scrim_base),
             (0.5f * 255).toInt(),
@@ -73,6 +167,9 @@ object ShadeColors {
 
     @JvmStatic
     private fun notificationScrimFallback(context: Context): Int {
+        if (isBlackTheme(context)) {
+            return BLACK_THEME_NOTIFICATION_SCRIM_FALLBACK
+        }
         return context.getColor(R.color.notification_scrim_fallback)
     }
 }

@@ -18,9 +18,13 @@
 
 package com.android.systemui.qs.panels.ui.compose.infinitegrid
 
+import android.animation.ValueAnimator
+import android.view.HapticFeedbackConstants
 import androidx.annotation.VisibleForTesting
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColor
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
@@ -28,11 +32,13 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalOverscrollFactory
@@ -136,6 +142,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -162,6 +169,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -189,6 +197,7 @@ import com.android.systemui.qs.panels.ui.compose.EditTileListState.Companion.INV
 import com.android.systemui.qs.panels.ui.compose.dragAndDropRemoveZone
 import com.android.systemui.qs.panels.ui.compose.dragAndDropTileList
 import com.android.systemui.qs.panels.ui.compose.dragAndDropTileSource
+import com.android.systemui.qs.panels.ui.compose.infinitegrid.CommonTileDefaults.ActiveTileCornerRadius
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.CommonTileDefaults.InactiveTileCornerRadius
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.CommonTileDefaults.TileArrangementPadding
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.CommonTileDefaults.TileHeight
@@ -203,6 +212,8 @@ import com.android.systemui.qs.panels.ui.compose.infinitegrid.EditModeTileDefaul
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.EditModeTileDefaults.CurrentTilesGridPadding
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.EditModeTileDefaults.GridBackgroundCornerRadius
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.EditModeTileDefaults.TilePlacementSpec
+import com.android.systemui.qs.panels.ui.compose.infinitegrid.rememberTileShapeMode
+import com.android.systemui.qs.panels.ui.compose.infinitegrid.rememberQSPanelStyle
 import com.android.systemui.qs.panels.ui.compose.selection.InteractiveTileContainer
 import com.android.systemui.qs.panels.ui.compose.selection.MutableSelectionState
 import com.android.systemui.qs.panels.ui.compose.selection.QSDragAnchorsData
@@ -256,8 +267,8 @@ sealed interface EditAction {
     data object ResetGrid : EditAction
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-@OptIn(ExperimentalMaterial3Api::class)
 fun DefaultEditTileGrid(
     listState: EditTileListState,
     allTiles: List<EditTileViewModel>,
@@ -298,10 +309,26 @@ fun DefaultEditTileGrid(
     // Undo is only available for the Edit tab
     val canUndo = tabsViewModel?.selectedTab?.isUndoAllowed != false && snapshotViewModel.canUndo
     val undoAction: @Composable RowScope.() -> Unit = {
-        AnimatedVisibility(canUndo, enter = fadeIn(), exit = fadeOut()) {
+        val undoView = LocalView.current
+        val undoMotionScheme = MaterialTheme.motionScheme
+        val undoAnimatorsEnabled = ValueAnimator.areAnimatorsEnabled()
+        AnimatedVisibility(
+            canUndo,
+            enter =
+                if (undoAnimatorsEnabled) fadeIn(undoMotionScheme.fastEffectsSpec())
+                else EnterTransition.None,
+            exit =
+                if (undoAnimatorsEnabled) fadeOut(undoMotionScheme.fastEffectsSpec())
+                else ExitTransition.None,
+        ) {
             IconButton(
                 enabled = canUndo,
-                onClick = snapshotViewModel::undo.takeIf { canUndo } ?: {},
+                onClick = {
+                    if (canUndo) {
+                        undoView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                        snapshotViewModel.undo()
+                    }
+                },
                 colors =
                     IconButtonDefaults.iconButtonColors(
                         containerColor = LocalAndroidColorScheme.current.surfaceEffect1,
@@ -756,6 +783,7 @@ private fun rememberEditModeState(
     return editGridHeaderState
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun TopBarSubtitle(
     listState: EditTileListState,
@@ -765,9 +793,18 @@ private fun TopBarSubtitle(
     modifier: Modifier = Modifier,
 ) {
     val editGridHeaderState by rememberEditModeState(listState, selectionState, layoutTabViewModel)
+    val motionScheme = MaterialTheme.motionScheme
 
     AnimatedContent(
         targetState = editGridHeaderState,
+        transitionSpec = {
+            if (ValueAnimator.areAnimatorsEnabled()) {
+                fadeIn(motionScheme.defaultEffectsSpec()) togetherWith
+                    fadeOut(motionScheme.defaultEffectsSpec())
+            } else {
+                EnterTransition.None togetherWith ExitTransition.None
+            }
+        },
         label = "EditModeTopBarSubtitle",
         modifier = modifier,
     ) { state ->
@@ -787,15 +824,23 @@ private fun TopBarSubtitle(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun RemoveButton(
     enabled: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit = {},
 ) {
+    val view = LocalView.current
+    val motionScheme = MaterialTheme.motionScheme
     val enabledTransition = updateTransition(enabled, "QSEditModeRemoveButton")
     val backgroundColor by
-        enabledTransition.animateColor(transitionSpec = { tween() }) {
+        enabledTransition.animateColor(
+            transitionSpec = {
+                if (ValueAnimator.areAnimatorsEnabled()) motionScheme.fastEffectsSpec<Color>()
+                else snap<Color>()
+            }
+        ) {
             if (it) {
                 MaterialTheme.colorScheme.primary
             } else {
@@ -803,12 +848,14 @@ private fun RemoveButton(
             }
         }
     val contentColor by
-        enabledTransition.animateColor(transitionSpec = { tween() }) {
-            if (it) {
-                MaterialTheme.colorScheme.onPrimary
-            } else {
-                MaterialTheme.colorScheme.onSurface.copy(alpha = .38f)
+        enabledTransition.animateColor(
+            transitionSpec = {
+                if (ValueAnimator.areAnimatorsEnabled()) motionScheme.fastEffectsSpec<Color>()
+                else snap<Color>()
             }
+        ) {
+            if (it) MaterialTheme.colorScheme.onPrimary
+            else MaterialTheme.colorScheme.onSurface.copy(alpha = .38f)
         }
 
     val interactionSource = remember { MutableInteractionSource() }
@@ -826,7 +873,10 @@ private fun RemoveButton(
                 interactionSource = interactionSource,
                 indication = ripple(focusRingShape = RoundedCornerShape(percent = 50)),
                 enabled = enabled,
-                onClick = onClick,
+                onClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                    onClick()
+                },
             )
             .padding(10.dp)
             .semantics { role = Role.Button }
@@ -839,6 +889,7 @@ private fun RemoveButton(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun CurrentTilesGrid(
     listState: EditTileListState,
@@ -850,6 +901,12 @@ private fun CurrentTilesGrid(
     val totalHeight by
         animateDpAsState(
             gridHeight(totalRows + 1, TileHeight, TileArrangementPadding, CurrentTilesGridPadding),
+            animationSpec =
+                if (ValueAnimator.areAnimatorsEnabled()) {
+                    MaterialTheme.motionScheme.defaultSpatialSpec<Dp>()
+                } else {
+                    snap<Dp>()
+                },
             label = "QSEditCurrentTilesGridHeight",
         )
     val gridState = rememberLazyGridState()
@@ -937,6 +994,7 @@ private fun TileLazyGrid(
     )
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AnimatedAvailableTilesGrid(
     allTiles: List<EditTileViewModel>,
@@ -947,11 +1005,31 @@ private fun AnimatedAvailableTilesGrid(
     onEditAction: (EditAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val view = LocalView.current
+    val motionScheme = MaterialTheme.motionScheme
+    val animatorsEnabled = ValueAnimator.areAnimatorsEnabled()
     // Sets a minimum height to be used when available tiles are hidden
     Box(
-        Modifier.fillMaxWidth().requiredHeightIn(AvailableTilesGridMinHeight).animateContentSize()
+        Modifier.fillMaxWidth()
+            .requiredHeightIn(AvailableTilesGridMinHeight)
+            .animateContentSize(
+                animationSpec =
+                    if (animatorsEnabled) motionScheme.defaultSpatialSpec<IntSize>()
+                    else snap<IntSize>()
+            )
     ) {
-        AnimatedVisibility(visible = showAvailableTiles, enter = fadeIn(), exit = fadeOut()) {
+
+        // Using the fully qualified name here as a workaround for AnimatedVisibility not being
+        // available from a Box
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showAvailableTiles,
+            enter =
+                if (animatorsEnabled) fadeIn(motionScheme.defaultEffectsSpec())
+                else EnterTransition.None,
+            exit =
+                if (animatorsEnabled) fadeOut(motionScheme.defaultEffectsSpec())
+                else ExitTransition.None,
+        ) {
             // Hide available tiles when dragging
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -969,7 +1047,10 @@ private fun AnimatedAvailableTilesGrid(
                 )
 
                 TextButton(
-                    onClick = { onEditAction(EditAction.ResetGrid) },
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                        onEditAction(EditAction.ResetGrid)
+                    },
                     colors =
                         ButtonDefaults.textButtonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
@@ -1178,6 +1259,16 @@ private fun LazyGridItemScope.TileGridCell(
 ) {
     val tileState by rememberTileState(cell.tile, selectionState)
     val resizingState = rememberResizingState(cell.tile.tileSpec, cell.isIcon)
+    val panelStyle = rememberQSPanelStyle()
+    val progress: () -> Float = {
+        if (panelStyle) {
+            0f
+        } else if (tileState == TileState.Selected) {
+            resizingState.progress()
+        } else {
+            if (cell.isIcon) 0f else 1f
+        }
+    }
 
     if (tileState == TileState.Selected) {
         // If the tile is selected, listen to new target values from the draggable anchor to toggle
@@ -1244,10 +1335,13 @@ private fun LazyGridItemScope.TileGridCell(
         }
 
     // TODO(b/412357793) Remove this workaround when animateItem is fixed for RTL grids
-    // Don't apply the placementSpec to the selected tile as it interferes with the resizing
-    // animation. The selection can't change positions without selecting a different tile, so this
-    // isn't needed regardless.
-    val placementSpec = TilePlacementSpec.takeIf { resizingState.isIdle }
+    // Don't apply the placementSpec to the selected tile as it interferes with
+    // the resizing animation. The selection can't change positions without selecting a
+    // different tile, so this isn't needed regardless.
+    val placementSpec =
+        (if (ValueAnimator.areAnimatorsEnabled()) TilePlacementSpec else snap<IntOffset>()).takeIf {
+            resizingState.isIdle
+        }
     val removeTile = {
         selectionState.unSelect()
         onRemoveTile(cell.tile.tileSpec)
@@ -1269,6 +1363,7 @@ private fun LazyGridItemScope.TileGridCell(
             }
         },
         contentDescription = decorationClickLabel,
+        iconOnly = cell.isIcon,
     ) {
         // Rapidly composing elements with the draggable modifier can cause visual jank. This
         // usually happens when resizing a tile multiple times. We can fix this by applying the
@@ -1405,10 +1500,11 @@ private fun LazyGridItemScope.TileGridCell(
                     cornerRadius = InactiveTileCornerRadius,
                     alpha = { containerAlpha },
                     color = { colors.background },
+                    iconOnly = cell.isIcon,
                 )
                 .thenIf(isSelectable) { selectableModifier }
         ) {
-            EditTile(tile = cell.tile, state = resizingState, progress = resizingState::progress)
+            EditTile(tile = cell.tile, state = resizingState, progress = progress)
         }
     }
 }
@@ -1434,6 +1530,7 @@ private fun CategoryHeader(category: TileCategory, modifier: Modifier = Modifier
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AvailableTileGridCell(
     cell: EditTileViewModel,
@@ -1443,6 +1540,7 @@ private fun AvailableTileGridCell(
     onAddTile: (TileSpec) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val view = LocalView.current
     val stateDescription: String? =
         if (cell.isCurrent) {
             stringResource(R.string.accessibility_qs_edit_tile_already_added)
@@ -1450,9 +1548,20 @@ private fun AvailableTileGridCell(
             null
         }
 
-    val alpha by animateFloatAsState(if (cell.isCurrent) .38f else 1f)
+    val alpha by
+        animateFloatAsState(
+            targetValue = if (cell.isCurrent) .38f else 1f,
+            animationSpec =
+                if (ValueAnimator.areAnimatorsEnabled()) {
+                    MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+                } else {
+                    snap<Float>()
+                },
+            label = "AvailableTileAlpha",
+        )
     val colors = EditModeTileDefaults.editTileColors()
     val onClick: () -> Unit = {
+        view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
         onAddTile(cell.tileSpec)
         if (canLayoutTile) {
             selectionState.select(cell.tileSpec)
@@ -1516,7 +1625,11 @@ private fun AvailableTileGridCell(
             Box(
                 Modifier.then(draggableModifier)
                     .fillMaxSize()
-                    .tileBackground(cornerRadius = InactiveTileCornerRadius) { colors.background }
+                    .tileBackground(
+                        cornerRadius = InactiveTileCornerRadius,
+                        color = { colors.background },
+                        iconOnly = true,
+                    )
                     .indication(
                         interactionSource = interactionSource,
                         indication =
@@ -1678,9 +1791,19 @@ fun EditTile(
     ) {
         // Icon
         Box(
-            Modifier.size(ToggleTargetSize).thenIf(tile.isDualTarget) {
-                Modifier.drawBehind { drawCircle(colors.iconBackground, alpha = progress()) }
-            },
+            Modifier.size(ToggleTargetSize)
+                .let {
+                    if (tile.isDualTarget) {
+                        it.tileBackground(
+                            cornerRadius = InactiveTileCornerRadius,
+                            alpha = { progress() },
+                            color = { colors.iconBackground },
+                            iconOnly = true,
+                        )
+                    } else {
+                        it
+                    }
+                },
             contentAlignment = Alignment.Center,
         ) {
             SmallTileContent(
@@ -1696,6 +1819,7 @@ fun EditTile(
             label = tile.label.text,
             secondaryLabel = tile.appName?.text,
             colors = colors,
+            useEllipsis = true,
             modifier = Modifier.weight(1f).graphicsLayer { this.alpha = progress() },
         )
     }
@@ -1721,13 +1845,45 @@ private fun MeasureScope.iconHorizontalCenter(
     return (containerSize - toggleTargetSize.roundToPx()) / 2f - padding.toPx()
 }
 
+@Composable
+private fun editTileShape(cornerRadius: Dp): RoundedCornerShape {
+    val shapeMode = rememberTileShapeMode()
+    val radius = when (shapeMode) {
+        1 -> InactiveTileCornerRadius /* Circle-ish */
+        2 -> ActiveTileCornerRadius /* Rounded Square */
+        3 -> 0.dp /* Square */
+        4 -> InactiveTileCornerRadius /* Circle */
+        else -> cornerRadius
+    }
+    return RoundedCornerShape(radius)
+}
+
+@Composable
 private fun Modifier.tileBackground(
     cornerRadius: Dp,
     alpha: () -> Float = { 1f },
     color: () -> Color,
+    iconOnly: Boolean,
 ): Modifier {
-    // Clip tile contents from overflowing past the tile
-    return clip(RoundedCornerShape(cornerRadius)).drawBehind { drawRect(color(), alpha = alpha()) }
+    val panelStyle = rememberQSPanelStyle()
+    val shapeMode = rememberTileShapeMode()
+    return if (panelStyle || (shapeMode == 4 && iconOnly)) {
+        // Draw a centered circle that fits the tile's min dimension
+        drawBehind {
+            val border = 0f
+            val diameter = minOf(size.width, size.height) - border
+            val radius = diameter / 2f
+            drawCircle(
+                color = color(),
+                alpha = alpha(),
+                radius = radius,
+                center = Offset(size.width / 2f, size.height / 2f)
+            )
+        }
+    } else {
+        // Clip tile contents from overflowing past the tile
+        clip(editTileShape(cornerRadius)).drawBehind { drawRect(color(), alpha = alpha()) }
+    }
 }
 
 private fun Modifier.keyboardShortcuts(
@@ -1783,6 +1939,9 @@ private object EditModeTileDefaults {
             label = MaterialTheme.colorScheme.onSurface,
             secondaryLabel = MaterialTheme.colorScheme.onSurface,
             icon = MaterialTheme.colorScheme.onSurface,
+            outline = MaterialTheme.colorScheme.onSurface,
+            classicLabel = MaterialTheme.colorScheme.onSurface.copy(alpha = .9f),
+            classicSecondaryLabel = MaterialTheme.colorScheme.onSurface.copy(alpha = .8f),
         )
 }
 

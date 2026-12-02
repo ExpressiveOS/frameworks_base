@@ -138,6 +138,9 @@ class Session extends IWindowSession.Stub implements IBinder.DeathRecipient {
     final boolean mSetsUnrestrictedKeepClearAreas;
     private final ArrayMap<IBinder, ISharedAnimationProvider> mSharedAnimationProviders =
             new ArrayMap<>();
+    private final ArrayMap<IBinder, Float> mPendingWallpaperZoomOut = new ArrayMap<>();
+    private final Runnable mApplyPendingWallpaperZoomOut = this::applyPendingWallpaperZoomOut;
+    private boolean mApplyWallpaperZoomOutPending;
 
     public Session(WindowManagerService service, IWindowSessionCallback callback) {
         this(service, callback, Binder.getCallingPid(), Binder.getCallingUid());
@@ -651,10 +654,30 @@ class Session extends IWindowSession.Stub implements IBinder.DeathRecipient {
                     + zoom);
         }
         synchronized (mService.mGlobalLock) {
+            mPendingWallpaperZoomOut.put(window, zoom);
+            if (!mApplyWallpaperZoomOutPending) {
+                mApplyWallpaperZoomOutPending = true;
+                mService.mH.post(mApplyPendingWallpaperZoomOut);
+            }
+        }
+    }
+
+    private void applyPendingWallpaperZoomOut() {
+        synchronized (mService.mGlobalLock) {
+            mApplyWallpaperZoomOutPending = false;
+            final int size = mPendingWallpaperZoomOut.size();
+            if (size == 0) {
+                return;
+            }
+            final ArrayMap<IBinder, Float> pending = new ArrayMap<>(mPendingWallpaperZoomOut);
+            mPendingWallpaperZoomOut.clear();
             final long ident = Binder.clearCallingIdentity();
             try {
-                actionOnWallpaper(window, (wpController, windowState) ->
-                        wpController.setWallpaperZoomOut(windowState, zoom));
+                for (int i = 0; i < size; i++) {
+                    final float zoom = pending.valueAt(i);
+                    actionOnWallpaper(pending.keyAt(i), (wpController, windowState) ->
+                            wpController.setWallpaperZoomOut(windowState, zoom));
+                }
             } finally {
                 Binder.restoreCallingIdentity(ident);
             }
@@ -959,7 +982,8 @@ class Session extends IWindowSession.Stub implements IBinder.DeathRecipient {
             if (mAlertWindows.isEmpty()) {
                 cancelAlertWindowNotification();
             } else if (mAlertWindowNotification == null && !isSatellitePointingUiPackage()) {
-                mAlertWindowNotification = new AlertWindowNotification(mService, mPackageName);
+                mAlertWindowNotification = new AlertWindowNotification(mService, mPackageName,
+                        UserHandle.getUserId(mUid));
                 if (mShowingAlertWindowNotificationAllowed) {
                     mAlertWindowNotification.post();
                 }

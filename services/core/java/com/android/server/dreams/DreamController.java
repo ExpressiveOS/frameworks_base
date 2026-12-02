@@ -79,6 +79,7 @@ import java.util.UUID;
  */
 final class DreamController {
     private static final String TAG = "DreamController";
+    private static final boolean DEBUG = false;
 
     // How long we wait for a newly bound dream to create the service connection
     private static final int DREAM_CONNECTION_TIMEOUT = 5 * 1000;
@@ -305,7 +306,9 @@ final class DreamController {
      * if there hasn't been any user interaction in a while.
      */
     private void resetScreenTimeout() {
-        Slog.i(TAG, "Resetting screen timeout");
+        if (DEBUG) {
+            Slog.i(TAG, "Resetting screen timeout");
+        }
         long time = SystemClock.uptimeMillis();
         mPowerManager.userActivity(time, USER_ACTIVITY_EVENT_OTHER,
                 USER_ACTIVITY_FLAG_NO_CHANGE_LIGHTS);

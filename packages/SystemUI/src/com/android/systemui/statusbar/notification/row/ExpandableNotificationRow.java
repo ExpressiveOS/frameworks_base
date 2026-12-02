@@ -50,6 +50,7 @@ import android.os.Bundle;
 import android.os.SystemClock;
 import android.os.Trace;
 import android.os.UserHandle;
+import android.service.notification.StatusBarNotification;
 import android.text.TextUtils;
 import android.util.AttributeSet;
 import android.util.FloatProperty;
@@ -143,6 +144,7 @@ import com.android.systemui.statusbar.notification.stack.NotificationChildrenCon
 import com.android.systemui.statusbar.notification.stack.NotificationChildrenContainerLogger;
 import com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout;
 import com.android.systemui.statusbar.notification.stack.SwipeableView;
+import com.android.systemui.statusbar.NTForbiddenSwipeDownQSController;
 import com.android.systemui.statusbar.phone.KeyguardBypassController;
 import com.android.systemui.statusbar.policy.InflatedSmartReplyState;
 import com.android.systemui.statusbar.policy.RemoteInputView;
@@ -152,6 +154,8 @@ import com.android.systemui.util.Compile;
 import com.android.systemui.util.ListenerSet;
 import com.android.systemui.util.animation.data.repository.AnimationStatusRepository;
 import com.android.wm.shell.shared.animation.PhysicsAnimator;
+
+import com.axion.applocker.AxAppLockerHelper;
 
 import java.io.PrintWriter;
 import java.util.ArrayList;
@@ -213,6 +217,7 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
     private RowContentBindStage mRowContentBindStage;
     private PeopleNotificationIdentifier mPeopleNotificationIdentifier;
     private NotificationActivityStarter mNotificationActivityStarter;
+    private AxAppLockerHelper mAxAppLockerHelper;
     private MetricsLogger mMetricsLogger;
     private NotificationChildrenContainerLogger mChildrenContainerLogger;
     private ColorUpdateLogger mColorUpdateLogger;
@@ -435,8 +440,13 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
     }
 
     private void toggleExpansionState(View v, boolean shouldLogExpandClickMetric) {
-        if (isBundle()
-                || (!shouldShowPublic() && (!mIsMinimized || isExpanded()) && isGroupRoot())) {
+        if (doesNotificationNeedAuth() && !isOnKeyguard()) {
+            promptAppUnlock();
+            return;
+        }
+        if ((isBundle()
+                || (!shouldShowPublic() && (!mIsMinimized || isExpanded()) && isGroupRoot()))
+                && !NTForbiddenSwipeDownQSController.get(mContext).getForbiddenSwipeDownQS()) {
             mGroupExpansionChanging = true;
 
             final boolean wasExpanded =  mGroupExpansionManager.isGroupExpanded(mEntryAdapter);
@@ -476,6 +486,27 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
                 mMetricsLogger.action(MetricsEvent.ACTION_NOTIFICATION_EXPANDER, nowExpanded);
             }
         }
+    }
+
+    private StatusBarNotification getAppLockSbn() {
+        return mEntryAdapter != null ? mEntryAdapter.getSbn() : null;
+    }
+
+    private boolean isNotificationAppLocked() {
+        // The live lock state, not the post-time extra (see SensitiveContentCoordinator).
+        return doesNotificationNeedAuth();
+    }
+
+    private boolean doesNotificationNeedAuth() {
+        StatusBarNotification sbn = getAppLockSbn();
+        if (sbn == null || mAxAppLockerHelper == null) return false;
+        return mAxAppLockerHelper.needsAuth(sbn.getPackageName(), sbn.getUserId());
+    }
+
+    private void promptAppUnlock() {
+        StatusBarNotification sbn = getAppLockSbn();
+        if (sbn == null || mAxAppLockerHelper == null) return;
+        mAxAppLockerHelper.promptUnlock(sbn.getPackageName(), sbn.getUserId());
     }
 
     private boolean mKeepInParentForDismissAnimation;
@@ -1197,7 +1228,7 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
         } else if (isAboveShelf() != wasAboveShelf) {
             mAboveShelfChangedListener.onAboveShelfStateChanged(!wasAboveShelf);
         }
-        updateBackgroundTint();
+        updateIfNeeded();
     }
 
     /**
@@ -1279,7 +1310,7 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
     public void markHeadsUpSeen() {
         super.markHeadsUpSeen();
         mMustStayOnScreen = false;
-        updateBackgroundTint();
+        updateIfNeeded();
     }
 
     /**
@@ -1546,7 +1577,7 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
             setUserExpanded(true, ExpansionReason.DEFAULT_EXPANDED);
         }
 
-        updateBackgroundTint();
+        updateIfNeeded();
         setChronometerRunning(mLastChronometerRunning);
         if (isAboveShelf() != wasAboveShelf) {
             mAboveShelfChangedListener.onAboveShelfStateChanged(!wasAboveShelf);
@@ -2100,7 +2131,7 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
         if (isAboveShelf() != wasAboveShelf) {
             mAboveShelfChangedListener.onAboveShelfStateChanged(!wasAboveShelf);
         }
-        updateBackgroundTint();
+        updateIfNeeded();
     }
 
     public void setHeadsUpAnimatingAwayListener(Consumer<Boolean> listener) {
@@ -2404,7 +2435,8 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
             BundleInteractionLogger bundleInteractionLogger,
             NotificationActivityStarter notificationActivityStarter,
             Optional<AnimatedNotificationBackgroundProvider> animatedNotificationBackgroundProvider,
-            AnimationStatusRepository animationStatusRepository) {
+            AnimationStatusRepository animationStatusRepository,
+            AxAppLockerHelper axAppLockerHelper) {
         mEntryAdapter = entryAdapter;
         mIsBundle = entryAdapter instanceof BundleEntryAdapter;
         if (isBundle()) {
@@ -2416,6 +2448,7 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
         mAppName = appName;
         mRebindingTracker = notificationRebindingTracker;
         mNotificationActivityStarter = notificationActivityStarter;
+        mAxAppLockerHelper = axAppLockerHelper;
         if (mMenuRow == null) {
             mMenuRow = new NotificationMenuRow(
                     mContext, peopleNotificationIdentifier, mNotificationActivityStarter);
@@ -3472,6 +3505,7 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
                 mChildrenContainer.setOnKeyguard(onKeyguard);
             }
         }
+        updateIfNeeded();
     }
 
     @Override
@@ -3507,6 +3541,10 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
         }
         if (isChildInGroup() && !isGroupExpanded()) {
             return mPrivateLayout.getMinHeight();
+        } else if ((isChildInGroup() && !isGroupExpanded())) {
+            return mPrivateLayout.getMinHeight();
+        } else if (isNotificationAppLocked()) {
+            return getMinHeight();
         }
 
         if (canShowHeadsUp() && isHeadsUpState()) {
@@ -3769,6 +3807,20 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
             // Just request the correct layout, even if the height hasn't changed
             getShowingLayout().requestSelectLayout(/* needsAnimation= */ true);
         }
+        updateAppLockedShowingState();
+    }
+
+    private void updateAppLockedShowingState() {
+        boolean wasPublic = mShowingPublic;
+        mShowingPublic = (mSensitive && mHideSensitiveForIntrinsicHeight)
+                || isNotificationAppLocked();
+        if (wasPublic != mShowingPublic) {
+            if (mShowingPublicInitialized) {
+                mPublicLayout.setVisibility(mShowingPublic ? View.VISIBLE : View.INVISIBLE);
+                updateChildrenVisibility();
+            }
+            notifyHeightChanged(true, "applocker-state-changed");
+        }
     }
 
     /** Sets whether this notification row should show the notification expander or not */
@@ -3801,7 +3853,7 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
             return;
         }
         boolean oldShowingPublic = mShowingPublic;
-        mShowingPublic = mSensitive && hideSensitive;
+        mShowingPublic = (mSensitive && hideSensitive) || isNotificationAppLocked();
         boolean isShowingLayoutNotChanged = mShowingPublic == oldShowingPublic;
         if (mShowingPublicInitialized && isShowingLayoutNotChanged) {
             return;
@@ -3917,6 +3969,9 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
     }
 
     private boolean shouldShowPublic() {
+        if (isNotificationAppLocked()) {
+            return true;
+        }
         return mSensitive && mHideSensitiveForIntrinsicHeight;
     }
 
@@ -4326,6 +4381,7 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
             mChildrenContainer.setAlpha(1f);
             mChildrenContainer.setLayerType(LAYER_TYPE_NONE, null);
         }
+        updateIfNeeded();
     }
 
     /**
@@ -4627,7 +4683,7 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
             // For Bundles we let the BundleHeader show its background permanently. This is
             // possible because collapsed Bundles don't preview their children unlike summaries.
             // It is important that backgrounds don't overlap during expansion since
-            // notificationRowTransparency() introduced transparency.
+            // Translucency toggle enables transparent backgrounds.
             mShowNoBackground = true;
             mChildrenContainer.updateHeaderForExpansion(mShowNoBackground);
         } else if (mIsSummaryWithChildren) {
@@ -5443,21 +5499,21 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
 
     @Override
     protected boolean usesTransparentBackground() {
-        // If the parent check determines that the background is opaque, it should be opaque.
-        if (!super.usesTransparentBackground()) {
+        // Row background should be opaque when it is displayed as a heads-up notification,
+        // inside an opaque group parent, or while a heads-up disappear animation is running.
+        final boolean baseTransparent = mOnKeyguard
+                ? mIsLockscreenBlurSupported
+                : super.usesTransparentBackground();
+        if (!baseTransparent) {
             return false;
         }
-        // If it's a HUN unlocked, or lockscreen with face auth bypass, or is dozing, it should be
-        // opaque.
         if (mustStayOnScreen() && (!isLockscreenBlurForNotificationsEnabled() || !mOnKeyguard
                 || mBypassController.isBypassEnabled() || isDozing())) {
             return false;
         }
-        // If it's a child notification, and its parent is opaque, it should be opaque.
         if (isChildInGroup() && !mNotificationParent.usesTransparentBackground()) {
             return false;
         }
-        // If it's a HUN running disappearing animation, it should be opaque.
         return !mHeadsupDisappearRunning;
     }
 

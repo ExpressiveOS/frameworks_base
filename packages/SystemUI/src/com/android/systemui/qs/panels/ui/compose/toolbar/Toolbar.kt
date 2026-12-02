@@ -16,15 +16,22 @@
 
 package com.android.systemui.qs.panels.ui.compose.toolbar
 
+import android.animation.ValueAnimator
+import android.provider.Settings
+import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
@@ -39,6 +46,7 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ripple
@@ -53,6 +61,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -71,6 +80,7 @@ import com.android.systemui.common.ui.compose.load
 import com.android.systemui.compose.modifiers.sysuiResTag
 import com.android.systemui.lifecycle.rememberViewModel
 import com.android.systemui.qs.footer.ui.viewmodel.FooterActionsButtonViewModel
+import com.android.systemui.qs.footer.ui.compose.rememberSystemSettingEnabled
 import com.android.systemui.qs.panels.ui.compose.toolbar.Toolbar.TransitionKeys.SecurityInfoKey
 import com.android.systemui.qs.panels.ui.viewmodel.TextFeedbackContentViewModel
 import com.android.systemui.qs.panels.ui.viewmodel.TextFeedbackViewModel
@@ -78,12 +88,14 @@ import com.android.systemui.qs.panels.ui.viewmodel.toolbar.PowerMenuToggleButton
 import com.android.systemui.qs.panels.ui.viewmodel.toolbar.ToolbarViewModel
 import com.android.systemui.res.R
 
+@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun Toolbar(
     viewModel: ToolbarViewModel,
     isFullyVisible: () -> Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val motionScheme = MaterialTheme.motionScheme
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
         val securityInfoCollapsed = viewModel.securityInfoShowCollapsed
 
@@ -91,6 +103,14 @@ fun Toolbar(
             AnimatedContent(
                 targetState = securityInfoCollapsed,
                 contentAlignment = Alignment.CenterStart,
+                transitionSpec = {
+                    if (ValueAnimator.areAnimatorsEnabled()) {
+                        fadeIn(motionScheme.defaultEffectsSpec()) togetherWith
+                            fadeOut(motionScheme.defaultEffectsSpec())
+                    } else {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    }
+                },
                 label = "Toolbar.CollapsedSecurityInfo",
             ) { securityInfoCollapsed ->
                 if (securityInfoCollapsed) {
@@ -113,7 +133,9 @@ fun Toolbar(
             }
         }
 
-        if (viewModel.useInlinePowerMenu) {
+        val showPowerMenu by rememberSystemSettingEnabled(Settings.System.QS_FOOTER_SHOW_POWER_MENU)
+
+        if (showPowerMenu && viewModel.useInlinePowerMenu) {
             Box {
                 PowerMenuToggleButton(
                     viewModel = viewModel.powerMenuToggleButtonUiState,
@@ -126,7 +148,7 @@ fun Toolbar(
                     )
                 }
             }
-        } else {
+        } else if (showPowerMenu) {
             IconButton(
                 model = viewModel.powerButtonViewModel,
                 modifier = Modifier.sysuiResTag("pm_lite"),
@@ -142,6 +164,9 @@ private fun SharedTransitionScope.StandardToolbarLayout(
     isFullyVisible: () -> Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val showEdit by rememberSystemSettingEnabled(Settings.System.QS_FOOTER_SHOW_EDIT)
+    val showSettings by rememberSystemSettingEnabled(Settings.System.QS_FOOTER_SHOW_SETTINGS)
+
     Row(modifier) {
         // User switcher button
         IconButton(
@@ -154,13 +179,17 @@ private fun SharedTransitionScope.StandardToolbarLayout(
         // Edit mode button
         val editModeButtonViewModel =
             rememberViewModel("Toolbar") { viewModel.editModeButtonViewModelFactory.create() }
-        EditModeButton(editModeButtonViewModel, isVisible = isFullyVisible())
+        if (showEdit) {
+            EditModeButton(editModeButtonViewModel, isVisible = isFullyVisible())
+        }
 
         // Settings button
-        IconButton(
-            model = viewModel.settingsButtonViewModel,
-            modifier = Modifier.sysuiResTag("settings_button_container"),
-        )
+        if (showSettings) {
+            IconButton(
+                model = viewModel.settingsButtonViewModel,
+                modifier = Modifier.sysuiResTag("settings_button_container"),
+            )
+        }
 
         // Security info button
         SecurityInfo(
@@ -192,10 +221,14 @@ private fun IconButton(
         return
     }
     val interactionSource = remember { MutableInteractionSource() }
+    val view = LocalView.current
     Expandable(
         color = Color.Unspecified,
         shape = CircleShape,
-        onClick = model.onClick,
+        onClick = { expandable ->
+            view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+            model.onClick(expandable)
+        },
         modifier =
             modifier
                 .sizeIn(
@@ -237,11 +270,13 @@ private fun IconButton(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun PowerMenuToggleButton(
     viewModel: PowerMenuToggleButtonUiState,
     modifier: Modifier = Modifier,
 ) {
+    val view = LocalView.current
     val bgColor =
         if (viewModel.isSelected) {
             MaterialTheme.colorScheme.primary
@@ -272,7 +307,10 @@ private fun PowerMenuToggleButton(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = ripple(focusRingShape = shape),
                     role = Role.Button,
-                    onClick = viewModel.onClick,
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                        viewModel.onClick()
+                    },
                 )
                 .background(bgColor)
                 .padding(
@@ -302,7 +340,16 @@ private fun PowerMenuToggleButton(
         )
 
         val chevronRotation by
-            animateFloatAsState(targetValue = viewModel.chevronRotation, label = "ChevronRotation")
+            animateFloatAsState(
+                targetValue = viewModel.chevronRotation,
+                animationSpec =
+                    if (ValueAnimator.areAnimatorsEnabled()) {
+                        MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+                    } else {
+                        snap<Float>()
+                    },
+                label = "ChevronRotation",
+            )
 
         Icon(
             icon = viewModel.chevron,
@@ -326,11 +373,14 @@ private fun ToolbarIcon(icon: Icon, modifier: Modifier = Modifier, tint: Color) 
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ToolbarTextFeedback(
     viewModelFactory: TextFeedbackContentViewModel.Factory,
     modifier: Modifier = Modifier,
 ) {
+    val motionScheme = MaterialTheme.motionScheme
+    val animatorsEnabled = ValueAnimator.areAnimatorsEnabled()
     Box(modifier = modifier) {
         val context = LocalContext.current
         val viewModel =
@@ -343,8 +393,12 @@ private fun ToolbarTextFeedback(
             visible = hasTextFeedback,
             modifier = Modifier.align(Alignment.Center),
             label = "Toolbar.ToolbarTextFeedback",
-            enter = fadeIn(tween(durationMillis = 200)),
-            exit = fadeOut(tween(durationMillis = 200)),
+            enter =
+                if (animatorsEnabled) fadeIn(motionScheme.fastEffectsSpec())
+                else EnterTransition.None,
+            exit =
+                if (animatorsEnabled) fadeOut(motionScheme.fastEffectsSpec())
+                else ExitTransition.None,
         ) {
             TextFeedback(viewModel = viewModel.textFeedback)
         }

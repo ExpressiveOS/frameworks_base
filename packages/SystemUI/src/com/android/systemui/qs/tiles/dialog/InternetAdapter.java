@@ -220,11 +220,14 @@ public class InternetAdapter extends RecyclerView.Adapter<InternetAdapter.Intern
                     mWifiEntries.get(position),
                     mHasMultipleNonProfileUsers,
                     troubleshootingState,
-                    mTroubleshootingClickListener
+                    mTroubleshootingClickListener,
+                    position,
+                    mWifiEntriesCount
             );
         } else {
             viewHolder.onBind(
-                    mWifiEntries.get(position), mHasMultipleNonProfileUsers);
+                    mWifiEntries.get(position), mHasMultipleNonProfileUsers, position,
+                    mWifiEntriesCount);
         }
 
         if (mIsInDetailsView) {
@@ -365,14 +368,46 @@ public class InternetAdapter extends RecyclerView.Adapter<InternetAdapter.Intern
                 boolean hasMultipleNonProfileUsers,
                 EntryState troubleshootingState,
                 WifiTroubleshootingClickListener listener) {
+            onBind(wifiEntry, hasMultipleNonProfileUsers, troubleshootingState, listener, 0, 1);
+        }
+
+        void onBind(
+                @NonNull WifiEntry wifiEntry,
+                boolean hasMultipleNonProfileUsers,
+                EntryState troubleshootingState,
+                WifiTroubleshootingClickListener listener,
+                int position,
+                int totalCount) {
             setTroubleshootingEntry(wifiEntry, troubleshootingState, listener);
-            onBind(wifiEntry, hasMultipleNonProfileUsers);
+            onBind(wifiEntry, hasMultipleNonProfileUsers, position, totalCount);
         }
 
         void onBind(
                 @NonNull WifiEntry wifiEntry,
                 boolean hasMultipleNonProfileUsers
         ) {
+            onBind(wifiEntry, hasMultipleNonProfileUsers, 0, 1);
+        }
+
+        void onBind(
+                @NonNull WifiEntry wifiEntry,
+                boolean hasMultipleNonProfileUsers,
+                int position,
+                int totalCount
+        ) {
+            if (!mIsInDetailsView) {
+                final int bgRes;
+                if (totalCount <= 1) {
+                    bgRes = R.drawable.eos_dialog_row_bg_single;
+                } else if (position == 0) {
+                    bgRes = R.drawable.eos_dialog_row_bg_top;
+                } else if (position == totalCount - 1) {
+                    bgRes = R.drawable.eos_dialog_row_bg_bottom;
+                } else {
+                    bgRes = R.drawable.eos_dialog_row_bg_middle;
+                }
+                mWifiListLayout.setBackground(mContext.getDrawable(bgRes));
+            }
             mWifiIcon.setImageDrawable(getWifiDrawable(wifiEntry));
             setWifiNetworkLayout(wifiEntry.getTitle(),
                     Html.fromHtml(wifiEntry.getSummary(false), Html.FROM_HTML_MODE_LEGACY));

@@ -18,6 +18,7 @@
 
 package com.android.systemui.volume.ui.compose.slider
 
+import android.animation.ValueAnimator
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.Spring
@@ -151,7 +152,12 @@ fun Slider(
     require(stepDistance >= 0f) { "stepDistance must not be negative" }
     val sliderState = rememberSliderState(value = value, valueRange = valueRange)
     val hapticsViewModel =
-        haptics.rememberViewModel(sliderState.value, valueRange, interactionSource)
+        haptics.rememberViewModel(
+            sliderState.value,
+            valueRange,
+            interactionSource,
+            sliderState.isDragging,
+        )
     val debouncedValue by
         debouncedValueState(
             incomingValue = value,
@@ -169,6 +175,11 @@ fun Slider(
         if (sliderState.isDragging) return@SideEffect
         if (animatable.targetValue != debouncedValue && sliderState.value != debouncedValue) {
             coroutineScope.launchTraced("Slider#animateValue") {
+                if (!ValueAnimator.areAnimatorsEnabled()) {
+                    animatable.snapTo(debouncedValue)
+                    sliderState.value = debouncedValue
+                    return@launchTraced
+                }
                 if (!animatable.isRunning) {
                     // Set initial value. sliderState.value should equal to the current
                     // animation value otherwise, so there is no need to update it
@@ -176,7 +187,11 @@ fun Slider(
                 }
                 animatable.animateTo(targetValue = debouncedValue, animationSpec = animationSpec) {
                     sliderState.value = this.value
-                    if (haptics is Haptics.Enabled && !haptics.isDiscrete()) {
+                    if (
+                        haptics is Haptics.Enabled &&
+                            !haptics.isDiscrete() &&
+                            sliderState.isDragging
+                    ) {
                         hapticsViewModel?.onValueChange(this.value)
                     }
                 }
@@ -190,7 +205,11 @@ fun Slider(
             coroutineScope.launch { animatable.snapTo(newValue) }
         }
         hapticsViewModel?.addVelocityDataPoint(newValue)
-        if (haptics is Haptics.Enabled && !haptics.isDiscrete()) {
+        if (
+            haptics is Haptics.Enabled &&
+                !haptics.isDiscrete() &&
+                sliderState.isDragging
+        ) {
             hapticsViewModel?.onValueChange(newValue)
         }
         onValueChanged(newValue)
@@ -317,6 +336,7 @@ private fun Haptics.rememberViewModel(
     value: Float,
     valueRange: ClosedFloatingPointRange<Float>,
     interactionSource: MutableInteractionSource,
+    isDragging: Boolean,
 ): SliderHapticsViewModel? {
     return when (this) {
         is Haptics.Disabled -> null
@@ -334,11 +354,13 @@ private fun Haptics.rememberViewModel(
                     .also { hapticsViewModel ->
                         if (isDiscrete()) {
                             var lastValue by remember { mutableFloatStateOf(value) }
-                            LaunchedEffect(value) {
+                            LaunchedEffect(value, isDragging) {
                                 val roundedValue = round(value)
                                 if (roundedValue != lastValue) {
                                     lastValue = roundedValue
-                                    hapticsViewModel.onValueChange(roundedValue)
+                                    if (isDragging) {
+                                        hapticsViewModel.onValueChange(roundedValue)
+                                    }
                                 }
                             }
                         }

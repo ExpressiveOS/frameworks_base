@@ -18,11 +18,16 @@ package com.android.systemui.screenshot
 
 import android.app.assist.AssistContent
 import android.net.Uri
+import android.content.Context
+import android.os.UserHandle
+import android.provider.Settings
 import android.util.Log
 import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.res.R
 import com.android.systemui.screencapture.record.domain.interactor.ScreenCaptureRecordFeaturesInteractor
+import com.android.systemui.log.DebugLogger.debugLog
 import com.android.systemui.screenshot.ScreenshotActionsController.Companion.BUTTON_UNINITIALIZED
+import com.android.systemui.screenshot.ScreenshotEvent.SCREENSHOT_LENS_TAPPED
 import com.android.systemui.screenshot.ui.viewmodel.ActionButton
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
@@ -63,6 +68,9 @@ interface ScreenshotActionsProvider {
 class DefaultScreenshotActionsProvider
 @AssistedInject
 constructor(
+    private val context: Context,
+    private val actionIntentCreator: ActionIntentCreator,
+    private val screenshotLogger: ScreenshotLogger,
     actionsFactory: DefaultScreenshotActions.Factory,
     screenCaptureRecordFeaturesInteractor: ScreenCaptureRecordFeaturesInteractor,
     @param:Application private val applicationScope: CoroutineScope,
@@ -81,10 +89,32 @@ constructor(
     val scrollAppearance =
         actions.resolveIds(R.drawable.ic_screenshot_scroll, null, R.string.screenshot_scroll_label)
 
+    private val isClipboardOnly: Boolean
+        get() =
+            Settings.System.getIntForUser(
+                context.contentResolver,
+                Settings.System.SCREENSHOT_CLIPBOARD_ONLY,
+                0,
+                UserHandle.USER_CURRENT,
+            ) == 1
+
     init {
         actionsCallback.providePreviewAction(actions.previewAction())
         actionsCallback.provideActionButton(actions.shareButton())
-        if (screenCaptureRecordFeaturesInteractor.isLargeScreen) {
+        if (isClipboardOnly) {
+            val saveAppearance =
+                actions.resolveIds(
+                    R.drawable.ic_screenshot_save,
+                    null,
+                    R.string.screenshot_save_to_storage_label,
+                )
+            actionsCallback.provideActionButton(
+                ActionButton(saveAppearance) {
+                    debugLog(LogConfig.DEBUG_ACTIONS) { "Save to storage tapped" }
+                    actionsCallback.saveToStorage()
+                }
+            )
+        } else if (screenCaptureRecordFeaturesInteractor.isLargeScreen) {
             actionsCallback.provideActionButton(actions.copyButton())
             if (actions.hasImageViewer()) {
                 // Check if there is an appropriate package to open up the screenshot's directory
@@ -96,6 +126,27 @@ constructor(
             // The edit button is intentionally hidden on large-screen devices since the screenshot
             // thumbnail serves the same action.
             actionsCallback.provideActionButton(actions.editButton())
+            actionsCallback.provideActionButton(actions.deleteButton(applicationScope))
+        }
+
+        if (LensScreenshotReceiver.isGSAEnabled(context)) {
+            val lensAppearance =
+                actions.resolveIds(
+                    R.drawable.ic_screenshot_lens,
+                    R.string.screenshot_lens_label,
+                    R.string.screenshot_lens_label,
+                )
+            actionsCallback.provideActionButton(
+                ActionButton(lensAppearance) {
+                    debugLog(LogConfig.DEBUG_ACTIONS) { "Lens tapped" }
+                    screenshotLogger.log(SCREENSHOT_LENS_TAPPED, request)
+                    defer { result ->
+                        actionExecutor.sendPendingIntent(
+                            actionIntentCreator.createLens(result.uri, context, result.user)
+                        )
+                    }
+                }
+            )
         }
     }
 
@@ -120,11 +171,11 @@ constructor(
 
     override fun setCompletedScreenshot(result: ScreenshotSavedResult) {
         if (this.result != null) {
-            Log.e(TAG, "Got a second completed screenshot for existing request!")
-            return
+            debugLog(LogConfig.DEBUG_ACTIONS) { "Replacing completed screenshot result" }
         }
         this.result = result
         pendingAction?.also { applicationScope.launch { it.invoke(result) } }
+        pendingAction = null
     }
 
     override fun onAssistContent(assistContent: AssistContent?) {

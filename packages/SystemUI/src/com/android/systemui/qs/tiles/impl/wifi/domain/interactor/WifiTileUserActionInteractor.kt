@@ -74,7 +74,7 @@ constructor(
         withContext(mainContext) {
             internetDialogManager.create(
                 aboveStatusBar = true,
-                accessPointController.canConfigMobileData(),
+                false, /* canConfigMobileData */
                 accessPointController.canConfigWifi(),
                 expandable,
             )

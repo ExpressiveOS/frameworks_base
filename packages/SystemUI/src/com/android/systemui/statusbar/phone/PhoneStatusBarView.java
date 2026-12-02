@@ -24,8 +24,11 @@ import android.graphics.Rect;
 import android.graphics.Region;
 import android.util.AttributeSet;
 import android.util.Log;
+import android.util.TypedValue;
+import android.view.Display;
 import android.view.DisplayCutout;
 import android.view.MotionEvent;
+import android.view.Surface;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewRootImpl;
@@ -41,6 +44,7 @@ import com.android.systemui.Flags;
 import com.android.systemui.Gefingerpoken;
 import com.android.systemui.headline.shared.StatusBarHeadline;
 import com.android.systemui.res.R;
+import com.android.systemui.statusbar.core.StatusBarEventForwardingModernization;
 import com.android.systemui.statusbar.gesture.StatusBarLongPressGestureDetector;
 import com.android.systemui.statusbar.phone.userswitcher.StatusBarUserSwitcherContainer;
 import com.android.systemui.user.ui.binder.StatusBarUserChipViewBinder;
@@ -73,6 +77,10 @@ public class PhoneStatusBarView extends FrameLayout {
     private float mFontScale;
     private StatusBarLongPressGestureDetector mStatusBarLongPressGestureDetector;
     private final Region mTouchableRegion = Region.obtain();
+
+    private int mStatusBarPaddingStart = 0;
+    private int mStatusBarPaddingTop = 0;
+    private int mStatusBarPaddingEnd = 0;
 
     /**
      * Draw this many pixels into the left/right side of the cutout to optimally use the space
@@ -170,6 +178,33 @@ public class PhoneStatusBarView extends FrameLayout {
             requestLayout();
         }
         return super.onApplyWindowInsets(insets);
+    }
+
+
+    void setExtraStatusBarPaddingDp(int startDp, int topDp, int endDp) {
+        int startPx = convertToDip(startDp);
+        int topPx = convertToDip(topDp);
+        int endPx = convertToDip(endDp);
+
+        if (mStatusBarPaddingStart == startPx
+                && mStatusBarPaddingTop == topPx
+                && mStatusBarPaddingEnd == endPx) {
+            return;
+        }
+
+        mStatusBarPaddingStart = startPx;
+        mStatusBarPaddingTop = topPx;
+        mStatusBarPaddingEnd = endPx;
+
+        updateResources();
+        requestLayout();
+    }
+
+    private int convertToDip(int padding) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP,
+                padding,
+                mContext.getResources().getDisplayMetrics()));
     }
 
     /**
@@ -320,13 +355,13 @@ public class PhoneStatusBarView extends FrameLayout {
                 R.dimen.status_bar_padding_start);
 
         findViewById(R.id.status_bar_contents).setPaddingRelative(
-                statusBarPaddingStart,
-                getResources().getDimensionPixelSize(R.dimen.status_bar_padding_top),
-                getResources().getDimensionPixelSize(R.dimen.status_bar_padding_end),
+                statusBarPaddingStart + mStatusBarPaddingStart,
+                getResources().getDimensionPixelSize(R.dimen.status_bar_padding_top) + mStatusBarPaddingTop,
+                getResources().getDimensionPixelSize(R.dimen.status_bar_padding_end) + mStatusBarPaddingEnd,
                 0);
 
         findViewById(R.id.notification_lights_out)
-                .setPaddingRelative(0, statusBarPaddingStart, 0, 0);
+                .setPaddingRelative(0, statusBarPaddingStart + mStatusBarPaddingStart, 0, 0);
 
         findViewById(R.id.system_icons).setPaddingRelative(
                 getResources().getDimensionPixelSize(R.dimen.status_bar_icons_padding_start),
@@ -386,6 +421,20 @@ public class PhoneStatusBarView extends FrameLayout {
         }
 
         setPadding(insets.left, insetTop, insets.right, getPaddingBottom());
+
+        // Apply negative margins to centered area layout so that we'll actually be on the center.
+        View centeredArea = findViewById(R.id.centered_area);
+        if (centeredArea != null && centeredArea.getLayoutParams() instanceof LayoutParams) {
+            LayoutParams centeredAreaParams = (LayoutParams) centeredArea.getLayoutParams();
+            int leftMargin = -insets.left;
+            int rightMargin = -insets.right;
+            if (centeredAreaParams.leftMargin != leftMargin
+                    || centeredAreaParams.rightMargin != rightMargin) {
+                centeredAreaParams.leftMargin = leftMargin;
+                centeredAreaParams.rightMargin = rightMargin;
+                centeredArea.setLayoutParams(centeredAreaParams);
+            }
+        }
     }
 
     interface HasCornerCutoutFetcher {

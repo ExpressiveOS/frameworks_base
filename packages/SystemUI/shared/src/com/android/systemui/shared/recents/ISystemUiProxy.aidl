@@ -106,6 +106,12 @@ interface ISystemUiProxy {
     /** Sets home rotation enabled. */
     oneway void setHomeRotationEnabled(boolean enabled) = 45;
 
+    /**
+     * Notifies SystemUI of a long press KeyEvent of the specified type
+     * (e.g. KEYCODE_BACK, KEYCODE_HOME).
+     */
+    oneway void onLongPressKeyEvent(int keycode, int displayId) = 46;
+
     /** Notifies when taskbar status updated */
     oneway void notifyTaskbarStatus(boolean visible, boolean stashed) = 47;
 
@@ -212,6 +218,11 @@ interface ISystemUiProxy {
      */
     oneway void notifyDoubleTapToSleep(int x, int y) = 65;
 
-    // Next id = 66
+    /**
+     * Notifies SystemUI of a double tap to sleep event.
+     */
+    oneway void onSleepEvent(in MotionEvent event) = 66;
+
+    // Next id = 67
 }
 

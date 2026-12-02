@@ -7488,6 +7488,7 @@ public final class ViewRootImpl implements ViewParent,
         setAccessibilityFocus(null, null);
 
         mInsetsController.cancelExistingAnimations();
+        ExpressiveScrollToTopHelper.onDetachedFromWindow(this);
 
         mView.assignParent(null);
         mView = null;
@@ -8881,6 +8882,11 @@ public final class ViewRootImpl implements ViewParent,
         private int processPointerEvent(QueuedInputEvent q) {
             final MotionEvent event = (MotionEvent)q.mEvent;
 
+            if (shouldCancelForThreeFingersSwipe(event)) {
+                event.setAction(MotionEvent.ACTION_CANCEL);
+                Log.d(mTag, "canceling motionEvent because of threeGesture detecting");
+            }
+
             // Translate the pointer event for compatibility, if needed.
             if (mTranslator != null) {
                 mTranslator.translateEventInScreenToAppWindow(event);
@@ -9057,6 +9063,10 @@ public final class ViewRootImpl implements ViewParent,
             if (q.mEvent instanceof KeyEvent) {
                 return processKeyEvent(q);
             } else {
+                if (q.mEvent instanceof MotionEvent
+                        && ((MotionEvent) q.mEvent).getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    ExpressiveScrollToTopHelper.onUserTouchDown(ViewRootImpl.this);
+                }
                 final int source = q.mEvent.getSource();
                 if ((source & InputDevice.SOURCE_CLASS_POINTER) != 0) {
                     return processPointerEvent(q);
@@ -9446,7 +9456,6 @@ public final class ViewRootImpl implements ViewParent,
         if (!updatePointerIconOnOutOfBoundsEvents()
                 && (x < 0 || x >= mView.getWidth() || y < 0 || y >= mView.getHeight())) {
             // E.g. when moving window divider with mouse
-            Slog.d(mTag, "updatePointerIcon called with position out of bounds");
             return false;
         }
 
@@ -13533,6 +13542,9 @@ public final class ViewRootImpl implements ViewParent,
         }
     }
 
+    @Nullable
+    ExpressiveScrollToTopHelper mExpressiveScrollToTopHelper;
+
     /**
      * Dispatches a command to scroll the main content to the top.
      *
@@ -13543,7 +13555,7 @@ public final class ViewRootImpl implements ViewParent,
     public void dispatchScrollToTop(int x) {
         mHandler.post(() -> {
             if (mView != null) {
-                mView.dispatchScrollToTop(x);
+                ExpressiveScrollToTopHelper.handleScrollToTop(this, mView, x);
             }
         });
     }
@@ -15396,5 +15408,61 @@ public final class ViewRootImpl implements ViewParent,
         }
         sDebugWrongThreadInit = enabled;
         return true;
+    }
+
+    private boolean mThreeFingersSwipeChecked;
+    private boolean mThreeFingersSwipeCanceling;
+    private int mThreeFingersSwipeCheckCount;
+
+    private boolean isThreeFingersSwipeSettingEnabled() {
+        if (Process.isIsolated() || mContext == null) {
+            return false;
+        }
+        try {
+            return android.provider.Settings.System.getInt(
+                    mContext.getContentResolver(),
+                    android.provider.Settings.System.KEY_THREE_FINGERS_SWIPE_ACTION, 0) != 0;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private boolean shouldCancelForThreeFingersSwipe(MotionEvent event) {
+        final int pointerCount = event.getPointerCount();
+        final int actionMasked = event.getActionMasked();
+        if (pointerCount != 3 || actionMasked == MotionEvent.ACTION_DOWN
+                || actionMasked == MotionEvent.ACTION_UP
+                || actionMasked == MotionEvent.ACTION_CANCEL) {
+            mThreeFingersSwipeChecked = false;
+            mThreeFingersSwipeCanceling = false;
+            mThreeFingersSwipeCheckCount = 0;
+            return false;
+        }
+        if (!mThreeFingersSwipeCanceling && !mThreeFingersSwipeChecked) {
+            if (!isThreeFingersSwipeSettingEnabled()) {
+                mThreeFingersSwipeChecked = true;
+                return false;
+            }
+            if (isThreeFingersSwipeActive()) {
+                mThreeFingersSwipeCanceling = true;
+                mThreeFingersSwipeChecked = true;
+            } else {
+                mThreeFingersSwipeCheckCount++;
+                if (actionMasked != MotionEvent.ACTION_POINTER_DOWN
+                        || mThreeFingersSwipeCheckCount >= 2) {
+                    mThreeFingersSwipeChecked = true;
+                }
+            }
+        }
+        return mThreeFingersSwipeCanceling;
+    }
+
+    private boolean isThreeFingersSwipeActive() {
+        try {
+            return ActivityManager.getService().isThreeFingersSwipeActive();
+        } catch (RemoteException e) {
+            Log.e(mTag, "isThreeFingersSwipeActive exception", e);
+            return false;
+        }
     }
 }

@@ -66,7 +66,6 @@ import android.view.IWindowManager;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.WindowManagerPolicyConstants;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.ImageView;
@@ -95,6 +94,7 @@ import com.android.systemui.broadcast.BroadcastSender;
 import com.android.systemui.colorextraction.SysuiColorExtractor;
 import com.android.systemui.deviceentry.data.repository.FakeDeviceEntryRepository;
 import com.android.systemui.deviceentry.shared.model.DeviceUnlockStatus;
+import com.android.systemui.controls.dagger.ControlsComponent;
 import com.android.systemui.display.data.repository.FakeDisplayWindowPropertiesRepository;
 import com.android.systemui.globalactions.data.repository.FakeGlobalActionsRepository;
 import com.android.systemui.globalactions.domain.interactor.GlobalActionsInteractor;
@@ -106,6 +106,7 @@ import com.android.systemui.plugins.GlobalActions;
 import com.android.systemui.settings.UserContextProvider;
 import com.android.systemui.settings.UserTracker;
 import com.android.systemui.shade.ShadeController;
+import com.android.systemui.statusbar.BlurUtils;
 import com.android.systemui.statusbar.VibratorHelper;
 import com.android.systemui.statusbar.policy.ConfigurationController;
 import com.android.systemui.statusbar.policy.KeyguardStateController;
@@ -169,12 +170,14 @@ public class GlobalActionsDialogLiteTest extends SysuiTestCase {
     @Mock private UserContextProvider mUserContextProvider;
     @Mock private VibratorHelper mVibratorHelper;
     @Mock private UserLogoutInteractor mLogoutInteractor;
+    @Mock private ControlsComponent mControlsComponent;
     @Mock private PowerManager mPowerManager;
     @Mock private DisplayManager mDisplayManager;
     @Mock private EmergencyAffordanceManager mEmergencyAffordanceManager;
     @Mock private ScreenshotHelper mScreenshotHelper;
     @Mock private Context mMockContext;
     @Mock private ImageCapture mImageCapture;
+    @Mock private BlurUtils mBlurUtils;
 
     private TestableLooper mTestableLooper;
     private SecureSettings mSecureSettings;
@@ -2312,15 +2315,71 @@ public class GlobalActionsDialogLiteTest extends SysuiTestCase {
                 mShadeController,
                 mLogoutInteractor,
                 mInteractor,
+                mControlsComponent,
                 () -> new FakeDisplayWindowPropertiesRepository(mContext),
                 mPowerManager,
                 mFeedbackLauncher,
                 mBroadcastSender,
                 mEmergencyAffordanceManager,
                 mScreenshotHelper,
-                mDelegateFactory);
+                mDelegateFactory,
+                mBlurUtils);
         globalActionsDialogLite.setZeroDialogPressDelayForTesting();
         mActiveDialogs.add(globalActionsDialogLite);
         return globalActionsDialogLite;
+    }
+
+    @Test
+    public void testIsWindowBlurActive_enabledWhenBlurSupportedAndNotPowerSave() {
+        final Thread testThread = Thread.currentThread();
+        final java.util.concurrent.ScheduledExecutorService watchdog =
+                java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
+        watchdog.schedule(testThread::interrupt, 10, java.util.concurrent.TimeUnit.SECONDS);
+        try {
+            mContext.addMockSystemService(PowerManager.class, mPowerManager);
+            when(mBlurUtils.supportsBlursOnWindows()).thenReturn(true);
+            when(mPowerManager.isPowerSaveMode()).thenReturn(false);
+
+            assertThat(GlobalActionsDialogLite.isWindowBlurActive(mContext, mBlurUtils)).isTrue();
+        } finally {
+            watchdog.shutdownNow();
+            Thread.interrupted();
+        }
+    }
+
+    @Test
+    public void testIsWindowBlurActive_disabledWhenPowerSaveModeActive() {
+        final Thread testThread = Thread.currentThread();
+        final java.util.concurrent.ScheduledExecutorService watchdog =
+                java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
+        watchdog.schedule(testThread::interrupt, 10, java.util.concurrent.TimeUnit.SECONDS);
+        try {
+            mContext.addMockSystemService(PowerManager.class, mPowerManager);
+            when(mBlurUtils.supportsBlursOnWindows()).thenReturn(true);
+            when(mPowerManager.isPowerSaveMode()).thenReturn(true);
+
+            assertThat(GlobalActionsDialogLite.isWindowBlurActive(mContext, mBlurUtils)).isFalse();
+        } finally {
+            watchdog.shutdownNow();
+            Thread.interrupted();
+        }
+    }
+
+    @Test
+    public void testIsWindowBlurActive_disabledWhenBlurUnsupported() {
+        final Thread testThread = Thread.currentThread();
+        final java.util.concurrent.ScheduledExecutorService watchdog =
+                java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
+        watchdog.schedule(testThread::interrupt, 10, java.util.concurrent.TimeUnit.SECONDS);
+        try {
+            mContext.addMockSystemService(PowerManager.class, mPowerManager);
+            when(mBlurUtils.supportsBlursOnWindows()).thenReturn(false);
+            when(mPowerManager.isPowerSaveMode()).thenReturn(false);
+
+            assertThat(GlobalActionsDialogLite.isWindowBlurActive(mContext, mBlurUtils)).isFalse();
+        } finally {
+            watchdog.shutdownNow();
+            Thread.interrupted();
+        }
     }
 }

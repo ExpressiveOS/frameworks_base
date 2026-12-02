@@ -38,7 +38,6 @@ import com.android.keyguard.dagger.KeyguardStatusBarViewComponent;
 import com.android.keyguard.logging.KeyguardLoggerStartable;
 import com.android.keyguard.mediator.ScreenOnCoordinator;
 import com.android.systemui.CoreStartable;
-import com.android.systemui.Flags;
 import com.android.systemui.animation.ActivityTransitionAnimator;
 import com.android.systemui.bouncer.dagger.BouncerLoggerModule;
 import com.android.systemui.bouncer.domain.interactor.AlternateBouncerInteractor;
@@ -49,7 +48,6 @@ import com.android.systemui.classifier.FalsingModule;
 import com.android.systemui.communal.ui.viewmodel.CommunalTransitionViewModel;
 import com.android.systemui.dagger.SysUISingleton;
 import com.android.systemui.dagger.qualifiers.Application;
-import com.android.systemui.dagger.qualifiers.Main;
 import com.android.systemui.dagger.qualifiers.UiBackground;
 import com.android.systemui.dreams.DreamOverlayStateController;
 import com.android.systemui.dreams.ui.viewmodel.DreamViewModel;
@@ -259,10 +257,10 @@ public interface KeyguardModule {
     /** */
     @Provides
     @SysUISingleton
-    static BlurConfig provideBlurConfig(@Main Resources resources) {
+    static BlurConfig provideBlurConfig(@Main Resources resources, SecureSettings secureSettings) {
         int maxBlurRadius = resources.getDimensionPixelSize(R.dimen.max_shade_window_blur_radius);
 
-        return new BlurConfig(0.0f, maxBlurRadius);
+        return new BlurConfig(0.0f, maxBlurRadius, secureSettings);
     }
 
     /** */

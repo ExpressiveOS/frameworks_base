@@ -150,7 +150,7 @@ public interface StatusBarManagerInternal {
      */
     void setTopAppHidesStatusBar(int displayId, boolean hidesStatusBar);
 
-    boolean showShutdownUi(boolean isReboot, String requestString);
+    boolean showShutdownUi(boolean isReboot, String requestString, boolean rebootCustom);
 
     /**
      * Notify system UI the immersive prompt should be dismissed as confirmed, and the confirmed
@@ -315,4 +315,6 @@ public interface StatusBarManagerInternal {
      * Notify system UI that a package is egressing data from PCC to an outside process
      */
     void notePccAppEgress(@NonNull String packageName, @UserIdInt int userId);
+
+    void restartSystemUI();
 }

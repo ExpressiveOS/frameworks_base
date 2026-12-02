@@ -19,6 +19,7 @@ package com.android.systemui.screencapture.record.ui.viewmodel
 import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.view.Display
 import androidx.compose.runtime.derivedStateOf
@@ -69,6 +70,9 @@ constructor(
     val canOpenInParent: Boolean by derivedStateOf { openInParentIntent != null }
     val canEdit: Boolean by derivedStateOf { editIntent != null }
     val canShare: Boolean by derivedStateOf { shareIntent != null }
+
+    var isEditAvailable: Boolean by mutableStateOf(false)
+        private set
 
     override suspend fun onActivated() {
         coroutineScope {
