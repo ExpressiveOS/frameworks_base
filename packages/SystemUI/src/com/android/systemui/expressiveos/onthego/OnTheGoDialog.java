@@ -40,6 +40,7 @@ import android.widget.TextView;
 
 import com.android.internal.util.expressiveos.OnTheGoUtils;
 import com.android.systemui.res.R;
+import com.android.systemui.statusbar.phone.SystemUIDialog;
 
 public class OnTheGoDialog extends AlertDialog {
 

@@ -938,8 +938,9 @@ public class PhoneUdfpsController implements UdfpsController {
             mWakefulnessLifecycle.addObserver(mWakefulnessLifecycleObserver);
         }
 
-        mUseMtkGhbmDimming = mContext.getResources().getBoolean(
-            com.android.systemui.res.R.bool.config_udfpsMtkGhbmDimming);
+        int mtkDimResId = mContext.getResources().getIdentifier(
+                "config_udfpsMtkGhbmDimming", "bool", mContext.getPackageName());
+        mUseMtkGhbmDimming = mtkDimResId != 0 && mContext.getResources().getBoolean(mtkDimResId);
 
         updateDisableSmartPixelsFlag();
 
@@ -951,8 +952,9 @@ public class PhoneUdfpsController implements UdfpsController {
     }
 
     private void updateDisableSmartPixelsFlag() {
-        mDisableSmartPixels = mContext.getResources().getBoolean(
-                com.android.systemui.res.R.bool.config_disableSmartPixelsOnUDFPS)
+        int spResId = mContext.getResources().getIdentifier(
+                "config_disableSmartPixelsOnUDFPS", "bool", mContext.getPackageName());
+        mDisableSmartPixels = (spResId != 0 && mContext.getResources().getBoolean(spResId))
                 || (mSensorProps != null && mSensorProps.isOpticalUdfps());
     }
 
