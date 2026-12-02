@@ -182,7 +182,7 @@ interface PerDisplayStatusBarModule {
     @DisplayAware
     fun statusBarScrollToTopGestureHandlerAsLifecycleListener(
         impl: StatusBarScrollToTopGestureHandler
-    ): SystemUIDisplaySubcomponent.LifecycleListener
+    ): DisplayLifecycleListener
 
     @Binds
     @DisplayAware

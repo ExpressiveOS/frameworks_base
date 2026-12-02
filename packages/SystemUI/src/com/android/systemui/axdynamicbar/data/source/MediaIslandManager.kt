@@ -566,8 +566,8 @@ constructor(
         mainHandler.post {
             try {
                 mediaOutputDialogManager.createAndShow(
+                    userHandle = context.user,
                     packageName = pkg,
-                    aboveStatusBar = true,
                     useSystemColors = true,
                 )
             } catch (e: Exception) {

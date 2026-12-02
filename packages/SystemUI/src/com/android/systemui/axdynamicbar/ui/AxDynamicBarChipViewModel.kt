@@ -241,11 +241,11 @@ constructor(
         val active = event.active
         return when (val behavior = active.clickBehavior) {
             is OngoingActivityChipModel.ClickBehavior.ShowHeadsUpNotification -> {
-                behavior.onClick()
+                behavior.onClick(expandable)
                 true
             }
             is OngoingActivityChipModel.ClickBehavior.HideHeadsUpNotification -> {
-                behavior.onClick()
+                behavior.onClick(expandable)
                 true
             }
             is OngoingActivityChipModel.ClickBehavior.ExpandAction -> {

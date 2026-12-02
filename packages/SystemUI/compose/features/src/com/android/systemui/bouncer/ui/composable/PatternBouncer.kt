@@ -16,6 +16,8 @@
 
 package com.android.systemui.bouncer.ui.composable
 
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.annotation.VisibleForTesting
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
@@ -214,6 +216,8 @@ fun PatternBouncer(
     }
 
     var gridCoordinates: LayoutCoordinates? by remember { mutableStateOf(null) }
+    var offset: Offset by remember { mutableStateOf(Offset.Zero) }
+    var scale: Float by remember { mutableFloatStateOf(1f) }
 
     val maxWidth: Dp = dimensionResource(biometric_auth_pattern_view_size)
     val maxHeight: Dp = dimensionResource(biometric_auth_pattern_view_size)
@@ -273,8 +277,8 @@ fun PatternBouncer(
                                             xPx = change.position.x,
                                             yPx = change.position.y,
                                             containerSizePx = (columns * spacing).toInt(),
-                                            horizontalOffset = hOffset,
-                                            verticalOffset = vOffset,
+                                            horizontalOffsetPx = hOffset,
+                                            verticalOffsetPx = vOffset,
                                         )
                                     }
                                 }

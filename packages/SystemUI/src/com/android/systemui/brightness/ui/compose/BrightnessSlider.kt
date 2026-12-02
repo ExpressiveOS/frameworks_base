@@ -16,6 +16,9 @@
 
 package com.android.systemui.brightness.ui.compose
 
+import com.android.systemui.qs.ui.compose.borderOnFocus
+import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.draw.drawWithContent
 import android.animation.ValueAnimator
 import android.content.BroadcastReceiver
 import android.content.ContentResolver

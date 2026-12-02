@@ -16,6 +16,8 @@
 
 package com.android.systemui.qs.panels.ui.compose.infinitegrid
 
+import com.android.systemui.qs.ui.compose.borderOnFocus
+import androidx.compose.foundation.layout.fillMaxHeight
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Matrix

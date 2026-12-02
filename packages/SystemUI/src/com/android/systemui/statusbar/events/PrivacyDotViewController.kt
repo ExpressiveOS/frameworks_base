@@ -16,6 +16,7 @@
 
 package com.android.systemui.statusbar.events
 
+import android.location.flags.Flags.locationIndicatorsEnabled
 import android.annotation.UiThread
 import android.graphics.Point
 import android.graphics.Rect

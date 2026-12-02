@@ -16,6 +16,8 @@
 
 package com.android.systemui.statusbar.pipeline.battery.ui.composable
 
+import com.android.systemui.res.R
+import androidx.compose.ui.res.dimensionResource
 import android.graphics.Rect
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Arrangement
@@ -51,14 +53,11 @@ fun BatteryWithPercent(
     showPercent: Boolean = true,
     showEstimate: Boolean = false,
 ) {
-    val batteryHeight =
-        with(LocalDensity.current) {
-            BatteryViewModel.getStatusBarBatteryHeight(LocalContext.current).toDp()
-        }
+    val batteryHeight = dimensionResource(R.dimen.status_bar_composable_battery_icon_height)
 
     val textStyle =
         with(LocalDensity.current) {
-            BatteryViewModel.getStatusBarBatteryTextStyle(LocalContext.current).copy(
+            BatteryViewModel.getStatusBarBatteryTextStyle().copy(
                 platformStyle = PlatformTextStyle(
                     includeFontPadding = false
                 ),

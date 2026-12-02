@@ -17,6 +17,8 @@
 
 package com.android.systemui.keyguard.domain.interactor
 
+import com.android.compose.animation.scene.content.state.TransitionState
+import androidx.compose.runtime.snapshotFlow
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -144,9 +146,9 @@ constructor(
         if (!SceneContainerFlag.isEnabled) {
             return flowOf(false)
         }
-        return sceneInteractor.get().transitionStateFlow.map { state ->
-            state is ObservableTransitionState.Transition &&
-                state is ObservableTransitionState.Transition.ShowOrHideOverlay &&
+        return snapshotFlow {
+            val state = sceneInteractor.get().transitionState
+            state is TransitionState.Transition.ShowOrHideOverlay &&
                 state.overlay == Overlays.Bouncer
         }
     }

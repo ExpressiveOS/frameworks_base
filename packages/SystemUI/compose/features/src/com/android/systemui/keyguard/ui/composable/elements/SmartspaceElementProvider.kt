@@ -16,6 +16,7 @@
 
 package com.android.systemui.keyguard.ui.composable.elements
 
+import com.android.systemui.power.domain.interactor.PowerInteractor
 import android.content.Context
 import android.os.Handler
 import android.view.LayoutInflater
@@ -90,6 +91,7 @@ constructor(
     private val dumpManager: DumpManager,
     private val displayTracker: DisplayTracker,
     private val keyguardInteractor: KeyguardInteractor,
+    private val powerInteractor: PowerInteractor,
     private val aodBurnInViewModel: AodBurnInViewModel,
 ) : LockscreenElementProvider {
     override val elements: List<MovableLockscreenElement> by lazy {
@@ -292,6 +294,8 @@ constructor(
                         configurationController,
                         dumpManager,
                         displayTracker,
+                        keyguardInteractor,
+                        powerInteractor,
                     )
                 controller.setupUri(null)
                 controller.init()

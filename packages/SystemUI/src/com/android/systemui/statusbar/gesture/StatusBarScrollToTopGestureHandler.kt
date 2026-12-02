@@ -16,6 +16,7 @@
 
 package com.android.systemui.statusbar.gesture
 
+import com.android.systemui.display.DisplayLifecycleListener
 import android.content.Context
 import android.content.res.Resources
 import android.database.ContentObserver
@@ -78,7 +79,7 @@ constructor(
     private val accessibilityManager: Lazy<AccessibilityManager>,
     private val axDynamicBarInteractor: Lazy<AxDynamicBarInteractor>,
     private val axDynamicBarStatusBarExpansion: Lazy<AxDynamicBarStatusBarExpansion>,
-) : SystemUIDisplaySubcomponent.LifecycleListener {
+) : DisplayLifecycleListener {
 
     @Volatile
     var isEnabled: Boolean = true

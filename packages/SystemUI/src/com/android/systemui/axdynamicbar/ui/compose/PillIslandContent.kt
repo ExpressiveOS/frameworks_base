@@ -14,7 +14,6 @@ import com.android.systemui.statusbar.chips.ui.viewmodel.ChronometerState
 import com.android.systemui.statusbar.chips.ui.viewmodel.Formatter as ChipFormatter
 import com.android.systemui.statusbar.chips.ui.viewmodel.toFormatter
 import com.android.systemui.util.time.SystemClock
-import com.android.systemui.util.time.SystemClockImpl
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -296,6 +295,13 @@ private fun AospChipPillIcon(
                         modifier = Modifier.size(SizeBadge),
                     )
                 }
+            }
+            is OngoingActivityChipModel.ChipIcon.AppIcon -> {
+                Image(
+                    bitmap = renderIcon.drawable.toScaledBitmap(SizeBadge),
+                    contentDescription = null,
+                    modifier = Modifier.size(SizeBadge),
+                )
             }
         }
     }
@@ -1508,7 +1514,14 @@ private fun CallTimerText(event: IslandEvent.Call, modifier: Modifier, overrideC
     }
 }
 
-private val IslandTimeSource: SystemClock = SystemClockImpl()
+private val IslandTimeSource: SystemClock =
+    object : SystemClock {
+        override fun uptimeMillis(): Long = android.os.SystemClock.uptimeMillis()
+        override fun elapsedRealtime(): Long = android.os.SystemClock.elapsedRealtime()
+        override fun elapsedRealtimeNanos(): Long = android.os.SystemClock.elapsedRealtimeNanos()
+        override fun currentThreadTimeMillis(): Long = android.os.SystemClock.currentThreadTimeMillis()
+        override fun currentTimeMillis(): Long = System.currentTimeMillis()
+    }
 private const val MIN_EPOCH_MILLIS = 1_000_000_000_000L
 
 internal fun eventTimeFor(timestampMs: Long): EventTime =

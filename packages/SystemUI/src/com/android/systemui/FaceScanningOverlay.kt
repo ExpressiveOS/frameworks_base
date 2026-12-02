@@ -43,7 +43,7 @@ import com.android.systemui.res.R
 import com.android.systemui.shade.domain.interactor.ShadeInteractor
 import com.android.systemui.statusbar.phone.FaceUnlockImageView
 import com.android.systemui.statusbar.phone.FaceUnlockProxy
-import com.android.systemui.util.asIndenting
+import com.android.systemui.dump.util.asIndenting
 import java.io.PrintWriter
 import java.util.concurrent.Executor
 

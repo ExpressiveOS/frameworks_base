@@ -120,6 +120,7 @@ internal constructor(
 
     private var screenshotTakenInPortrait = false
     private var screenshotAnimation: Animator? = null
+    private var screenBitmap: Bitmap? = null
     private var screenshotData: ScreenshotData? = null
     private var packageName = ""
     private var packageLabel = ""
