@@ -21,6 +21,7 @@ package com.android.systemui.headline.ui.composable
 import android.animation.ValueAnimator
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MotionScheme
 import androidx.compose.ui.geometry.Offset
