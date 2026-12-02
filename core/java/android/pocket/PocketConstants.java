@@ -1,10 +1,12 @@
 package android.pocket;
 
+
+import android.annotation.Hide;
 /**
  * This class contains global pocket setup constants.
  * @author Carlo Savignano
- * @hide
  */
+@Hide
 
 public class PocketConstants {
 

@@ -16,6 +16,7 @@
 
 package com.android.systemui.navigationbar.gestural
 
+import android.content.ComponentCallbacks
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.PixelFormat
@@ -33,8 +34,6 @@ import com.android.systemui.plugins.NavigationEdgeBackPlugin
 import com.android.systemui.res.R
 import com.android.systemui.shared.system.InputChannelCompat
 import com.android.systemui.shared.system.InputMonitorCompat
-import com.android.systemui.statusbar.phone.ConfigurationControllerImpl
-import com.android.systemui.statusbar.policy.ConfigurationController
 import com.android.systemui.util.concurrency.BackPanelUiThread
 import com.android.systemui.util.concurrency.UiThreadContext
 import dagger.assisted.Assisted
@@ -76,7 +75,6 @@ constructor(
     @Assisted backCallback: NavigationEdgeBackPlugin.BackCallback,
     @BackPanelUiThread private val uiThreadContext: UiThreadContext,
     private val backPanelControllerFactory: BackPanelController.Factory,
-    configurationControllerFactory: ConfigurationControllerImpl.Factory,
     private val windowManagerService: IWindowManager,
 ) : DisplayBackGestureHandler {
 
@@ -91,7 +89,6 @@ constructor(
     }
 
     private val displayId = context.displayId
-    private val configurationController = configurationControllerFactory.create(context)
     private val displaySize =
         Point().apply {
             val bounds = windowManager.maximumWindowMetrics.bounds
@@ -100,7 +97,7 @@ constructor(
     private val edgeBackPlugin = createEdgeBackPlugin(backCallback)
     private val excludeRegion = Region()
 
-    private val inputMonitorCompat = InputMonitorCompat("edge-swipe", displayId)
+    private val inputMonitorCompat = InputMonitorCompat("edge-swipe", displayId, context)
     private val inputEventReceiver: InputChannelCompat.InputEventReceiver =
         inputMonitorCompat.getInputReceiver(
             uiThreadContext.looper,
@@ -109,14 +106,16 @@ constructor(
             onInputEvent(ev)
         }
 
-    private val configurationListener =
-        object : ConfigurationController.ConfigurationListener {
-            override fun onConfigChanged(newConfig: Configuration?) {
-                newConfig?.windowConfiguration?.maxBounds?.let {
-                    displaySize.set(it.width(), it.height())
-                    edgeBackPlugin.setDisplaySize(displaySize)
-                }
+    private val componentCallbacks =
+        object : ComponentCallbacks {
+            override fun onConfigurationChanged(newConfig: Configuration) {
+                val bounds = newConfig.windowConfiguration.maxBounds
+                displaySize.set(bounds.width(), bounds.height())
+                edgeBackPlugin.setDisplaySize(displaySize)
+                edgeBackPlugin.onConfigurationChanged(newConfig)
             }
+
+            @Deprecated("See ComponentCallbacks") override fun onLowMemory() {}
         }
 
     private val gestureExclusionListener: ISystemGestureExclusionListener =
@@ -132,7 +131,7 @@ constructor(
         }
 
     init {
-        configurationController.addCallback(configurationListener)
+        context.registerComponentCallbacks(componentCallbacks)
         registerSystemGestureExclusionListener()
     }
 
@@ -172,7 +171,7 @@ constructor(
         inputEventReceiver.dispose()
         inputMonitorCompat.dispose()
         edgeBackPlugin.onDestroy()
-        configurationController.removeCallback(configurationListener)
+        context.unregisterComponentCallbacks(componentCallbacks)
         unregisterSystemGestureExclusionListener()
     }
 

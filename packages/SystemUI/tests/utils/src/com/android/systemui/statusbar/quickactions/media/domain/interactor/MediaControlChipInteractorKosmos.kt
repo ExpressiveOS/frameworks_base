@@ -16,24 +16,16 @@
 
 package com.android.systemui.statusbar.quickactions.media.domain.interactor
 
-import android.content.applicationContext
-import com.android.systemui.activityIntentHelper
 import com.android.systemui.kosmos.Kosmos
 import com.android.systemui.kosmos.backgroundScope
 import com.android.systemui.media.remedia.data.repository.mediaRepository
-import com.android.systemui.plugins.activityStarter
-import com.android.systemui.statusbar.notificationLockscreenUserManager
-import com.android.systemui.statusbar.policy.keyguardStateController
+import com.android.systemui.notifications.content.icon.appIconProvider
 
 val Kosmos.mediaControlChipInteractor: MediaControlChipInteractor by
     Kosmos.Fixture {
         MediaControlChipInteractor(
-            context = applicationContext,
             backgroundScope = backgroundScope,
             mediaRepository = mediaRepository,
-            activityStarter = activityStarter,
-            activityIntentHelper = activityIntentHelper,
-            lockscreenUserManager = notificationLockscreenUserManager,
-            keyguardStateController = keyguardStateController,
+            appIconProvider = appIconProvider,
         )
     }

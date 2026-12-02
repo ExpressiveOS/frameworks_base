@@ -55,6 +55,7 @@ import com.android.keyguard.KeyguardViewController;
 import com.android.keyguard.TrustGrantFlags;
 import com.android.keyguard.ViewMediatorCallback;
 import com.android.systemui.DejankUtils;
+import com.android.systemui.Flags;
 import com.android.systemui.animation.back.FlingOnBackAnimationCallback;
 import com.android.systemui.bouncer.domain.interactor.AlternateBouncerInteractor;
 import com.android.systemui.bouncer.domain.interactor.BouncerInteractor;
@@ -70,13 +71,11 @@ import com.android.systemui.deviceentry.domain.interactor.DeviceEntryInteractor;
 import com.android.systemui.dock.DockManager;
 import com.android.systemui.dreams.DreamOverlayStateController;
 import com.android.systemui.keyguard.DismissCallbackRegistry;
-import com.android.systemui.keyguard.KeyguardWmStateRefactor;
 import com.android.systemui.keyguard.domain.interactor.KeyguardDismissActionInteractor;
 import com.android.systemui.keyguard.domain.interactor.KeyguardDismissTransitionInteractor;
 import com.android.systemui.keyguard.domain.interactor.KeyguardTransitionInteractor;
 import com.android.systemui.keyguard.shared.model.DismissAction;
 import com.android.systemui.keyguard.shared.model.KeyguardDone;
-import com.android.systemui.keyguard.shared.model.TransitionStep;
 import com.android.systemui.navigationbar.NavigationModeController;
 import com.android.systemui.navigationbar.TaskbarDelegate;
 import com.android.systemui.navigationbar.views.NavigationBarView;
@@ -110,8 +109,6 @@ import com.android.systemui.util.concurrency.DelayableExecutor;
 import com.android.systemui.util.kotlin.JavaAdapter;
 
 import dagger.Lazy;
-
-import kotlin.Unit;
 
 import kotlinx.coroutines.CoroutineDispatcher;
 import kotlinx.coroutines.Job;
@@ -175,8 +172,6 @@ public class StatusBarKeyguardViewManager implements RemoteInputController.Callb
     private final DismissCallbackRegistry mDismissCallbackRegistry;
     private final CommunalSceneInteractor mCommunalSceneInteractor;
 
-    private Job mListenForAlternateBouncerTransitionSteps = null;
-    private Job mListenForKeyguardAuthenticatedBiometricsHandled = null;
     private Job mListenForCanShowAlternateBouncer = null;
 
     // Local cache of expansion events, to avoid duplicates
@@ -552,14 +547,7 @@ public class StatusBarKeyguardViewManager implements RemoteInputController.Callb
             mDockManager.addListener(mDockEventListener);
             mIsDocked = mDockManager.isDocked();
         }
-        if (mListenForAlternateBouncerTransitionSteps != null) {
-            mListenForAlternateBouncerTransitionSteps.cancel(null);
-        }
-        mListenForAlternateBouncerTransitionSteps = null;
-        if (mListenForKeyguardAuthenticatedBiometricsHandled != null) {
-            mListenForKeyguardAuthenticatedBiometricsHandled.cancel(null);
-        }
-        mListenForKeyguardAuthenticatedBiometricsHandled = null;
+
         if (mListenForCanShowAlternateBouncer != null) {
             mListenForCanShowAlternateBouncer.cancel(null);
         }
@@ -571,7 +559,7 @@ public class StatusBarKeyguardViewManager implements RemoteInputController.Callb
                 this::consumeCanShowAlternateBouncer
         );
 
-        if (KeyguardWmStateRefactor.isEnabled()) {
+        if (SceneContainerFlag.isEnabled()) {
             // Show the keyguard views whenever we've told WM that the lockscreen is visible.
             mJavaAdapter.alwaysCollectFlow(
                     mStatusBarKeyguardViewManagerInteractor.getKeyguardViewVisibility(),
@@ -587,6 +575,9 @@ public class StatusBarKeyguardViewManager implements RemoteInputController.Callb
                     (event) -> {
                         Log.d(TAG, "Notifying keyguardShowing=true due to a lockNow event.");
                         mKeyguardStateController.notifyKeyguardState(true, mLastOccluded);
+                        // See http://b/521974220 - this fix is needed to avoid having the
+                        // NotificationShadeWindowController state get stuck while dreaming.
+                        mNotificationShadeWindowController.setKeyguardShowing(true);
                     });
         }
 
@@ -627,24 +618,6 @@ public class StatusBarKeyguardViewManager implements RemoteInputController.Callb
             mPrimaryBouncerInteractor.notifyKeyguardAuthenticatedBiometrics(true);
             mKeyguardDismissTransitionInteractor.startDismissKeyguardTransition(
                     "SBKVM#onSecureLockDeviceBiometricAuthComplete");
-        }
-    }
-
-    @VisibleForTesting
-    void consumeFromAlternateBouncerTransitionSteps(TransitionStep step) {
-        SceneContainerFlag.assertInLegacyMode();
-        hideAlternateBouncer(/* updateScrim */ false, /* clearDismissAction */ false);
-    }
-
-    /**
-     * Required without fix for b/328643370: missing AlternateBouncer (when occluded) => Gone
-     * transition.
-     */
-    @VisibleForTesting
-    void consumeKeyguardAuthenticatedBiometricsHandled(Unit handled) {
-        SceneContainerFlag.assertInLegacyMode();
-        if (mAlternateBouncerInteractor.isVisibleState()) {
-            hideAlternateBouncer(/* updateScrim */ false, /* clearDismissAction */ false);
         }
     }
 
@@ -1089,7 +1062,7 @@ public class StatusBarKeyguardViewManager implements RemoteInputController.Callb
                 if (hideBouncerWhenShowing || needsFullscreenBouncer()) {
                     // We're removing "reset" in the refactor - bouncer will be hidden by the root
                     // cause of the "reset" calls.
-                    if (!KeyguardWmStateRefactor.isEnabled()) {
+                    if (!SceneContainerFlag.isEnabled()) {
                         hideBouncer(false /* destroyView */);
                     }
                 }
@@ -1716,7 +1689,9 @@ public class StatusBarKeyguardViewManager implements RemoteInputController.Callb
 
     @Override
     public void setKeyguardGoingAwayState(boolean isKeyguardGoingAway) {
-        mNotificationShadeWindowController.setKeyguardGoingAway(isKeyguardGoingAway);
+        if (!Flags.moveKeyguardGoingAway()) {
+            mNotificationShadeWindowController.setKeyguardGoingAway(isKeyguardGoingAway);
+        }
     }
 
     @Override
@@ -1742,7 +1717,7 @@ public class StatusBarKeyguardViewManager implements RemoteInputController.Callb
             executeAfterKeyguardGoneAction();
         }
 
-        if (KeyguardWmStateRefactor.isEnabled()) {
+        if (SceneContainerFlag.isEnabled()) {
             mKeyguardDismissTransitionInteractor.startDismissKeyguardTransition(
                     "SBKVM#keyguardAuthenticated");
         }

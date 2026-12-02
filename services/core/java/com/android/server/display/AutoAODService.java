@@ -78,7 +78,7 @@ public class AutoAODService extends SystemService {
 
     private final AlarmManager mAlarmManager;
     private final Context mContext;
-    private final Handler mHandler = new Handler();
+    private final Handler mHandler = new Handler(Looper.getMainLooper());
     private TwilightManager mTwilightManager;
     private TwilightState mTwilightState;
     private SharedPreferences mSharedPreferences;

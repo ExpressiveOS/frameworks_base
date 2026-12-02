@@ -177,6 +177,7 @@ public class Dependency {
     @Inject Lazy<FlashlightController> mFlashlightController;
     @Inject Lazy<BluetoothDetailsContentViewModel> mBluetoothDetailsContentViewModel;
     @Inject Lazy<HotspotController> mHotspotController;
+    @Inject Lazy<ScrimController> mScrimController;
 
     @Inject
     public Dependency() {
@@ -237,6 +238,7 @@ public class Dependency {
         mProviders.put(BluetoothDetailsContentViewModel.class, mBluetoothDetailsContentViewModel::get);
         mProviders.put(ActivityStarter.class, mActivityStarter::get);
         mProviders.put(HotspotController.class, mHotspotController::get);
+        mProviders.put(ScrimController.class, mScrimController::get);
 
         Dependency.setInstance(this);
     }

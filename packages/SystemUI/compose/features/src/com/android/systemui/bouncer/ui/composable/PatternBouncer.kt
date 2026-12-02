@@ -16,6 +16,8 @@
 
 package com.android.systemui.bouncer.ui.composable
 
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.annotation.VisibleForTesting
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
@@ -55,7 +57,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.compose.animation.Easings
 import com.android.compose.modifiers.thenIf
 import com.android.internal.R
@@ -105,15 +106,12 @@ fun PatternBouncer(
     val lineStrokeWidth = with(density) { LINE_STROKE_WIDTH_DP.dp.toPx() }
 
     // All dots that should be rendered on the grid.
-    val dots: List<PatternDotViewModel> by viewModel.dots.collectAsStateWithLifecycle()
+    val dots: List<PatternDotViewModel> = viewModel.dots
     // The most recently selected dot, if the user is currently dragging.
-    val currentDot: PatternDotViewModel? by viewModel.currentDot.collectAsStateWithLifecycle()
+    val currentDot: PatternDotViewModel? = viewModel.currentDot
     // The dots selected so far, if the user is currently dragging.
-    val selectedDots: List<PatternDotViewModel> by
-        viewModel.selectedDots.collectAsStateWithLifecycle()
-    val isInputEnabled: Boolean by viewModel.isInputEnabled.collectAsStateWithLifecycle()
-    val isAnimationEnabled: Boolean by viewModel.isPatternVisible.collectAsStateWithLifecycle()
-    val animateFailure: Boolean by viewModel.animateFailure.collectAsStateWithLifecycle()
+    val selectedDots: List<PatternDotViewModel> = viewModel.selectedDots
+    val isAnimationEnabled: Boolean = viewModel.isPatternVisible
 
     // Map of animatables for the scale of each dot, keyed by dot.
     val dotScalingAnimatables = remember(dots) { dots.associateWith { Animatable(1f) } }
@@ -210,14 +208,16 @@ fun PatternBouncer(
     }
 
     // Show the failure animation if the user entered the wrong input.
-    LaunchedEffect(animateFailure) {
-        if (animateFailure) {
+    LaunchedEffect(viewModel.animateFailure) {
+        if (viewModel.animateFailure) {
             showFailureAnimation(dots = dots, scalingAnimatables = dotScalingAnimatables)
             viewModel.onFailureAnimationShown()
         }
     }
 
     var gridCoordinates: LayoutCoordinates? by remember { mutableStateOf(null) }
+    var offset: Offset by remember { mutableStateOf(Offset.Zero) }
+    var scale: Float by remember { mutableFloatStateOf(1f) }
 
     val maxWidth: Dp = dimensionResource(biometric_auth_pattern_view_size)
     val maxHeight: Dp = dimensionResource(biometric_auth_pattern_view_size)
@@ -241,10 +241,11 @@ fun PatternBouncer(
                     liveRegion = LiveRegionMode.Assertive
                     contentDescription = viewModel.patternAreaContentDescription
                 }
-                .thenIf(isInputEnabled) {
+                .thenIf(viewModel.isInputEnabled()) {
                     Modifier.pointerInput(
                         isAnimationEnabled,
                         viewModel.isTouchExplorationEnabled,
+                        offset,
                     ) {
                         coroutineScope {
                             awaitPointerEventScope {
@@ -276,8 +277,8 @@ fun PatternBouncer(
                                             xPx = change.position.x,
                                             yPx = change.position.y,
                                             containerSizePx = (columns * spacing).toInt(),
-                                            horizontalOffset = hOffset,
-                                            verticalOffset = vOffset,
+                                            horizontalOffsetPx = hOffset,
+                                            verticalOffsetPx = vOffset,
                                         )
                                     }
                                 }
@@ -318,7 +319,16 @@ fun PatternBouncer(
                                         PointerEventType.Move -> {
                                             event.changes.fastForEach { change ->
                                                 change.consume()
-                                                processDrag(change)
+                                                viewModel.onDrag(
+                                                    xPx = change.position.x,
+                                                    yPx = change.position.y,
+                                                    containerSizePx =
+                                                        (scale *
+                                                                (gridCoordinates?.size?.width ?: 0))
+                                                            .toInt(),
+                                                    horizontalOffsetPx = offset.x,
+                                                    verticalOffsetPx = offset.y,
+                                                )
                                             }
                                         }
 

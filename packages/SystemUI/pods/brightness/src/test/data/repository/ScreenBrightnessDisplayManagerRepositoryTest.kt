@@ -78,6 +78,7 @@ class ScreenBrightnessDisplayManagerRepositoryTest : SysuiTestCase() {
                 logcatTableLogBuffer(kosmos, "screenBrightness"),
                 kosmos.applicationCoroutineScope,
                 kosmos.testDispatcher,
+                mContext,
             )
 
         whenever(displayManager.getDisplay(displayId)).thenReturn(display)

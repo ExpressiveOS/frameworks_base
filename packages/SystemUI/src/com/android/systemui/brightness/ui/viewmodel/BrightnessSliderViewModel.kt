@@ -87,6 +87,9 @@ constructor(
 
     val brightnessOverriddenByWindow = screenBrightnessInteractor.brightnessOverriddenByWindow
 
+    val connectedDisplayUnsupported by
+        screenBrightnessInteractor.connectedDisplayUnsupported.hydratedStateOf(false)
+
     fun showToast(viewContext: Context, @StringRes resId: Int) {
         if (brightnessWarningToast.isToastActive()) {
             return
@@ -146,19 +149,12 @@ constructor(
     companion object {
         val initialValue = GammaBrightness(-1)
 
-        private val icons =
-            BrightnessIcons(
-                brightnessLow = R.drawable.ic_brightness_low,
-                brightnessMid = R.drawable.ic_brightness_medium,
-                brightnessHigh = R.drawable.ic_brightness_full,
-            )
-
         @DrawableRes
         fun getIconForPercentage(@FloatRange(0.0, 100.0) percentage: Float): Int {
             return when {
-                percentage <= 20f -> icons.brightnessLow
-                percentage >= 80f -> icons.brightnessHigh
-                else -> icons.brightnessMid
+                percentage <= 20f -> R.drawable.ic_brightness_low
+                percentage >= 80f -> R.drawable.ic_brightness_full
+                else -> R.drawable.ic_brightness_medium
             }
         }
     }
@@ -174,9 +170,3 @@ sealed interface Drag {
 
     @JvmInline value class Stopped(override val brightness: GammaBrightness) : Drag
 }
-
-private data class BrightnessIcons(
-    @DrawableRes val brightnessLow: Int,
-    @DrawableRes val brightnessMid: Int,
-    @DrawableRes val brightnessHigh: Int,
-)

@@ -16,6 +16,7 @@
 
 package android.widget;
 
+import android.annotation.Hide;
 import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.compat.annotation.UnsupportedAppUsage;
@@ -794,9 +795,8 @@ public abstract class AbsSeekBar extends ProgressBar {
      *
      * The result will still have the same {@link Rect#centerX()} and {@link Rect#centerY()} as the
      * input.
-     *
-     * @hide
      */
+    @Hide
     @VisibleForTesting
     public void growRectTo(Rect r, int minimumSize) {
         int dy = minimumSize - r.height();
@@ -811,9 +811,7 @@ public abstract class AbsSeekBar extends ProgressBar {
         }
     }
 
-    /**
-     * @hide
-     */
+    @Hide
     @Override
     public void onResolveDrawables(int layoutDirection) {
         super.onResolveDrawables(layoutDirection);
@@ -851,9 +849,7 @@ public abstract class AbsSeekBar extends ProgressBar {
         }
     }
 
-    /**
-     * @hide
-     */
+    @Hide
     protected void drawTickMarks(Canvas canvas) {
         if (mTickMark != null) {
             final int count = getMax() - getMin();
@@ -1030,9 +1026,7 @@ public abstract class AbsSeekBar extends ProgressBar {
         setProgressInternal(updateTouchProgress(getProgress(), Math.round(progress)), true, false);
     }
 
-    /**
-     * @hide
-     */
+    @Hide
     protected int updateTouchProgress(int lastProgress, int newProgress) {
         return newProgress;
     }
@@ -1098,7 +1092,7 @@ public abstract class AbsSeekBar extends ProgressBar {
         return AbsSeekBar.class.getName();
     }
 
-    /** @hide */
+    @Hide
     @Override
     public void onInitializeAccessibilityNodeInfoInternal(AccessibilityNodeInfo info) {
         super.onInitializeAccessibilityNodeInfoInternal(info);
@@ -1114,7 +1108,7 @@ public abstract class AbsSeekBar extends ProgressBar {
         }
     }
 
-    /** @hide */
+    @Hide
     @Override
     public boolean performAccessibilityActionInternal(int action, Bundle arguments) {
         if (super.performAccessibilityActionInternal(action, arguments)) {

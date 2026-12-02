@@ -23,6 +23,7 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.os.AsyncTask;
 import android.os.Handler;
+import android.os.Looper;
 import android.os.Process;
 import android.os.RemoteException;
 import android.os.ServiceManager;
@@ -43,7 +44,7 @@ public class SystemRestartUtils {
                 .setTitle(R.string.system_restart_title)
                 .setMessage(R.string.system_restart_message)
                 .setPositiveButton(R.string.ok, (dialog, id) -> {
-                    Handler handler = new Handler();
+                    Handler handler = new Handler(Looper.getMainLooper());
                     handler.postDelayed(() -> restartSystem(context), RESTART_TIMEOUT);
                 })
                 .setNegativeButton(R.string.cancel, null)
@@ -117,7 +118,7 @@ public class SystemRestartUtils {
                 .setTitle(title)
                 .setMessage(message)
                 .setPositiveButton(R.string.ok, (dialog, id) -> {
-                    Handler handler = new Handler();
+                    Handler handler = new Handler(Looper.getMainLooper());
                     handler.postDelayed(action, RESTART_TIMEOUT);
                 })
                 .setNegativeButton(R.string.cancel, null)

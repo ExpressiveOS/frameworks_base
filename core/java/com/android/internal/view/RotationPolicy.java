@@ -25,6 +25,7 @@ import android.database.ContentObserver;
 import android.net.Uri;
 import android.os.AsyncTask;
 import android.os.Handler;
+import android.os.Looper;
 import android.os.RemoteException;
 import android.os.UserHandle;
 import android.provider.Settings;
@@ -303,7 +304,7 @@ public final class RotationPolicy {
      * Listener that is invoked whenever a change occurs that might affect the rotation policy.
      */
     public static abstract class RotationPolicyListener {
-        final ContentObserver mObserver = new ContentObserver(new Handler()) {
+        final ContentObserver mObserver = new ContentObserver(new Handler(Looper.myLooper() != null ? Looper.myLooper() : Looper.getMainLooper())) {
             @Override
             public void onChange(boolean selfChange, Uri uri) {
                 RotationPolicyListener.this.onChange();

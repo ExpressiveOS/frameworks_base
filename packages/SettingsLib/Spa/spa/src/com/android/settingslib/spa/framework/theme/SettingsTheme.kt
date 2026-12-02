@@ -21,11 +21,14 @@ package com.android.settingslib.spa.framework.theme
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LocalRippleThemeConfiguration
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.RippleDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import com.android.settingslib.flags.Flags
 import com.android.settingslib.spa.framework.common.SpaEnvironmentFactory
 
 /**
@@ -40,9 +43,14 @@ fun SettingsTheme(content: @Composable () -> Unit) {
         motionScheme = MotionScheme.expressive(),
         typography = rememberSettingsTypography(),
     ) {
-        CompositionLocalProvider(
-            LocalContentColor provides MaterialTheme.colorScheme.onSurface,
-        ) {
+        val providers = buildList {
+            add(LocalContentColor provides MaterialTheme.colorScheme.onSurface)
+            if (Flags.enableFocusRingsReadOnly()) {
+                add(LocalRippleThemeConfiguration provides RippleDefaults.InsetFocusRingRippleThemeConfiguration)
+            }
+        }
+
+        CompositionLocalProvider(*providers.toTypedArray()) {
             content()
         }
     }

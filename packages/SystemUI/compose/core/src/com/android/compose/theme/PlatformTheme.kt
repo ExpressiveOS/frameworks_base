@@ -22,9 +22,11 @@ import android.content.Context
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LocalRippleThemeConfiguration
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.RippleDefaults
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
@@ -43,6 +45,7 @@ import com.android.compose.theme.typography.platformTypography
 import com.android.compose.windowsizeclass.LocalWindowSizeClass
 import com.android.compose.windowsizeclass.calculateWindowSizeClass
 import com.android.internal.R
+import com.android.systemui.Flags.enableMaterialFocusRings
 
 /** The Material 3 theme that should wrap all Platform Composables. */
 @Composable
@@ -75,6 +78,13 @@ fun PlatformTheme(isDarkTheme: Boolean = isSystemInDarkTheme(), content: @Compos
         }
     val windowSizeClass = calculateWindowSizeClass()
 
+    val rippleTheme =
+        if (enableMaterialFocusRings()) {
+            RippleDefaults.InsetFocusRingRippleThemeConfiguration
+        } else {
+            RippleDefaults.OpacityFocusRippleThemeConfiguration
+        }
+
     MaterialExpressiveTheme(
         colorScheme = colorScheme,
         typography = typography,
@@ -83,6 +93,7 @@ fun PlatformTheme(isDarkTheme: Boolean = isSystemInDarkTheme(), content: @Compos
         CompositionLocalProvider(
             LocalAndroidColorScheme provides androidColorScheme,
             LocalWindowSizeClass provides windowSizeClass,
+            LocalRippleThemeConfiguration provides rippleTheme,
             content = content,
         )
     }

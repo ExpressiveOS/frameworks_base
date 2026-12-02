@@ -15,6 +15,7 @@
  */
 package android.pocket;
 
+import android.annotation.Hide;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
@@ -55,8 +56,8 @@ import android.util.Slog;
  * }
  *
  * @author Carlo Savignano
- * @hide
  */
+@Hide
 public class PocketManager {
 
     private static final String TAG = PocketManager.class.getSimpleName();

@@ -17,10 +17,10 @@
 package android.view;
 
 import static com.android.input.flags.Flags.FLAG_INPUT_DEVICE_PRIMARY_DIRECTIONAL_MOTION_AXIS_API;
-import static com.android.input.flags.Flags.FLAG_INPUT_DEVICE_VIEW_BEHAVIOR_API;
 
 import android.Manifest;
 import android.annotation.FlaggedApi;
+import android.annotation.Hide;
 import android.annotation.IntDef;
 import android.annotation.NonNull;
 import android.annotation.Nullable;
@@ -184,7 +184,7 @@ public final class InputDevice implements Parcelable {
      */
     public static final int SOURCE_CLASS_JOYSTICK = 0x00000010;
 
-    /** @hide */
+    @Hide
     @IntDef(flag = true, prefix = { "SOURCE_CLASS_" }, value = {
             SOURCE_CLASS_NONE,
             SOURCE_CLASS_BUTTON,
@@ -381,8 +381,8 @@ public final class InputDevice implements Parcelable {
      * The input source is a specific virtual event sent from navigation bar.
      *
      * @see com.android.systemui.navigationbar.buttons.KeyButtonView#sendEvent()
-     * @hide
      */
+    @Hide
     public static final int SOURCE_NAVIGATION_BAR = 0x06000000 | SOURCE_CLASS_BUTTON;
 
     /**
@@ -391,7 +391,7 @@ public final class InputDevice implements Parcelable {
      */
     public static final int SOURCE_ANY = 0xffffff00;
 
-    /** @hide */
+    @Hide
     @IntDef(flag = true, prefix = { "SOURCE_" }, value = {
             SOURCE_UNKNOWN,
             SOURCE_KEYBOARD,
@@ -515,7 +515,7 @@ public final class InputDevice implements Parcelable {
 
     private static final int VIBRATOR_ID_ALL = -1;
 
-    /** @hide */
+    @Hide
     public static final int UNSPECIFIED_PRIMARY_DIRECTIONAL_MOTION_AXIS = -1;
 
     public static final @android.annotation.NonNull Parcelable.Creator<InputDevice> CREATOR =
@@ -611,9 +611,8 @@ public final class InputDevice implements Parcelable {
 
     /**
      * InputDevice builder used to create an InputDevice for tests in Java.
-     *
-     * @hide
      */
+    @Hide
     @VisibleForTesting
     public static class Builder {
         private int mId = 0;
@@ -912,7 +911,6 @@ public final class InputDevice implements Parcelable {
      * for the device.
      *
      * @return The identifier object for this device
-     * @hide
      */
     @TestApi
     @NonNull
@@ -926,9 +924,8 @@ public final class InputDevice implements Parcelable {
      * properties may have changed.
      *
      * @return The generation number.
-     *
-     * @hide
      */
+    @Hide
     public int getGeneration() {
         return mGeneration;
     }
@@ -969,8 +966,8 @@ public final class InputDevice implements Parcelable {
      * </p>
      *
      * @return The device bus of a given device
-     * @hide
      */
+    @Hide
     public int getDeviceBus() {
         return mDeviceBus;
     }
@@ -1037,9 +1034,8 @@ public final class InputDevice implements Parcelable {
      * Use this method to identify if an InputDevice should be treated as a physically connected
      * peripheral for aspects like Settings, etc.
      * </p>
-     *
-     * @hide
      */
+    @Hide
     public boolean isPhysicalDevice() {
         return !mIsVirtualDevice && !isVirtual();
     }
@@ -1048,9 +1044,8 @@ public final class InputDevice implements Parcelable {
      * Returns true if the device is a full keyboard.
      *
      * @return True if the device is a full keyboard.
-     *
-     * @hide
      */
+    @Hide
     public boolean isFullKeyboard() {
         return (mSources & SOURCE_KEYBOARD) == SOURCE_KEYBOARD
                 && mKeyboardType == KEYBOARD_TYPE_ALPHABETIC;
@@ -1104,8 +1099,6 @@ public final class InputDevice implements Parcelable {
      * Returns the keyboard language as an IETF
      * <a href="https://tools.ietf.org/html/bcp47">BCP-47</a>
      * conformant tag if available.
-     *
-     * @hide
      */
     @Nullable
     @TestApi
@@ -1115,8 +1108,6 @@ public final class InputDevice implements Parcelable {
 
     /**
      * Returns the keyboard layout type if available.
-     *
-     * @hide
      */
     @Nullable
     @TestApi
@@ -1133,6 +1124,17 @@ public final class InputDevice implements Parcelable {
      */
     public boolean[] hasKeys(int... keys) {
         return InputManagerGlobal.getInstance().deviceHasKeys(mId, keys);
+    }
+
+
+
+    /**
+     * Returns a bitmask of all buttons which can be potentially returned by
+     * {@link MotionEvent#getButtonState} for events produced by this device.
+     */
+    @Hide
+    public int getSupportedButtons() {
+        return InputManagerGlobal.getInstance().getSupportedButtons(mId);
     }
 
     /**
@@ -1251,9 +1253,8 @@ public final class InputDevice implements Parcelable {
      * with a {@link Context} (since input device is not associated with a context).
      * The ability to associate the behavior with a context opens capabilities like linking the
      * behavior to user settings, for example.
-     *
-     * @hide
      */
+    @Hide
     @NonNull
     public ViewBehavior getViewBehavior() {
         return mViewBehavior;
@@ -1283,8 +1284,8 @@ public final class InputDevice implements Parcelable {
      * The returned string is always null if this input device is not connected
      * via Bluetooth, or if the Bluetooth address of the device cannot be
      * determined. The returned address will look like: "11:22:33:44:55:66".
-     * @hide
      */
+    @Hide
     @RequiresPermission(Manifest.permission.BLUETOOTH)
     @Nullable
     public String getBluetoothAddress() {
@@ -1408,8 +1409,6 @@ public final class InputDevice implements Parcelable {
 
     /**
      * Enables the input device.
-     *
-     * @hide
      */
     @RequiresPermission(android.Manifest.permission.DISABLE_INPUT_DEVICE)
     @TestApi
@@ -1419,8 +1418,6 @@ public final class InputDevice implements Parcelable {
 
     /**
      * Disables the input device.
-     *
-     * @hide
      */
     @RequiresPermission(android.Manifest.permission.DISABLE_INPUT_DEVICE)
     @TestApi
@@ -1439,8 +1436,8 @@ public final class InputDevice implements Parcelable {
     /**
      * Reports whether the device has a sensor.
      * @return Whether the device has a sensor.
-     * @hide
      */
+    @Hide
     public boolean hasSensor() {
         return mHasSensor;
     }
@@ -1448,8 +1445,8 @@ public final class InputDevice implements Parcelable {
     /**
      * Reports whether the device has a battery.
      * @return true if the device has a battery, false otherwise.
-     * @hide
      */
+    @Hide
     public boolean hasBattery() {
         return mHasBattery;
     }
@@ -1461,8 +1458,8 @@ public final class InputDevice implements Parcelable {
      * @return the supported USI version, or null if the device does not support USI
      * @see <a href="https://universalstylus.org">Universal Stylus Initiative</a>
      * @see InputManagerGlobal#getHostUsiVersion(int)
-     * @hide
      */
+    @Hide
     @Nullable
     public HostUsiVersion getHostUsiVersion() {
         return mHostUsiVersion.isValid() ? mHostUsiVersion : null;
@@ -1614,9 +1611,9 @@ public final class InputDevice implements Parcelable {
      *
      * @see InputManager#getInputDeviceViewBehavior(int)
      */
-    @FlaggedApi(FLAG_INPUT_DEVICE_VIEW_BEHAVIOR_API)
     public static final class ViewBehavior {
-        /** @hide */
+
+        @Hide
         public static final boolean DEFAULT_SHOULD_SMOOTH_SCROLL = false;
 
         private final InputDevice mInputDevice;
@@ -1629,7 +1626,7 @@ public final class InputDevice implements Parcelable {
 
         private int mPrimaryDirectionalMotionAxis = UNSPECIFIED_PRIMARY_DIRECTIONAL_MOTION_AXIS;
 
-        /** @hide */
+        @Hide
         public ViewBehavior(@NonNull InputDevice inputDevice) {
             mInputDevice = inputDevice;
         }
@@ -1654,7 +1651,6 @@ public final class InputDevice implements Parcelable {
          *      if smooth scrolling is not necessary, or if the provided axis and source combination
          *      is not available for the input device.
          */
-        @FlaggedApi(FLAG_INPUT_DEVICE_VIEW_BEHAVIOR_API)
         public boolean shouldSmoothScroll(int axis, int source) {
             // Note: although we currently do not use axis and source in computing the return value,
             // we will keep the API params to avoid further public API changes when we start

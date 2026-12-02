@@ -32,6 +32,7 @@
         android:layout_height="28dp"
         android:clipChildren="false"
         android:focusable="true"
+        android:defaultFocusHighlightEnabled="false"
         android:visibility="gone">
 
         <ImageView
@@ -40,6 +41,7 @@
             android:layout_height="wrap_content"
             android:layout_gravity="center"
             android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:duplicateParentState="true"
             android:adjustViewBounds="true"
             android:focusable="false"
             android:tint="?android:attr/colorControlNormal"
@@ -51,7 +53,7 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
-        android:theme="@style/Theme.MaterialComponents.DayNight"
+        android:theme="@style/Theme.Material3.DynamicColors.DayNight.FocusRings"
         style="@style/SettingslibSliderStyle.Expressive" />
 
     <FrameLayout
@@ -60,6 +62,7 @@
         android:layout_height="28dp"
         android:clipChildren="false"
         android:focusable="true"
+        android:defaultFocusHighlightEnabled="false"
         android:visibility="gone">
 
         <ImageView
@@ -68,6 +71,7 @@
             android:layout_height="wrap_content"
             android:layout_gravity="center"
             android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:duplicateParentState="true"
             android:adjustViewBounds="true"
             android:focusable="false"
             android:tint="?android:attr/colorControlNormal"

@@ -223,10 +223,6 @@ public class PackageCacher implements IPackageCacher {
                 return null;
             }
 
-            if (!android.content.pm.Flags.includeFeatureFlagsInPackageCacher()) {
-                return parsed;
-            }
-
             final Map<String, Boolean> featureFlagState =
                     ((PackageImpl) parsed).getFeatureFlagState();
             if (!featureFlagState.isEmpty()) {

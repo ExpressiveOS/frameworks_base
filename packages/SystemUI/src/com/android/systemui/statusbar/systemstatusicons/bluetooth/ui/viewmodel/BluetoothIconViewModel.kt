@@ -22,6 +22,8 @@ import androidx.annotation.DrawableRes
 import androidx.compose.runtime.getValue
 import com.android.systemui.common.shared.model.ContentDescription
 import com.android.systemui.common.shared.model.Icon
+import com.android.systemui.dagger.SysUISingleton
+import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.lifecycle.HydratedActivatable
 import com.android.systemui.res.R
 import com.android.systemui.statusbar.policy.BluetoothController
@@ -29,9 +31,7 @@ import com.android.systemui.statusbar.policy.bluetooth.domain.interactor.Bluetoo
 import com.android.systemui.statusbar.systemstatusicons.SystemStatusIconsInCompose
 import com.android.systemui.statusbar.systemstatusicons.ui.viewmodel.SystemStatusIconViewModel
 import com.android.systemui.tuner.TunerService
-import dagger.assisted.Assisted
-import dagger.assisted.AssistedFactory
-import dagger.assisted.AssistedInject
+import javax.inject.Inject
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -42,10 +42,11 @@ import kotlinx.coroutines.flow.distinctUntilChanged
  * View model for the bluetooth connected system status icon. Emits a bluetooth connected icon
  * (with battery level when available and enabled) when a device is connected. Null otherwise.
  */
+@SysUISingleton
 class BluetoothIconViewModel
-@AssistedInject
+@Inject
 constructor(
-    @Assisted context: Context,
+    @Application context: Context,
     interactor: BluetoothConnectionStatusInteractor,
     private val bluetoothController: BluetoothController,
     private val tunerService: TunerService,
@@ -56,8 +57,18 @@ constructor(
 
     override val slotName = context.getString(com.android.internal.R.string.status_bar_bluetooth)
 
+    private val isBluetoothIconVisible: Flow<Boolean> =
+        combine(
+            interactor.isBluetoothConnected,
+            interactor.isBluetoothEnabled,
+            interactor.isBluetoothAudioActive,
+            interactor.isBluetoothAudioProfileOnly,
+        ) { connected, enabled, audioActive, audioProfileOnly ->
+            connected && enabled && (audioActive || !audioProfileOnly)
+        }
+
     override val visible: Boolean by
-        interactor.isBluetoothConnected.hydratedStateOf(traceName = null, initialValue = false)
+        isBluetoothIconVisible.hydratedStateOf(traceName = null, initialValue = false)
 
     private val showBatteryLevel: Flow<Boolean> =
         callbackFlow {
@@ -108,11 +119,6 @@ constructor(
             } else {
                 null
             }
-
-    @AssistedFactory
-    interface Factory {
-        fun create(context: Context): BluetoothIconViewModel
-    }
 
     companion object {
         private const val BLUETOOTH_SHOW_BATTERY =

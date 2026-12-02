@@ -16,11 +16,14 @@
 
 package com.android.systemui.statusbar.notification.row;
 
+import android.app.AlertDialog;
 import static android.app.Notification.EXTRA_BUILDER_APPLICATION_INFO;
 import static android.app.NotificationManager.IMPORTANCE_DEFAULT;
 import static android.app.NotificationManager.IMPORTANCE_LOW;
 import static android.app.NotificationManager.IMPORTANCE_UNSPECIFIED;
+import static android.app.NotificationRule.RESERVED_ID_IMPORTANT_NOTIFICATIONS;
 import static android.service.notification.Adjustment.KEY_CONTEXTUAL_ACTIONS;
+import static android.service.notification.Adjustment.KEY_NOTIFICATION_RULES;
 import static android.service.notification.Adjustment.KEY_SUMMARIZATION;
 import static android.service.notification.Adjustment.KEY_TEXT_REPLIES;
 import static android.service.notification.Adjustment.KEY_TYPE;
@@ -79,10 +82,12 @@ import com.android.internal.logging.UiEventLogger;
 import com.android.internal.logging.nano.MetricsProto.MetricsEvent;
 import com.android.systemui.Dependency;
 import com.android.systemui.notifications.content.icon.AppIconProvider;
+import com.android.systemui.notifications.content.icon.BridgedIconProvider;
+import com.android.systemui.notifications.content.icon.NotificationIconStyleProvider;
 import com.android.systemui.res.R;
 import com.android.systemui.statusbar.notification.collection.EntryAdapter;
 import com.android.systemui.statusbar.notification.promoted.domain.interactor.PackageDemotionInteractor;
-import com.android.systemui.statusbar.notification.row.icon.NotificationIconStyleProvider;
+import com.android.systemui.statusbar.notification.stack.shared.HighlightsSectionUi;
 import com.android.systemui.statusbar.phone.CentralSurfaces;
 import com.android.systemui.statusbar.phone.SystemUIDialog;
 
@@ -101,7 +106,8 @@ public class NotificationInfo extends LinearLayout implements NotificationGuts.G
     private TextView mSilentDescriptionView;
 
     protected INotificationManager mINotificationManager;
-    private AppIconProvider mAppIconProvider;
+    protected AppIconProvider mAppIconProvider;
+    private BridgedIconProvider mBridgedIconProvider;
     private NotificationIconStyleProvider mIconStyleProvider;
     protected OnUserInteractionCallback mOnUserInteractionCallback;
     private PackageManager mPm;
@@ -125,10 +131,10 @@ public class NotificationInfo extends LinearLayout implements NotificationGuts.G
     @Nullable
     private Integer mChosenImportance;
     private boolean mIsSingleDefaultChannel;
-    private boolean mIsNonblockable;
+    protected boolean mIsNonblockable;
     protected boolean mIsDismissable;
     protected StatusBarNotification mSbn;
-    private NotificationListenerService.Ranking mRanking;
+    protected NotificationListenerService.Ranking mRanking;
     protected EntryAdapter mEntryAdapter;
     private boolean mIsDeviceProvisioned;
     private boolean mIsSystemRegisteredCall;
@@ -190,6 +196,7 @@ public class NotificationInfo extends LinearLayout implements NotificationGuts.G
             PackageManager pm,
             INotificationManager iNotificationManager,
             AppIconProvider appIconProvider,
+            BridgedIconProvider bridgedIconProvider,
             NotificationIconStyleProvider iconStyleProvider,
             OnUserInteractionCallback onUserInteractionCallback,
             ChannelEditorDialogController channelEditorDialogController,
@@ -211,6 +218,7 @@ public class NotificationInfo extends LinearLayout implements NotificationGuts.G
             throws RemoteException {
         mINotificationManager = iNotificationManager;
         mAppIconProvider = appIconProvider;
+        mBridgedIconProvider = bridgedIconProvider;
         mIconStyleProvider = iconStyleProvider;
         mMetricsLogger = metricsLogger;
         mOnUserInteractionCallback = onUserInteractionCallback;
@@ -301,17 +309,28 @@ public class NotificationInfo extends LinearLayout implements NotificationGuts.G
     @SuppressLint("WrongThread")
     private void bindHeader() {
         mPkgIcon = null;
+        Notification notification = mSbn.getNotification();
         // filled in if missing during notification inflation, which must have happened if
         // we have a notification to long press on
         ApplicationInfo info =
-                mSbn.getNotification().extras.getParcelable(EXTRA_BUILDER_APPLICATION_INFO,
+                notification.extras.getParcelable(EXTRA_BUILDER_APPLICATION_INFO,
                         ApplicationInfo.class);
+        boolean isBridgedNotification = android.app.Flags.bridgedNotifications()
+                && notification.getBridgedNotificationMetadata() != null;
         if (info != null) {
             try {
-                mAppName = String.valueOf(mPm.getApplicationLabel(info));
-                // The app icon is likely already in the cache, so let's use it
-                mPkgIcon = mAppIconProvider.getOrFetchAppIcon(info.packageName,
-                        UserHandle.of(mSbn.getNormalizedUserId()), /* instanceKey= */ "LEGACY");
+                if (isBridgedNotification) {
+                    mAppName = mContext.getString(
+                            R.string.bridged_by_header_subtext,
+                            String.valueOf(mPm.getApplicationLabel(info)));
+                    mPkgIcon = mBridgedIconProvider.getBridgedIcon(
+                            mContext, notification.getBridgedNotificationMetadata());
+                } else {
+                    mAppName = String.valueOf(mPm.getApplicationLabel(info));
+                    // The app icon is likely already in the cache, so let's use it
+                    mPkgIcon = mAppIconProvider.getOrFetchAppIcon(info.packageName,
+                            UserHandle.of(mSbn.getNormalizedUserId()), /* instanceKey= */ "LEGACY");
+                }
             } catch (Exception ignored) {
             }
         }
@@ -327,8 +346,6 @@ public class NotificationInfo extends LinearLayout implements NotificationGuts.G
 
         // If the notification is a bridged notification, the settings button doesn't exist so skip
         // setting it.
-        boolean isBridgedNotification = android.app.Flags.bridgedNotifications()
-                && mSbn.getNotification().getBridgedNotificationMetadata() != null;
         if (!isBridgedNotification) {
             // System Settings button.
             final View settingsButton = findViewById(R.id.info);
@@ -348,24 +365,29 @@ public class NotificationInfo extends LinearLayout implements NotificationGuts.G
                     if (isKeyguardLocked()) {
                         return;
                     }
-                    final SystemUIDialog killDialog = new SystemUIDialog(mContext);
-                    killDialog.setTitle(mContext.getText(R.string.force_stop_dlg_title));
-                    killDialog.setMessage(mContext.getText(R.string.force_stop_dlg_text));
-                    killDialog.setPositiveButton(
-                            android.R.string.ok, new DialogInterface.OnClickListener() {
-                        public void onClick(DialogInterface dialog, int which) {
-                            final int userId = mSbn != null ?
-                                mSbn.getUser().getIdentifier() : UserHandle.myUserId();
-                            try {
-                                ActivityManager.getService().forceStopPackage(mPackageName, userId);
-                            } catch (Exception re) {
-                                Log.w(TAG, "Force stop failed for " + mPackageName, re);
-                            } finally {
-                                closeGutsIfOpen();
-                            }
-                        }
-                    });
-                    killDialog.setNegativeButton(android.R.string.cancel, null);
+                    final AlertDialog killDialog = new AlertDialog.Builder(
+                            mContext, R.style.Theme_SystemUI_Dialog)
+                            .setTitle(mContext.getText(R.string.force_stop_dlg_title))
+                            .setMessage(mContext.getText(R.string.force_stop_dlg_text))
+                            .setPositiveButton(
+                                    android.R.string.ok, new DialogInterface.OnClickListener() {
+                                public void onClick(DialogInterface dialog, int which) {
+                                    final int userId = mSbn != null ?
+                                        mSbn.getUser().getIdentifier() : UserHandle.myUserId();
+                                    try {
+                                        ActivityManager.getService().forceStopPackage(
+                                                mPackageName, userId);
+                                    } catch (Exception re) {
+                                        Log.w(TAG, "Force stop failed for " + mPackageName, re);
+                                    } finally {
+                                        closeGutsIfOpen();
+                                    }
+                                }
+                            })
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .create();
+                    SystemUIDialog.applyFlags(killDialog);
+                    SystemUIDialog.setShowForAllUsers(killDialog, true);
                     killDialog.show();
                 }
             });
@@ -448,7 +470,14 @@ public class NotificationInfo extends LinearLayout implements NotificationGuts.G
             intent.setClassName(activityInfo.packageName, activityInfo.name);
 
             intent.putExtra(NotificationAssistantService.EXTRA_NOTIFICATION_KEY, key);
-            if (ranking.getSummarization() != null || ranking.getChannel().isBundleChannel()) {
+            boolean isHighlighted =
+                    HighlightsSectionUi.isEnabled() && (ranking.getHighestPriorityMatchingRule()
+                            == RESERVED_ID_IMPORTANT_NOTIFICATIONS);
+            if (isHighlighted) {
+                intent.putExtra(NotificationAssistantService.EXTRA_NOTIFICATION_ADJUSTMENT,
+                        KEY_NOTIFICATION_RULES);
+            } else if (ranking.getSummarization() != null
+                    || ranking.getChannel().isBundleChannel()) {
                 intent.putExtra(NotificationAssistantService.EXTRA_NOTIFICATION_ADJUSTMENT,
                         ranking.getSummarization() != null
                         ? KEY_SUMMARIZATION
@@ -465,6 +494,11 @@ public class NotificationInfo extends LinearLayout implements NotificationGuts.G
             // Check if it's a reserved system channel type
             if (channel != null && channel.isBundleChannel()) {
                 keys.add(KEY_TYPE);
+            }
+
+            // Check if it's highlighted
+            if (isHighlighted) {
+                keys.add(KEY_NOTIFICATION_RULES);
             }
 
             // Check for animated smart actions
@@ -597,7 +631,7 @@ public class NotificationInfo extends LinearLayout implements NotificationGuts.G
         return km != null && km.isKeyguardLocked();
     }
 
-    private void saveImportance() {
+    protected void saveImportance() {
         if (!mIsNonblockable) {
             if (mChosenImportance == null) {
                 mChosenImportance = mStartingChannelImportance;

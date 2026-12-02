@@ -30,6 +30,7 @@ import com.android.systemui.qs.pipeline.data.repository.TileSpecRepository.Compa
 import com.android.systemui.qs.pipeline.domain.interactor.CurrentTilesInteractor
 import com.android.systemui.qs.pipeline.shared.QSPipelineFlagsRepository
 import com.android.systemui.qs.pipeline.shared.TileSpec
+import com.android.systemui.qs.tileimpl.domain.interactor.TileLockedInteractor
 import com.android.systemui.shade.ShadeDisplayAware
 import com.android.systemui.statusbar.connectivity.ThemeIconController
 import javax.inject.Inject
@@ -51,6 +52,7 @@ class QSHostAdapter
 @Inject
 constructor(
     private val interactor: CurrentTilesInteractor,
+    private val tileLockedInteractor: TileLockedInteractor,
     @ShadeDisplayAware private val context: Context,
     private val tileServiceRequestControllerBuilder: TileServiceRequestController.Builder,
     @Application private val scope: CoroutineScope,
@@ -150,5 +152,9 @@ constructor(
     override fun clickTile(tile: ComponentName) {
         val spec = TileSpec.create(tile)
         interactor.currentTiles.value.firstOrNull { it.spec == spec }?.tile?.click(null)
+    }
+
+    override fun isTileClickDisallowed(user: Int, tile: TileSpec): Boolean {
+        return tileLockedInteractor.isTileClickDisallowed(user, tile)
     }
 }

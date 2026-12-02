@@ -44,6 +44,7 @@ import com.android.systemui.dagger.qualifiers.Main
 import com.android.systemui.flags.FeatureFlags
 import com.android.systemui.flags.Flags
 import com.android.systemui.plugins.BcSmartspaceDataPlugin
+import com.android.systemui.scene.shared.flag.SceneContainerFlag
 import com.android.systemui.shared.recents.utilities.Utilities
 import com.android.systemui.shared.system.ActivityManagerWrapper
 import com.android.systemui.shared.system.smartspace.ILauncherUnlockAnimationController
@@ -452,7 +453,7 @@ constructor(
      */
     fun canPerformInWindowLauncherAnimations(): Boolean {
         // TODO(b/278086361): Refactor in-window animations.
-        return !KeyguardWmStateRefactor.isEnabled &&
+        return !SceneContainerFlag.isEnabled &&
             isSupportedLauncherUnderneath() &&
             // If the launcher is underneath, but we're about to launch an activity, don't do
             // the animations since they won't be visible.
@@ -959,7 +960,7 @@ constructor(
             }
 
         surfacesBehind?.forEach { surface ->
-            if (!KeyguardWmStateRefactor.isEnabled) {
+            if (!SceneContainerFlag.isEnabled) {
                 val surfaceHeight: Int = surface.endState.bounds.height().toInt()
 
                 var scaleFactor =
@@ -993,10 +994,8 @@ constructor(
                 // SyncRtSurfaceTransactionApplier cannot apply transaction when the target view is
                 // unable to draw
                 val leash: SurfaceControl = surface.leash
-                if (
-                    keyguardViewController.viewRootImpl.view?.visibility != View.VISIBLE &&
-                        leash.isValid
-                ) {
+                if (!leash.isValid) return@forEach
+                if (keyguardViewController.viewRootImpl.view?.visibility != View.VISIBLE) {
                     with(SurfaceControl.Transaction()) {
                         setMatrix(leash, surfaceBehindMatrix, tmpFloat)
                         setCornerRadius(leash, roundedCornerRadius)
@@ -1043,10 +1042,7 @@ constructor(
             // been released. If so, continue on to the next to avoid crashing.
             if (!leash.isValid) return@forEach
 
-            if (
-                keyguardViewController.viewRootImpl.view?.visibility != View.VISIBLE &&
-                    leash.isValid
-            ) {
+            if (keyguardViewController.viewRootImpl.view?.visibility != View.VISIBLE) {
                 with(SurfaceControl.Transaction()) {
                     setAlpha(leash, animationAlpha)
                     apply()
@@ -1119,7 +1115,7 @@ constructor(
         if (keyguardStateController.isShowing) {
             // Hide the keyguard, with no fade out since we animated it away during the unlock.
 
-            if (!KeyguardWmStateRefactor.isEnabled) {
+            if (!SceneContainerFlag.isEnabled) {
                 keyguardViewController.hide(
                     surfaceBehindRemoteAnimationStartTime,
                     0, /* fadeOutDuration */

@@ -857,17 +857,22 @@ namespace PaintGlue {
 
     static jboolean getFillPath(CRITICAL_JNI_PARAMS_COMMA jlong objHandle, jlong srcHandle, jlong dstHandle) {
         Paint* obj = reinterpret_cast<Paint*>(objHandle);
-        SkPath* src = AsSkPath(srcHandle);
-        if (!src) {
-            return JNI_FALSE;
-        }
-        SkPathBuilder builder;
-        bool result = skpathutils::FillPathWithPaint(*src, *obj, &builder);
+        SkPath* src = nullptr;
+        std::optional<SkPath> srcStorage;
         SkPathBuilder* dst = AsSkPathBuilder(dstHandle);
-        if (dst) {
-            *dst = std::move(builder);
+
+        if (srcHandle == dstHandle) {
+            // A Path's kPath and kPathBuilder states are exclusive,
+            // and we cannot access both at the same time when src == dst.
+            // Instead we snap an explicit copy for source.
+            srcStorage = dst->snapshot();
+            src = &srcStorage.value();
+        } else {
+            // We can fill src -> dst directly.
+            src = AsSkPath(srcHandle);
         }
-        return result ? JNI_TRUE : JNI_FALSE;
+
+        return skpathutils::FillPathWithPaint(*src, obj->toSkPaint(), dst) ? JNI_TRUE : JNI_FALSE;
     }
 
     static jlong setShader(CRITICAL_JNI_PARAMS_COMMA jlong objHandle, jlong shaderHandle) {

@@ -18,7 +18,6 @@ import static com.android.systemui.statusbar.notification.interruption.VisualInt
 import static com.android.systemui.statusbar.notification.interruption.VisualInterruptionType.PEEK;
 import static com.android.systemui.statusbar.notification.interruption.VisualInterruptionType.PULSE;
 import static com.android.systemui.statusbar.phone.CentralSurfaces.CLOSE_PANEL_WHEN_EMPTIED;
-import static com.android.systemui.statusbar.phone.CentralSurfaces.DEBUG;
 
 import android.app.KeyguardManager;
 import android.app.Notification;
@@ -70,7 +69,6 @@ import com.android.systemui.statusbar.notification.collection.NotificationEntry;
 import com.android.systemui.statusbar.notification.collection.render.NotifShadeEventSource;
 import com.android.systemui.statusbar.notification.domain.interactor.NotificationAlertsInteractor;
 import com.android.systemui.statusbar.notification.headsup.HeadsUpManager;
-import com.android.systemui.statusbar.notification.interruption.NotificationInterruptSuppressor;
 import com.android.systemui.statusbar.notification.interruption.VisualInterruptionCondition;
 import com.android.systemui.statusbar.notification.interruption.VisualInterruptionDecisionProvider;
 import com.android.systemui.statusbar.notification.interruption.VisualInterruptionFilter;
@@ -207,7 +205,7 @@ class StatusBarNotificationPresenter implements NotificationPresenter, CommandQu
             visualInterruptionDecisionProvider.addCondition(mVrModeCondition);
             visualInterruptionDecisionProvider.addFilter(mNeedsRedactionFilter);
             visualInterruptionDecisionProvider.addCondition(mPanelsDisabledCondition);
-            visualInterruptionDecisionProvider.addLegacySuppressor(mLessBoringSuppressor);
+            visualInterruptionDecisionProvider.addFilter(mLessBoringFilter);
             mLockscreenUserManager.setUpWithPresenter(this);
             mGutsManager.setUpWithPresenter(
                     this, mNotifListContainer, mOnSettingsClickListener);
@@ -295,7 +293,12 @@ class StatusBarNotificationPresenter implements NotificationPresenter, CommandQu
                 && !isCollapsing()) {
             // wait for child animations before we close the shade to have a smooth transition
             mNsslController.runAfterAnimationFinished(
-                    () -> mStatusBarStateController.setState(StatusBarState.KEYGUARD));
+                    () -> {
+                        // Make sure the state hasn't changed since the animation started
+                        if (mStatusBarStateController.getState() == StatusBarState.SHADE_LOCKED) {
+                            mStatusBarStateController.setState(StatusBarState.KEYGUARD);
+                        }
+                    });
         }
     }
 
@@ -388,50 +391,6 @@ class StatusBarNotificationPresenter implements NotificationPresenter, CommandQu
         }
     };
 
-    private final NotificationInterruptSuppressor mInterruptSuppressor =
-            new NotificationInterruptSuppressor() {
-        @Override
-        public String getName() {
-            return TAG;
-        }
-
-        @Override
-        public boolean suppressAwakeHeadsUp(NotificationEntry entry) {
-            final StatusBarNotification sbn = entry.getSbn();
-            if (mKeyguardStateController.isOccluded()) {
-                boolean devicePublic = mLockscreenUserManager
-                        .isLockscreenPublicMode(mLockscreenUserManager.getCurrentUserId());
-                boolean userPublic = devicePublic
-                        || mLockscreenUserManager.isLockscreenPublicMode(sbn.getUserId());
-                boolean needsRedaction = mLockscreenUserManager.getRedactionType(entry)
-                        != NotificationLockscreenUserManager.REDACTION_TYPE_NONE;
-                if (userPublic && needsRedaction) {
-                    // TODO(b/135046837): we can probably relax this with dynamic privacy
-                    return true;
-                }
-            }
-
-            if (!mCommandQueue.panelsEnabled()) {
-                if (DEBUG) {
-                    Log.d(TAG, "No heads up: disabled panel : " + sbn.getKey());
-                }
-                return true;
-            }
-
-            return false;
-        }
-
-        @Override
-        public boolean suppressAwakeInterruptions(NotificationEntry entry) {
-            return isDeviceInVrMode();
-        }
-
-        @Override
-        public boolean suppressInterruptions(NotificationEntry entry) {
-            return !mNotificationAlertsInteractor.areNotificationAlertsEnabled();
-        }
-    };
-
     private final VisualInterruptionCondition mAlertsDisabledCondition =
             new VisualInterruptionCondition(Set.of(PEEK, PULSE, BUBBLE),
                     "notification alerts disabled") {
@@ -483,15 +442,10 @@ class StatusBarNotificationPresenter implements NotificationPresenter, CommandQu
                 }
             };
 
-    private final NotificationInterruptSuppressor mLessBoringSuppressor =
-            new NotificationInterruptSuppressor() {
+    private final VisualInterruptionFilter mLessBoringFilter =
+            new VisualInterruptionFilter(Set.of(PEEK), "less boring heads up") {
         @Override
-        public String getName() {
-            return TAG;
-        }
-
-        @Override
-        public boolean suppressAwakeHeadsUp(NotificationEntry entry) {
+        public boolean shouldSuppress(@NonNull NotificationEntry entry) {
             if (!mLessBoringHeadsUp || entry == null) return false;
             final StatusBarNotification sbn = entry.getSbn();
             if (sbn == null) return false;

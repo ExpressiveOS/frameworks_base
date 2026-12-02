@@ -66,9 +66,9 @@ import javax.inject.Named
 class LockscreenLowerRegionElementProvider
 @Inject
 constructor(
-    @ShadeDisplayAware private val context: Context,
+    @param:ShadeDisplayAware private val context: Context,
     private val viewModelFactory: LockscreenLowerRegionViewModel.Factory,
-    @Named(LOCKSCREEN_INSTANCE)
+    @param:Named(LOCKSCREEN_INSTANCE)
     private val quickAffordancesCombinedViewModel: KeyguardQuickAffordancesCombinedViewModel,
     private val axDynamicBarChipViewModel: AxDynamicBarChipViewModel,
 ) : LockscreenElementProvider {

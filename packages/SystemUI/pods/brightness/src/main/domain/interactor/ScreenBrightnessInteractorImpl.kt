@@ -73,6 +73,9 @@ constructor(
     override val brightnessOverriddenByWindow: StateFlow<Boolean> =
         screenBrightnessRepository.isBrightnessOverriddenByWindow
 
+    override val connectedDisplayUnsupported: StateFlow<Boolean> =
+        screenBrightnessRepository.isConnectedDisplayUnsupported
+
     override val isAutoBrightnessEnabledFlow: StateFlow<Boolean> =
         screenBrightnessRepository.isAutoBrightnessEnabledFlow
 

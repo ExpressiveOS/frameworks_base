@@ -64,6 +64,7 @@ final class DisplayPowerState {
     private final DisplayBlanker mBlanker;
     private final PhotonicModulator mPhotonicModulator;
     private final int mDisplayId;
+    private final Context mContext;
 
     private int mScreenState;
     private float mScreenBrightness;
@@ -85,21 +86,24 @@ final class DisplayPowerState {
     private ScreenStateAnimator mColorFade;
 
     DisplayPowerState(
-            DisplayBlanker blanker, int screenAnimatorMode, int displayId, int displayState) {
-        this(blanker, screenAnimatorMode, displayId, displayState, BackgroundThread.getExecutor());
+            DisplayBlanker blanker, int screenAnimatorMode, int displayId, int displayState,
+            Context context) {
+        this(blanker, screenAnimatorMode, displayId, displayState, context,
+                BackgroundThread.getExecutor());
     }
 
     @VisibleForTesting
     DisplayPowerState(
             DisplayBlanker blanker, int screenAnimatorMode, int displayId, int displayState,
-            Executor asyncDestroyExecutor) {
+            Context context, Executor asyncDestroyExecutor) {
         mHandler = new Handler(true /*async*/);
         mChoreographer = Choreographer.getInstance();
         mBlanker = blanker;
+        mDisplayId = displayId;
+        mContext = context;
         setScreenStateAnimator(screenAnimatorMode);
         mPhotonicModulator = new PhotonicModulator();
         mPhotonicModulator.start();
-        mDisplayId = displayId;
         mAsyncDestroyExecutor = asyncDestroyExecutor;
 
         // At boot time, we don't know the screen's brightness,
@@ -123,9 +127,9 @@ final class DisplayPowerState {
             mColorFade.dismiss();
         }
         if (mode == DisplayPowerController.SCREEN_OFF_FADE) {
-            mColorFade = new ColorFade(Display.DEFAULT_DISPLAY);
+            mColorFade = new ColorFade(mDisplayId, mContext);
         } else {
-            mColorFade = new ElectronBeam(Display.DEFAULT_DISPLAY);
+            mColorFade = new ElectronBeam(mDisplayId);
         }
     }
 

@@ -34,7 +34,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -44,14 +45,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,7 +86,6 @@ import com.android.systemui.qs.panels.ui.viewmodel.TextFeedbackContentViewModel
 import com.android.systemui.qs.panels.ui.viewmodel.TextFeedbackViewModel
 import com.android.systemui.qs.panels.ui.viewmodel.toolbar.PowerMenuToggleButtonUiState
 import com.android.systemui.qs.panels.ui.viewmodel.toolbar.ToolbarViewModel
-import com.android.systemui.qs.ui.compose.borderOnFocus
 import com.android.systemui.res.R
 
 @OptIn(ExperimentalSharedTransitionApi::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -156,7 +157,6 @@ fun Toolbar(
     }
 }
 
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun SharedTransitionScope.StandardToolbarLayout(
     animatedContentScope: AnimatedContentScope,
@@ -210,7 +210,6 @@ private fun SharedTransitionScope.StandardToolbarLayout(
     }
 }
 
-/** A button with an icon. */
 @Composable
 private fun IconButton(
     model: FooterActionsButtonViewModel?,
@@ -221,6 +220,7 @@ private fun IconButton(
     if (model == null) {
         return
     }
+    val interactionSource = remember { MutableInteractionSource() }
     val view = LocalView.current
     Expandable(
         color = Color.Unspecified,
@@ -237,9 +237,10 @@ private fun IconButton(
                 )
                 .semantics { role = Role.Button }
                 .aspectRatio(1.0F)
-                .borderOnFocus(MaterialTheme.colorScheme.secondary, CornerSize(percent = 50))
-                .wrapContentSize(),
+                .wrapContentSize()
+                .clip(CircleShape),
         useModifierBasedImplementation = true,
+        interactionSource = interactionSource,
     ) {
         val protectionColor =
             if (useIconColorProtection) {
@@ -250,7 +251,14 @@ private fun IconButton(
         Box(
             modifier =
                 Modifier.size(IconButtonDimensions.ColoredBackgroundSize)
-                    .background(color = protectionColor, shape = CircleShape),
+                    .background(color = protectionColor, shape = CircleShape)
+                    .indication(
+                        interactionSource,
+                        ripple(
+                            focusRingShape = CircleShape,
+                            radius = IconButtonDimensions.ColoredBackgroundSize / 2,
+                        ),
+                    ),
             contentAlignment = Alignment.Center,
         ) {
             ToolbarIcon(
@@ -294,10 +302,10 @@ private fun PowerMenuToggleButton(
     Row(
         modifier =
             modifier
-                .borderOnFocus(MaterialTheme.colorScheme.secondary, CornerSize(percent = 50))
                 .clip(shape)
-                .focusable()
                 .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = ripple(focusRingShape = shape),
                     role = Role.Button,
                     onClick = {
                         view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
@@ -325,7 +333,11 @@ private fun PowerMenuToggleButton(
                 MaterialTheme.colorScheme.onSurface
             }
 
-        Icon(icon = viewModel.icon, tint = fgColor)
+        Icon(
+            icon = viewModel.icon,
+            tint = fgColor,
+            modifier = Modifier.size(PowerMenuToggleButtonConstants.PowerIconSize),
+        )
 
         val chevronRotation by
             animateFloatAsState(
@@ -342,7 +354,10 @@ private fun PowerMenuToggleButton(
         Icon(
             icon = viewModel.chevron,
             tint = fgColor,
-            modifier = Modifier.graphicsLayer { rotationZ = chevronRotation },
+            modifier =
+                Modifier.size(PowerMenuToggleButtonConstants.ChevronSize).graphicsLayer {
+                    rotationZ = chevronRotation
+                },
         )
     }
 }
@@ -362,7 +377,7 @@ private fun ToolbarIcon(icon: Icon, modifier: Modifier = Modifier, tint: Color) 
 @Composable
 private fun ToolbarTextFeedback(
     viewModelFactory: TextFeedbackContentViewModel.Factory,
-    modifier: Modifier,
+    modifier: Modifier = Modifier,
 ) {
     val motionScheme = MaterialTheme.motionScheme
     val animatorsEnabled = ValueAnimator.areAnimatorsEnabled()
@@ -399,10 +414,12 @@ private object Toolbar {
 private object PowerMenuToggleButtonConstants {
     val DefaultCornerRadius = 16.dp
     val SelectedCornerRadius = 4.dp
-    val PaddingStart = 8.dp
-    val PaddingEnd = 4.dp
-    val PaddingVertical = 4.dp
-    val IconSpacing = 6.dp
+    val PaddingStart = 6.dp
+    val PaddingEnd = 6.dp
+    val PaddingVertical = 6.dp
+    val IconSpacing = 4.dp
+    val PowerIconSize = 18.dp
+    val ChevronSize = 20.dp
 }
 
 object IconButtonDimensions {

@@ -92,6 +92,7 @@ import dagger.Lazy
 import java.io.PrintWriter
 import javax.inject.Inject
 import javax.inject.Named
+import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
@@ -173,6 +174,7 @@ constructor(
     private val mShadeCarrierGroup: ShadeCarrierGroup = header.requireViewById(R.id.carrier_group)
     private val systemIconsHoverContainer: View =
         header.requireViewById(R.id.hover_system_icons_container)
+    private var hoverListenerDisposableHandle: DisposableHandle? = null
 
     private var roundedCorners = 0
     private var cutout: DisplayCutout? = null
@@ -223,6 +225,7 @@ constructor(
             }
             field = value
             onHeaderStateChanged()
+            updateIgnoredSlots()
         }
 
     /** Expansion fraction of the QQS/QS shade. This is not the expansion between QQS <-> QS. */
@@ -255,17 +258,16 @@ constructor(
             }
         }
 
-    private val insetListener =
-        View.OnApplyWindowInsetsListener { view, insets ->
-            val windowInsets = WindowInsets(insets)
-            if (windowInsets != lastInsets) {
-                updateConstraintsForInsets(view as MotionLayout, insets)
-                lastInsets = windowInsets
-                view.onApplyWindowInsets(insets)
-            } else {
-                insets
-            }
+    private val insetListener = View.OnApplyWindowInsetsListener { view, insets ->
+        val windowInsets = WindowInsets(insets)
+        if (windowInsets != lastInsets) {
+            updateConstraintsForInsets(view as MotionLayout, insets)
+            lastInsets = windowInsets
+            view.onApplyWindowInsets(insets)
+        } else {
+            insets
         }
+    }
 
     // Stable OnLayoutChangeListener instance (SAM ctor, NOT a bare lambda) so add/remove target
     // the same object; added in onViewAttached, removed in onViewDetached to avoid accumulating a
@@ -357,10 +359,9 @@ constructor(
             }
         }
 
-    private val nextAlarmCallback =
-        NextAlarmController.NextAlarmChangeCallback { nextAlarm ->
-            nextAlarmIntent = nextAlarm?.showIntent
-        }
+    private val nextAlarmCallback = NextAlarmController.NextAlarmChangeCallback { nextAlarm ->
+        nextAlarmIntent = nextAlarm?.showIntent
+    }
 
     override fun onInit() {
         variableDateViewControllerFactory.create(date as VariableDateView).init()
@@ -449,9 +450,10 @@ constructor(
         demoModeController.addCallback(demoModeReceiver)
         statusBarIconController.addIconGroup(iconManager)
         nextAlarmController.addCallback(nextAlarmCallback)
-        systemIconsHoverContainer.setOnHoverListener(
+        val hoverListener =
             statusOverlayHoverListenerFactory.createListener(systemIconsHoverContainer)
-        )
+        hoverListenerDisposableHandle = hoverListener.start()
+        systemIconsHoverContainer.setOnHoverListener(hoverListener)
 
         iconContainer.setIsUsingQs(true)
 
@@ -468,6 +470,8 @@ constructor(
         statusBarIconController.removeIconGroup(iconManager)
         nextAlarmController.removeCallback(nextAlarmCallback)
         systemIconsHoverContainer.setOnHoverListener(null)
+        hoverListenerDisposableHandle?.dispose()
+        hoverListenerDisposableHandle = null
         iconContainer.setIsUsingQs(false)
         tunerService.removeTunable(this)
     }
@@ -679,7 +683,7 @@ constructor(
 
     private fun updateIgnoredSlots() {
         // switching from QQS to QS state halfway through the transition
-        if (singleCarrier || (!largeScreenActive && qsExpandedFraction < 0.5)) {
+        if (!largeScreenActive && (singleCarrier || qsExpandedFraction < 0.5)) {
             iconContainer.removeIgnoredSlots(carrierIconSlots)
         } else {
             iconContainer.addIgnoredSlots(carrierIconSlots)

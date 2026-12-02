@@ -47,6 +47,7 @@ import android.view.MotionEvent;
 import android.view.OnReceiveContentListener;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.view.ViewRootImpl;
 import android.view.WindowInsets;
 import android.view.WindowInsetsAnimation;
@@ -695,6 +696,10 @@ public class RemoteInputView extends LinearLayout implements View.OnClickListene
     public boolean onInterceptTouchEvent(MotionEvent ev) {
         if (ev.getAction() == MotionEvent.ACTION_DOWN) {
             mController.requestDisallowLongPressAndDismiss();
+            ViewParent parent = getParent();
+            if (parent != null) {
+                parent.requestDisallowInterceptTouchEvent(true);
+            }
         }
         return super.onInterceptTouchEvent(ev);
     }

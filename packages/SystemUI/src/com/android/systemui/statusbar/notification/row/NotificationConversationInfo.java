@@ -16,6 +16,7 @@
 
 package com.android.systemui.statusbar.notification.row;
 
+import android.app.AlertDialog;
 import static android.app.Notification.EXTRA_BUILDER_APPLICATION_INFO;
 import static android.app.NotificationManager.BUBBLE_PREFERENCE_ALL;
 import static android.app.NotificationManager.BUBBLE_PREFERENCE_NONE;
@@ -40,6 +41,7 @@ import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationChannelGroup;
+import android.app.NotificationManager;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
@@ -99,6 +101,7 @@ public class NotificationConversationInfo extends LinearLayout implements
         NotificationGuts.GutsContent {
     private static final String TAG = "ConversationGuts";
 
+    private NotificationManager mNotificationManager;
     private INotificationManager mINotificationManager;
     private ShortcutManager mShortcutManager;
     private PackageManager mPm;
@@ -210,6 +213,7 @@ public class NotificationConversationInfo extends LinearLayout implements
             PackageManager pm,
             UserManager um,
             PeopleSpaceWidgetManager peopleSpaceWidgetManager,
+            NotificationManager notificationManager,
             INotificationManager iNotificationManager,
             OnUserInteractionCallback onUserInteractionCallback,
             String pkg,
@@ -226,6 +230,7 @@ public class NotificationConversationInfo extends LinearLayout implements
             OnConversationSettingsClickListener onConversationSettingsClickListener,
             Optional<BubblesManager> bubblesManagerOptional,
             ShadeController shadeController, boolean isDismissable, OnClickListener onCloseClick) {
+        mNotificationManager = notificationManager;
         mINotificationManager = iNotificationManager;
         mPeopleSpaceWidgetManager = peopleSpaceWidgetManager;
         mOnUserInteractionCallback = onUserInteractionCallback;
@@ -330,24 +335,29 @@ public class NotificationConversationInfo extends LinearLayout implements
                     if (isKeyguardLocked()) {
                         return;
                     }
-                    final SystemUIDialog killDialog = new SystemUIDialog(mContext);
-                    killDialog.setTitle(mContext.getText(R.string.force_stop_dlg_title));
-                    killDialog.setMessage(mContext.getText(R.string.force_stop_dlg_text));
-                    killDialog.setPositiveButton(
-                            android.R.string.ok, new DialogInterface.OnClickListener() {
-                        public void onClick(DialogInterface dialog, int which) {
-                            final int userId = mSbn != null ?
-                                mSbn.getUser().getIdentifier() : UserHandle.myUserId();
-                            try {
-                                ActivityManager.getService().forceStopPackage(mPackageName, userId);
-                            } catch (Exception re) {
-                                Log.w(TAG, "Force stop failed for " + mPackageName, re);
-                            } finally {
-                                closeGutsIfOpen();
-                            }
-                        }
-                    });
-                    killDialog.setNegativeButton(android.R.string.cancel, null);
+                    final AlertDialog killDialog = new AlertDialog.Builder(
+                            mContext, R.style.Theme_SystemUI_Dialog)
+                            .setTitle(mContext.getText(R.string.force_stop_dlg_title))
+                            .setMessage(mContext.getText(R.string.force_stop_dlg_text))
+                            .setPositiveButton(
+                                    android.R.string.ok, new DialogInterface.OnClickListener() {
+                                public void onClick(DialogInterface dialog, int which) {
+                                    final int userId = mSbn != null ?
+                                        mSbn.getUser().getIdentifier() : UserHandle.myUserId();
+                                    try {
+                                        ActivityManager.getService().forceStopPackage(
+                                                mPackageName, userId);
+                                    } catch (Exception re) {
+                                        Log.w(TAG, "Force stop failed for " + mPackageName, re);
+                                    } finally {
+                                        closeGutsIfOpen();
+                                    }
+                                }
+                            })
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .create();
+                    SystemUIDialog.applyFlags(killDialog);
+                    SystemUIDialog.setShowForAllUsers(killDialog, true);
                     killDialog.show();
                 }
             });
@@ -636,14 +646,10 @@ public class NotificationConversationInfo extends LinearLayout implements
 
     private boolean willBypassDnd() {
         boolean bypassesDnd = false;
-        try {
-            int allowedSenders = mINotificationManager
-                    .getConsolidatedNotificationPolicy().priorityConversationSenders;
-            bypassesDnd =  allowedSenders == CONVERSATION_SENDERS_IMPORTANT
-                    || allowedSenders == CONVERSATION_SENDERS_ANYONE;
-        } catch (RemoteException e) {
-            Log.e(TAG, "Could not check conversation senders", e);
-        }
+        int allowedSenders = mNotificationManager
+                .getConsolidatedNotificationPolicy().priorityConversationSenders;
+        bypassesDnd =  allowedSenders == CONVERSATION_SENDERS_IMPORTANT
+                || allowedSenders == CONVERSATION_SENDERS_ANYONE;
         return bypassesDnd;
     }
 

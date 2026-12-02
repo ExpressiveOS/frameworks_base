@@ -89,6 +89,7 @@ import com.android.systemui.statusbar.policy.ConfigurationController;
 import com.android.systemui.statusbar.policy.ConfigurationController.ConfigurationListener;
 import com.android.systemui.statusbar.policy.DeviceProvisionedController;
 import com.android.systemui.statusbar.policy.DeviceProvisionedController.DeviceProvisionedListener;
+import com.android.systemui.user.domain.interactor.HeadlessSystemUserMode;
 import com.android.systemui.user.utils.UserScopedService;
 import com.android.systemui.util.kotlin.JavaAdapter;
 import com.android.systemui.util.settings.SecureSettings;
@@ -176,6 +177,7 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
     private final WallpaperManager mWallpaperManager;
     private final ActivityManager mActivityManager;
     protected final SystemPropertiesHelper mSystemPropertiesHelper;
+    private final HeadlessSystemUserMode mHeadlessSystemUserMode;
     private final ConfigurationController mConfigurationController;
     @VisibleForTesting
     protected ColorScheme mColorScheme;
@@ -222,6 +224,7 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
     private final UserScopedService<UiModeManager> mUiModeManagerProvider;
     private ColorScheme mDarkColorScheme;
     private ColorScheme mLightColorScheme;
+    protected int mCurrentUser;
     private final RisingThemeController mThemeController;
 
     // Defers changing themes until Setup Wizard is done.
@@ -261,7 +264,7 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
             if (wallpaperColors != null && wallpaperColors.equals(currentColors)) {
                 return;
             }
-            boolean currentUser = userId == mUserTracker.getUserId();
+            boolean currentUser = userId == mCurrentUser;
             boolean isAsleep = themeOverlayControllerWakefulnessDeprecation()
                     ? ThemeOverlayController.this.mIsKeyguardOnAsleepState.getValue()
                     : mWakefulnessLifecycle.getWakefulness() != WAKEFULNESS_ASLEEP;
@@ -285,26 +288,49 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
         }
     };
 
-    private final UserTracker.Callback mUserTrackerCallback = new UserTracker.Callback() {
-        @Override
-        public void onUserChanged(int newUser, @NonNull Context userContext) {
-            UiModeManager uiModeManager = mUiModeManagerProvider.forUser(
-                    UserHandle.of(newUser));
-            uiModeManager.removeContrastChangeListener(mContrastChangeListener);
-            uiModeManager.addContrastChangeListener(mMainExecutor, mContrastChangeListener);
-            mContrast = uiModeManager.getContrast();
+    private boolean isNeutralSpaceEnabled() {
+        return android.multiuser.Flags.neutralSpace()
+                && mResources.getBoolean(
+                        com.android.internal.R.bool
+                                .config_useSystemUserVisualAppearanceUntilUnlocked)
+                && mHeadlessSystemUserMode.isHeadlessSystemUserMode();
+    }
 
-            boolean isManagedProfile = mUserManager.isManagedProfile(newUser);
-            if (!mDeviceProvisionedController.isCurrentUserSetup() && isManagedProfile) {
-                Log.i(TAG, "User setup not finished when new user event was received. "
-                        + "Deferring... Managed profile? " + isManagedProfile);
-                return;
-            }
+    private void handleUserChanging(int newUser) {
+        mCurrentUser = newUser;
 
-            if (DEBUG) Log.d(TAG, "Updating overlays for user switch / profile added.");
-            reevaluateSystemTheme(true /* forceReload */);
+        UiModeManager uiModeManager = mUiModeManagerProvider.forUser(
+                UserHandle.of(mCurrentUser));
+        uiModeManager.removeContrastChangeListener(mContrastChangeListener);
+        uiModeManager.addContrastChangeListener(mMainExecutor, mContrastChangeListener);
+        mContrast = uiModeManager.getContrast();
+
+        boolean isManagedProfile = mUserManager.isManagedProfile(mCurrentUser);
+        if (!mDeviceProvisionedController.isCurrentUserSetup() && isManagedProfile) {
+            Log.i(TAG, "User setup not finished when new user event was received. "
+                    + "Deferring... Managed profile? " + isManagedProfile);
+            return;
         }
-    };
+
+        if (DEBUG) Log.d(TAG, "Updating overlays for user switch / profile added.");
+        reevaluateSystemTheme(true /* forceReload */);
+    }
+
+    private final UserTracker.Callback mUserTrackerCallback =
+            new UserTracker.Callback() {
+                @Override
+                public void onUserChanging(int newUser, @NonNull Context userContext) {
+                    if (isNeutralSpaceEnabled()
+                            && mCurrentUser == UserHandle.USER_SYSTEM
+                            && newUser != UserHandle.USER_SYSTEM
+                            && !mUserManager.isUserUnlockingOrUnlocked(UserHandle.of(newUser))) {
+                        Log.i(TAG, "Deferring user switch until unlock");
+                        return;
+                    }
+
+                    handleUserChanging(newUser);
+                }
+            };
 
     private boolean shouldForceReloadForVersion() {
         String storedVersion = Settings.Global.getString(mContext.getContentResolver(),
@@ -359,7 +385,7 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
     }
 
     private void handleWallpaperColors(WallpaperColors wallpaperColors, int flags, int userId) {
-        final int currentUser = mUserTracker.getUserId();
+        final int currentUser = mCurrentUser;
         final boolean hadWallpaperColors = mCurrentColors.get(userId) != null;
         boolean wallpaperColorsNeedUpdate = wallpaperColorsNeedUpdate(flags);
         if (wallpaperColorsNeedUpdate) {
@@ -452,7 +478,7 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
                         mUserManager.isManagedProfile(newUserHandle.getIdentifier());
                 if (!mDeviceProvisionedController.isUserSetup(newUserHandle.getIdentifier())
                         && isManagedProfile) {
-                    Log.i(TAG, "User setup not finished when " + intent.getAction() 
+                    Log.i(TAG, "User setup not finished when " + intent.getAction()
                             + " was received. Deferring... Managed profile? " + isManagedProfile);
                     return;
                 }
@@ -470,6 +496,16 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
                 } else {
                     Log.i(TAG, "Wallpaper changed from background app, "
                             + "keep deferring color events. Accepting: " + mAcceptColorEvents);
+                }
+            } else if (Intent.ACTION_USER_UNLOCKED.equals(intent.getAction())) {
+                int unlockedUserId = intent.getIntExtra(
+                        Intent.EXTRA_USER_HANDLE, UserHandle.USER_NULL);
+                if(isNeutralSpaceEnabled()
+                        && unlockedUserId == mUserTracker.getUserId()
+                        && mCurrentUser == UserHandle.USER_SYSTEM
+                        && unlockedUserId != UserHandle.USER_SYSTEM) {
+                    Log.i(TAG, "User unlocked: " + unlockedUserId + ", updating current user.");
+                    handleUserChanging(unlockedUserId);
                 }
             }
         }
@@ -498,6 +534,7 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
             UserScopedService<UiModeManager> uiModeManagerProvider,
             ActivityManager activityManager,
             SystemPropertiesHelper systemPropertiesHelper,
+            HeadlessSystemUserMode headlessSystemUserMode,
             ConfigurationController configurationController
     ) {
         mContext = context;
@@ -520,7 +557,9 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
         mUiModeManagerProvider = uiModeManagerProvider;
         mActivityManager = activityManager;
         mSystemPropertiesHelper = systemPropertiesHelper;
+        mHeadlessSystemUserMode = headlessSystemUserMode;
         mConfigurationController = configurationController;
+        mCurrentUser = mUserTracker.getUserId();
         dumpManager.registerDumpable(TAG, this);
 
         Flow<Boolean> isFinishedInAsleepStateFlow = mKeyguardTransitionInteractor
@@ -554,6 +593,7 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
         final IntentFilter filter = new IntentFilter();
         filter.addAction(Intent.ACTION_PROFILE_ADDED);
         filter.addAction(Intent.ACTION_WALLPAPER_CHANGED);
+        filter.addAction(Intent.ACTION_USER_UNLOCKED);
         mThemeController.observeSettings(() -> reevaluateSystemTheme(true));
         mBroadcastDispatcher.registerReceiver(mBroadcastReceiver, filter, mMainExecutor,
                 UserHandle.ALL);
@@ -565,7 +605,7 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
                     public void onChange(boolean selfChange, Collection<Uri> collection, int flags,
                             int userId) {
                         if (DEBUG) Log.d(TAG, "Overlay changed for user: " + userId);
-                        if (mUserTracker.getUserId() != userId) {
+                        if (mCurrentUser != userId) {
                             return;
                         }
                         if (!mDeviceProvisionedController.isUserSetup(userId)) {
@@ -582,7 +622,7 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
                     }
                 },
                 UserHandle.USER_ALL);
-        int userId = mUserTracker.getUserId();
+        int userId = mCurrentUser;
         UiModeManager uiModeManager = mUiModeManagerProvider.forUser(UserHandle.of(userId));
         uiModeManager.addContrastChangeListener(mMainExecutor, mContrastChangeListener);
         mContrast = uiModeManager.getContrast();
@@ -665,7 +705,7 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
         // Upon boot, make sure we have the most up to date colors
         Runnable updateColors = () -> {
             if (DEBUG) Log.d(TAG, "Boot colors: " + systemColor);
-            mCurrentColors.put(mUserTracker.getUserId(), systemColor);
+            mCurrentColors.put(mCurrentUser, systemColor);
             reevaluateSystemTheme(shouldForceReloadForVersion());
         };
 
@@ -709,7 +749,7 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
     }
 
     private void reevaluateSystemTheme(boolean forceReload) {
-        final WallpaperColors currentColors = mCurrentColors.get(mUserTracker.getUserId());
+        final WallpaperColors currentColors = mCurrentColors.get(mCurrentUser);
         final int mainColor;
         if (currentColors == null) {
             mainColor = Color.TRANSPARENT;
@@ -875,20 +915,18 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
         }
 
         mAccentOverlay = newFabricatedOverlay("accent");
-        assignColorsToOverlay(mAccentOverlay, DynamicColors.getAllAccentPalette(), false);
+        assignColorsToOverlay(mAccentOverlay, DynamicColors.getAllAccentPalette());
 
         mNeutralOverlay = newFabricatedOverlay("neutral");
-        assignColorsToOverlay(mNeutralOverlay, DynamicColors.getAllNeutralPalette(), false);
+        assignColorsToOverlay(mNeutralOverlay, DynamicColors.getAllNeutralPalette());
 
         mDynamicOverlay = newFabricatedOverlay("dynamic");
-        // Themed Colors
-        assignColorsToOverlay(mDynamicOverlay, DynamicColors.getAllDynamicColorsMapped(), false);
-        // Fixed Colors
-        assignColorsToOverlay(mDynamicOverlay, DynamicColors.getFixedColorsMapped(), true);
-        // Custom Colors
-        assignColorsToOverlay(mDynamicOverlay, DynamicColors.getCustomColorsMapped(), false);
+        Map<String, DynamicColor> dynamicColors = new java.util.LinkedHashMap<>();
+        dynamicColors.putAll(DynamicColors.getAllDynamicColorsMapped());
+        dynamicColors.putAll(DynamicColors.getCustomColorsMapped());
+        assignColorsToOverlay(mDynamicOverlay, dynamicColors);
 
-        if (isBlackThemeEnabled(mUserTracker.getUserId())) {
+        if (isBlackThemeEnabled(mCurrentUser)) {
             applyBlackThemeDarkRamp(mDynamicOverlay);
         }
     }
@@ -987,26 +1025,15 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
     }
 
     private void assignColorsToOverlay(FabricatedOverlay overlay,
-            List<Pair<String, DynamicColor>> colors, Boolean isFixed) {
-        for (Pair<String, DynamicColor> p : colors) {
-
-            String prefix = "android:color/system_" + p.first;
-            String tokenName = p.first;
-
-            if (isFixed) {
-                DynamicScheme lightScheme = resolveSecondaryScheme(tokenName, false);
-                int original = p.second.getArgb(lightScheme);
-                int boosted  = boostChromaForToken(original, tokenName);
-                boosted = applyToneShift(boosted, resolveToneShift(false));
-                overlay.setResourceValue(prefix, TYPE_INT_COLOR_ARGB8, boosted, null);
-                continue;
-            }
+            Map<String, DynamicColor> colors) {
+        colors.forEach((tokenName, color) -> {
+            String prefix = "android:color/system_" + tokenName;
 
             DynamicScheme lightScheme = resolveSecondaryScheme(tokenName, false);
             DynamicScheme darkScheme  = resolveSecondaryScheme(tokenName, true);
 
-            int lightOriginal = p.second.getArgb(lightScheme);
-            int darkOriginal  = p.second.getArgb(darkScheme);
+            int lightOriginal = color.getArgb(lightScheme);
+            int darkOriginal  = color.getArgb(darkScheme);
 
             int boostedLight = boostChromaForToken(lightOriginal, tokenName);
             int boostedDark  = boostChromaForToken(darkOriginal,  tokenName);
@@ -1019,7 +1046,7 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
 
             overlay.setResourceValue(prefix + "_dark",
                     TYPE_INT_COLOR_ARGB8, boostedDark, null);
-        }
+        });
     }
 
     private DynamicScheme resolveSecondaryScheme(String tokenName, boolean isDark) {
@@ -1121,7 +1148,7 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
 
     @SuppressWarnings("StringCaseLocaleUsage") // Package name is not localized
     private void updateThemeOverlays(boolean forceUpdate) {
-        final int currentUser = mUserTracker.getUserId();
+        final int currentUser = mCurrentUser;
         final String overlayPackageJson = mSecureSettings.getStringForUser(
                 Settings.Secure.THEME_CUSTOMIZATION_OVERLAY_PACKAGES,
                 currentUser);
@@ -1252,7 +1279,7 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
                         : ThemeStyle.EXPRESSIVE;
         final String overlayPackageJson = mSecureSettings.getStringForUser(
                 Settings.Secure.THEME_CUSTOMIZATION_OVERLAY_PACKAGES,
-                mUserTracker.getUserId());
+                mCurrentUser);
         if (!TextUtils.isEmpty(overlayPackageJson)) {
             try {
                 JSONObject object = new JSONObject(overlayPackageJson);
@@ -1355,7 +1382,7 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
     }
 
     private WallpaperColors getWallpaperColors() {
-        return mWallpaperManager.getWallpaperColors(WALLPAPER_COLORS_SOURCE);
+        return mWallpaperManager.getWallpaperColors(WALLPAPER_COLORS_SOURCE, mCurrentUser);
     }
 
     @Override

@@ -48,9 +48,9 @@ class LockScreenWidgets(context: Context, attrs: AttributeSet) : LinearLayout(co
         val packageName = lastMediaPackage.takeIf { it.isNotEmpty() } ?: return
         Dependency.get(MediaOutputDialogManager::class.java)
             .createAndShowWithController(
-                packageName,
-                true,
-                Expandable.fromView(view).dialogController()
+                userHandle = context.user,
+                packageName = packageName,
+                controller = Expandable.fromView(view).dialogController(),
             )
     }
 

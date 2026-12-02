@@ -15,13 +15,20 @@
  */
 package com.android.systemui.tuner;
 
+import static android.view.WindowInsets.Type.displayCutout;
+import static android.view.WindowInsets.Type.systemBars;
+
+import android.app.Activity;
+import android.graphics.Insets;
 import android.os.Bundle;
 import android.util.Log;
+import android.view.MenuItem;
+import android.view.View;
 import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.widget.Toolbar;
 
-import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowInsetsCompat;
-import androidx.core.graphics.Insets;
 import androidx.annotation.NonNull;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentFactory;
@@ -75,20 +82,24 @@ public class TunerActivity extends CollapsingToolbarBaseActivity implements
         DynamicColors.applyToActivityIfAvailable(this);
         super.onCreate(savedInstanceState);
         setContentView(R.layout.tuner_activity);
+        Toolbar toolbar = findViewById(R.id.action_bar);
+        if (toolbar != null) {
+            setActionBar(toolbar);
+            toolbar.setOnApplyWindowInsetsListener((v, w) -> {
+                final Insets insets = w.getInsets(displayCutout() | systemBars());
+                v.setPadding(insets.left, insets.top, insets.right, 0);
+                return WindowInsets.CONSUMED;
+            });
+        }
+        View contentFrame = findViewById(R.id.content_frame);
+        if (contentFrame != null) {
+            contentFrame.setOnApplyWindowInsetsListener((v, w) -> {
+                final Insets insets = w.getInsets(displayCutout() | systemBars());
+                v.setPadding(insets.left, 0, insets.right, insets.bottom);
+                return WindowInsets.CONSUMED;
+            });
+        }
 
-        // Handle window insets for padding adjustments
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.content_frame),
-                (view, insets) -> {
-            Insets systemInsets = insets.getInsets(WindowInsetsCompat.Type.systemBars());
-
-            view.setPadding(
-                view.getPaddingLeft(),
-                view.getPaddingTop(),
-                view.getPaddingRight(),
-                systemInsets.bottom
-            );
-            return insets;
-        });
 
         if (getSupportFragmentManager().findFragmentByTag(TAG_TUNER) == null) {
             final String action = getIntent().getAction();

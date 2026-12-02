@@ -170,12 +170,14 @@ public class PhoneStatusBarPolicy
     private final SensorPrivacyController mSensorPrivacyController;
     private final RingerModeTracker mRingerModeTracker;
     private final ZenModeInteractor mZenModeInteractor;
+    private final PackageManager mPackageManager;
     private final ConnectivityManager mConnectivityManager;
 
     private boolean mZenVisible;
     private boolean mVibrateVisible;
     private boolean mMuteVisible;
     private boolean mCurrentUserSetup;
+    private boolean mHasCallingFeature;
 
     private boolean mProfileIconVisible = false;
     private boolean mFirewallVisible = false;
@@ -199,7 +201,8 @@ public class PhoneStatusBarPolicy
     private boolean mShowNetworkTraffic;
 
     @Inject
-    public PhoneStatusBarPolicy(Context context, StatusBarIconController iconController,
+    public PhoneStatusBarPolicy(Context context, PackageManager packageManager,
+            StatusBarIconController iconController,
             CommandQueue commandQueue, BroadcastDispatcher broadcastDispatcher,
             @Main Executor mainExecutor, @UiBackground Executor uiBgExecutor, @Main Looper looper,
             @Main Resources resources,
@@ -246,6 +249,7 @@ public class PhoneStatusBarPolicy
         mTelecomManager = telecomManager;
         mRingerModeTracker = ringerModeTracker;
         mZenModeInteractor = zenModeInteractor;
+        mPackageManager = packageManager;
         mJavaAdapter = javaAdapter;
         mConnectivityManager = context.getSystemService(ConnectivityManager.class);
 
@@ -301,6 +305,9 @@ public class PhoneStatusBarPolicy
         mUserTracker.addCallback(mUserSwitchListener, mMainExecutor);
 
         // TTY status
+        mHasCallingFeature =
+            mPackageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY_CALLING);
+
         updateTTY();
 
         // bluetooth status
@@ -601,7 +608,7 @@ public class PhoneStatusBarPolicy
     }
 
     private final void updateTTY() {
-        if (mTelecomManager == null) {
+        if (mTelecomManager == null || !mHasCallingFeature) {
             updateTTY(TelecomManager.TTY_MODE_OFF);
         } else {
             updateTTY(mTelecomManager.getCurrentTtyMode());

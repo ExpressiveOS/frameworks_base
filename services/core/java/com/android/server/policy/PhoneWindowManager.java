@@ -36,27 +36,18 @@ import static android.content.pm.PackageManager.FEATURE_LEANBACK;
 import static android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE;
 import static android.content.pm.PackageManager.FEATURE_WATCH;
 import static android.content.pm.PackageManager.PERMISSION_GRANTED;
-import static android.internal.perfetto.protos.Windowmanagerservice.WindowManagerPolicyProto.KEYGUARD_DELEGATE;
-import static android.internal.perfetto.protos.Windowmanagerservice.WindowManagerPolicyProto.KEYGUARD_DRAW_COMPLETE;
-import static android.internal.perfetto.protos.Windowmanagerservice.WindowManagerPolicyProto.KEYGUARD_OCCLUDED;
-import static android.internal.perfetto.protos.Windowmanagerservice.WindowManagerPolicyProto.KEYGUARD_OCCLUDED_PENDING;
-import static android.internal.perfetto.protos.Windowmanagerservice.WindowManagerPolicyProto.ORIENTATION;
-import static android.internal.perfetto.protos.Windowmanagerservice.WindowManagerPolicyProto.ROTATION;
-import static android.internal.perfetto.protos.Windowmanagerservice.WindowManagerPolicyProto.ROTATION_MODE;
-import static android.internal.perfetto.protos.Windowmanagerservice.WindowManagerPolicyProto.SCREEN_ON_FULLY;
-import static android.internal.perfetto.protos.Windowmanagerservice.WindowManagerPolicyProto.WINDOW_MANAGER_DRAW_COMPLETE;
 import static android.os.Build.VERSION_CODES.M;
 import static android.os.Build.VERSION_CODES.O;
 import static android.os.IInputConstants.INVALID_INPUT_DEVICE_ID;
-import static android.os.UserManager.isVisibleBackgroundUsersEnabled;
+import static android.os.UserManager.isVisibleBackgroundFullUsersEnabled;
 import static android.provider.Settings.Secure.VOLUME_HUSH_OFF;
 import static android.view.Display.DEFAULT_DISPLAY;
 import static android.view.Display.INVALID_DISPLAY;
 import static android.view.Display.STATE_OFF;
-import static android.view.Display.TYPE_EXTERNAL;
 import static android.view.KeyEvent.KEYCODE_BACK;
 import static android.view.KeyEvent.KEYCODE_HOME;
 import static android.view.KeyEvent.KEYCODE_POWER;
+import static android.view.KeyEvent.KEYCODE_STEM_CROWN;
 import static android.view.KeyEvent.KEYCODE_STEM_PRIMARY;
 import static android.view.KeyEvent.KEYCODE_STYLUS_BUTTON_TAIL;
 import static android.view.KeyEvent.KEYCODE_UNKNOWN;
@@ -91,19 +82,32 @@ import static android.view.WindowManager.TAKE_SCREENSHOT_FULLSCREEN;
 import static android.view.WindowManager.TAKE_SCREENSHOT_SELECTED_REGION;
 import static android.view.WindowManagerGlobal.ADD_OKAY;
 import static android.view.WindowManagerGlobal.ADD_PERMISSION_DENIED;
+import static android.view.WindowManagerPolicyConstants.EXTRA_FROM_BRIGHTNESS_KEY;
+import static android.view.WindowManagerPolicyConstants.PRESENCE_INTERNAL;
 import static android.view.contentprotection.flags.Flags.createAccessibilityOverlayAppOpEnabled;
 
-import static com.android.hardware.input.Flags.useEventDisplayIdForKeyWakeup;
+import static com.android.hardware.input.Flags.enableNew27q2Keycodes;
+import static com.android.hardware.input.Flags.supportPoemInputCustomization;
 import static com.android.internal.policy.IKeyguardService.SCREEN_TURNING_ON_REASON_DISPLAY_SWITCH;
 import static com.android.internal.policy.IKeyguardService.SCREEN_TURNING_ON_REASON_UNKNOWN;
-import static com.android.server.policy.Flags.wearKeyguardDrawnTimeoutOnBootConfig;
+import static com.android.internal.tracing.winscope.protos.Windowmanagerservice.WindowManagerPolicyProto.KEYGUARD_DELEGATE;
+import static com.android.internal.tracing.winscope.protos.Windowmanagerservice.WindowManagerPolicyProto.KEYGUARD_DRAW_COMPLETE;
+import static com.android.internal.tracing.winscope.protos.Windowmanagerservice.WindowManagerPolicyProto.KEYGUARD_OCCLUDED;
+import static com.android.internal.tracing.winscope.protos.Windowmanagerservice.WindowManagerPolicyProto.KEYGUARD_OCCLUDED_PENDING;
+import static com.android.internal.tracing.winscope.protos.Windowmanagerservice.WindowManagerPolicyProto.ORIENTATION;
+import static com.android.internal.tracing.winscope.protos.Windowmanagerservice.WindowManagerPolicyProto.ROTATION;
+import static com.android.internal.tracing.winscope.protos.Windowmanagerservice.WindowManagerPolicyProto.ROTATION_MODE;
+import static com.android.internal.tracing.winscope.protos.Windowmanagerservice.WindowManagerPolicyProto.SCREEN_ON_FULLY;
+import static com.android.internal.tracing.winscope.protos.Windowmanagerservice.WindowManagerPolicyProto.WINDOW_MANAGER_DRAW_COMPLETE;
 import static com.android.server.policy.Flags.brightnessDialogOverrideToast;
+import static com.android.server.policy.Flags.brightnessKeysTargetDefaultDisplay;
 import static com.android.server.policy.SingleKeyGestureEvent.ACTION_CANCEL;
 import static com.android.server.policy.SingleKeyGestureEvent.ACTION_COMPLETE;
 import static com.android.server.policy.SingleKeyGestureEvent.ACTION_START;
 import static com.android.server.policy.SingleKeyGestureEvent.SINGLE_KEY_GESTURE_TYPE_LONG_PRESS;
 import static com.android.server.policy.SingleKeyGestureEvent.SINGLE_KEY_GESTURE_TYPE_PRESS;
 import static com.android.server.policy.SingleKeyGestureEvent.SINGLE_KEY_GESTURE_TYPE_VERY_LONG_PRESS;
+import static com.android.server.policy.WindowManagerPolicy.ACTION_PASS_TO_USER;
 import static com.android.server.policy.WindowManagerPolicy.WindowManagerFuncs.CAMERA_LENS_COVERED;
 import static com.android.server.policy.WindowManagerPolicy.WindowManagerFuncs.CAMERA_LENS_COVER_ABSENT;
 import static com.android.server.policy.WindowManagerPolicy.WindowManagerFuncs.CAMERA_LENS_UNCOVERED;
@@ -113,8 +117,9 @@ import static com.android.server.policy.WindowManagerPolicy.WindowManagerFuncs.L
 import static com.android.server.policy.WindowManagerPolicy.WindowManagerFuncs.LID_CLOSED;
 import static com.android.server.policy.WindowManagerPolicy.WindowManagerFuncs.LID_OPEN;
 import static com.android.server.power.feature.flags.Flags.interactiveDozeExperience;
-import static com.android.systemui.shared.Flags.brightnessDialogOnSystemUser;
+import static com.android.systemui.shared.Flags.brightnessSystemUiDialog;
 import static com.android.window.flags.Flags.commitKeyguardOcclusionBeforeWakingUp;
+import static com.android.wm.shell.Flags.consolidateSplitKeyboardShortcutControllers;
 
 import android.accessibilityservice.AccessibilityService;
 import android.annotation.NonNull;
@@ -129,6 +134,7 @@ import android.app.ActivityTaskManager.RootTaskInfo;
 import android.app.AlarmManager;
 import android.app.AppOpsManager;
 import android.app.BroadcastOptions;
+import android.app.DreamManager;
 import android.app.IActivityManager;
 import android.app.IUiModeManager;
 import android.app.NotificationManager;
@@ -207,6 +213,8 @@ import android.service.vr.IPersistentVrStateCallbacks;
 import android.speech.RecognizerIntent;
 import android.telecom.TelecomManager;
 import android.text.TextUtils;
+import android.tracing.changelogging.TrackedField;
+import android.tracing.changelogging.TrackedType;
 import android.util.Log;
 import android.util.MathUtils;
 import android.util.MutableBoolean;
@@ -215,7 +223,6 @@ import android.util.Slog;
 import android.util.SparseArray;
 import android.util.proto.ProtoOutputStream;
 import android.view.Display;
-import android.view.DisplayInfo;
 import android.view.HapticFeedbackConstants;
 import android.view.IDisplayFoldListener;
 import android.view.InputDevice;
@@ -227,12 +234,14 @@ import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.view.WindowManagerGlobal;
 import android.view.WindowManagerPolicyConstants;
+import android.view.WindowManagerPolicyConstants.PolicyFlag;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityManager;
 import android.view.autofill.AutofillManagerInternal;
 import android.widget.Toast;
 
 import com.android.internal.R;
+import com.android.internal.annotations.GuardedBy;
 import com.android.internal.annotations.SystemServerLock;
 import com.android.internal.annotations.VisibleForTesting;
 import com.android.internal.app.AssistUtils;
@@ -242,11 +251,11 @@ import com.android.internal.logging.MetricsLogger;
 import com.android.internal.logging.nano.MetricsProto;
 import com.android.internal.os.RoSystemProperties;
 import com.android.internal.policy.IKeyguardDismissCallback;
-import com.android.internal.policy.IKeyguardService;
 import com.android.internal.policy.IShortcutService;
 import com.android.internal.policy.KeyInterceptionInfo;
 import com.android.internal.policy.PhoneWindow;
 import com.android.internal.statusbar.IStatusBarService;
+import com.android.internal.tracing.winscope.protos.Windowmanagerservice.WindowManagerServicePatchProto;
 import com.android.internal.util.NamedLock;
 import com.android.internal.util.ScreenshotHelper;
 import com.android.internal.util.expressiveos.ActionUtils;
@@ -297,6 +306,7 @@ import java.util.function.Supplier;
  * can be acquired with either the Lw and Li lock held, so has the restrictions
  * of both of those when held.
  */
+@TrackedType(entryPointProto = WindowManagerServicePatchProto.POLICY)
 public class PhoneWindowManager implements WindowManagerPolicy {
     static final String TAG = "WindowManager";
     static final boolean localLOGV = false;
@@ -318,6 +328,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
     // Settings key associated to it for dynamic update, update its valid Settings value range in
     // android.provider.settings.validators.GlobalSettingsValidators.
 
+    // must match: config_brightnessFallbackBehavior in config.xml
+    static final int BRIGHTNESS_FALLBACK_BEHAVIOR_TARGET_DEFAULT = 0;
+    static final int BRIGHTNESS_FALLBACK_BEHAVIOR_IGNORE = 1;
+
     // must match: config_shortPressOnPowerBehavior in config.xml
     // The config value can be overridden using Settings.Global.POWER_BUTTON_SHORT_PRESS
     static final int SHORT_PRESS_POWER_NOTHING = 0;
@@ -328,6 +342,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
     static final int SHORT_PRESS_POWER_CLOSE_IME_OR_GO_HOME = 5;
     static final int SHORT_PRESS_POWER_LOCK_OR_SLEEP = 6;
     static final int SHORT_PRESS_POWER_DREAM_OR_SLEEP = 7;
+    /** @deprecated Use {@link #SHORT_PRESS_POWER_DREAM_OR_SLEEP} instead. */
     static final int SHORT_PRESS_POWER_HUB_OR_DREAM_OR_SLEEP = 8;
     static final int SHORT_PRESS_POWER_DREAM_OR_AWAKE_OR_SLEEP = 9;
 
@@ -410,13 +425,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
 
     public static final String TRACE_WAIT_FOR_ALL_WINDOWS_DRAWN_METHOD = "waitForAllWindowsDrawn";
 
-    /**
-     * String extra key passed in the bundle of {@link IKeyguardService#doKeyguardTimeout(Bundle)}
-     * if the value is {@code true}, indicates to keyguard that the device should show the
-     * glanceable hub upon locking. If the hub is already visible, the device should go to sleep.
-     */
-    public static final String EXTRA_TRIGGER_HUB = "extra_trigger_hub";
-
     private static final int POWER_BUTTON_SUPPRESSION_DELAY_DEFAULT_MILLIS = 800;
 
     private static final String TORCH_STRENGTH_SETTING = "flashlight_brightness";
@@ -426,6 +434,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
     /**
      * Keyguard stuff
      */
+    @GuardedBy("mLock")
     private boolean mKeyguardDrawnOnce;
 
     /** Amount of time (in milliseconds) to wait for windows drawn before powering on. */
@@ -481,8 +490,11 @@ public class PhoneWindowManager implements WindowManagerPolicy {
     InputManagerInternal mInputManagerInternal;
     DreamManagerInternal mDreamManagerInternal;
     PowerManagerInternal mPowerManagerInternal;
+    @GuardedBy("mServiceAcquireLock")
     IStatusBarService mStatusBarService;
+    @GuardedBy("mServiceAcquireLock")
     StatusBarManagerInternal mStatusBarManagerInternal;
+    @GuardedBy("mServiceAcquireLock")
     AudioManagerInternal mAudioManagerInternal;
     SensorPrivacyManager mSensorPrivacyManager;
     DisplayManager mDisplayManager;
@@ -496,6 +508,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
     final Object mServiceAcquireLock = new Object();
     Vibrator mVibrator; // Vibrator for giving feedback of orientation changes
     AccessibilityManager mAccessibilityManager;
+    @GuardedBy("mServiceAcquireLock")
     AccessibilityManagerInternal mAccessibilityManagerInternal;
     BurnInProtectionHelper mBurnInProtectionHelper;
     private DisplayFoldController mDisplayFoldController;
@@ -526,10 +539,11 @@ public class PhoneWindowManager implements WindowManagerPolicy {
     // This is for car dock and this is updated from resource.
     private boolean mEnableCarDockHomeCapture = true;
 
+    @GuardedBy("mLock")
     boolean mBootMessageNeedsHiding;
     volatile boolean mBootAnimationDismissable;
+    @TrackedField(proto = KEYGUARD_DELEGATE)
     @VisibleForTesting KeyguardServiceDelegate mKeyguardDelegate;
-    private boolean mKeyguardBound;
 
     private Supplier<GlobalActions> mGlobalActionsFactory;
     private GlobalActions mGlobalActions;
@@ -595,12 +609,14 @@ public class PhoneWindowManager implements WindowManagerPolicy {
     int mCameraLensCoverState = CAMERA_LENS_COVER_ABSENT;
     boolean mHaveBuiltInKeyboard;
 
+    @GuardedBy("mLock")
     boolean mSystemReady;
     boolean mSystemBooted;
     HdmiControl mHdmiControl;
     IUiModeManager mUiModeManager;
     int mUiMode;
 
+    @GuardedBy("mLock")
     boolean mWakeGestureEnabledSetting;
     MyWakeGestureListener mWakeGestureListener;
 
@@ -618,6 +634,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
     int mLongPressOnBackBehavior;
     int mShortPressOnSleepBehavior;
     int mShortPressOnWindowBehavior;
+    int mBrightnessFallbackBehavior;
     boolean mStylusButtonsEnabled = true;
     boolean mKidsModeEnabled;
     boolean mHasSoftInput = false;
@@ -647,6 +664,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
 
     private boolean mHandleVolumeKeysInWM;
 
+    @TrackedField(proto = KEYGUARD_OCCLUDED_PENDING)
     private boolean mPendingKeyguardOccluded;
 
     Intent mHomeIntent;
@@ -662,10 +680,14 @@ public class PhoneWindowManager implements WindowManagerPolicy {
     private Action mThreeFingersSwipeAction;
     private Action mShakeGestureAction;
 
-    // support for activating the lock screen while the screen is on
-    private HashSet<Integer> mAllowLockscreenWhenOnDisplays = new HashSet<>();
-    int mLockScreenTimeout;
-    boolean mLockScreenTimerActive;
+    /**
+     * The set of display IDs where there is a window with
+     * {@link WindowManager.LayoutParams#FLAG_ALLOW_LOCK_WHILE_SCREEN_ON}.
+     */
+    private final HashSet<Integer> mAllowLockscreenWhenOnDisplays = new HashSet<>();
+
+    /** The timeout in milliseconds used when posting the {@link ScreenLockTimeout}. */
+    private int mLockScreenTimeoutMs;
 
     // Behavior of ENDCALL Button.  (See Settings.System.END_BUTTON_BEHAVIOR.)
     int mEndcallBehavior;
@@ -695,6 +717,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
     ComponentName mPrimaryShortPressTargetActivity;
 
     // Whether to lock the device after the next dreaming transition has finished.
+    @GuardedBy("mLock")
     private boolean mLockAfterDreamingTransitionFinished;
 
     // If true, the power button long press behavior will be invoked even if the default display is
@@ -746,8 +769,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
     private GestureLauncherService mGestureLauncherService;
     private ButtonOverridePermissionChecker mButtonOverridePermissionChecker;
 
-    private boolean mLockNowPending = false;
-
     // Timeout for showing the keyguard after the screen is on, in case no "ready" is received.
     private int mKeyguardDrawnTimeoutMs = 1000;
     // Timeout for showing the keyguard after the device is booted, in case no "ready" is received.
@@ -780,7 +801,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
 
     };
 
-    private final boolean mVisibleBackgroundUsersEnabled = isVisibleBackgroundUsersEnabled();
+    private final boolean mVisibleBackgroundUsersEnabled = isVisibleBackgroundFullUsersEnabled();
 
     private static final int MSG_DISPATCH_MEDIA_KEY_WITH_WAKE_LOCK = 3;
     private static final int MSG_DISPATCH_MEDIA_KEY_REPEAT_WITH_WAKE_LOCK = 4;
@@ -1076,8 +1097,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         if (mRingerToggleChord == VOLUME_HUSH_OFF) {
             return;
         }
-        getAudioManagerInternal();
-        mAudioManagerInternal.silenceRingerModeInternal("volume_hush");
+        AudioManagerInternal audioManager = getAudioManagerInternal();
+        audioManager.silenceRingerModeInternal("volume_hush");
         Settings.Secure.putInt(mContext.getContentResolver(), Settings.Secure.HUSH_GESTURE_USED, 1);
         mLogger.action(MetricsProto.MetricsEvent.ACTION_HUSH_GESTURE, mRingerToggleChord);
     }
@@ -1164,6 +1185,11 @@ public class PhoneWindowManager implements WindowManagerPolicy {
 
         mWindowManagerFuncs.onPowerKeyDown(interactive);
 
+        if (interactive) {
+            mPowerManager.userActivity(
+                    event.getEventTime(), PowerManager.USER_ACTIVITY_EVENT_BUTTON, 0);
+        }
+
         // Stop ringing or end call if configured to do so when power is pressed.
         TelecomManager telecomManager = getTelecommService();
         boolean hungUp = false;
@@ -1172,6 +1198,11 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                 // Pressing Power while there's a ringing incoming
                 // call should silence the ringer.
                 telecomManager.silenceRinger();
+                NotificationManager nm = getNotificationService();
+                if (nm != null && com.android.server.notification.Flags
+                        .favoritesIncomingCallLights()) {
+                    nm.silenceNotificationSound();
+                }
             } else if ((mIncallPowerBehavior
                     & Settings.Secure.INCALL_POWER_BUTTON_BEHAVIOR_HANGUP) != 0
                     && telecomManager.isInCall() && interactive) {
@@ -1195,17 +1226,17 @@ public class PhoneWindowManager implements WindowManagerPolicy {
             mResolvedLongPressOnPowerBehavior = getResolvedLongPressOnPowerBehavior();
             if (!interactive) {
                 if ((event.getFlags() & KeyEvent.FLAG_LONG_PRESS) != 0) {
-                    wakeUpFromWakeKey(event);
+                    wakeUpFromWakeKey(event, event.getDisplayId());
                 } else if (mSupportLongPressPowerWhenNonInteractive &&
                         hasLongPressOnPowerBehavior()) {
                     if (mResolvedLongPressOnPowerBehavior != LONG_PRESS_POWER_TORCH) {
-                        wakeUpFromWakeKey(event);
+                        wakeUpFromWakeKey(event, event.getDisplayId());
                     }
                 }
             }
         } else {
             // handled by another power key policy.
-            if (mSingleKeyGestureDetector.isKeyIntercepted(KEYCODE_POWER)) {
+            if (mSingleKeyGestureDetector.isKeyIntercepted(event.getKeyCode())) {
                 Slog.d(TAG, "Skip power key gesture for other policy has handled it.");
                 mSingleKeyGestureDetector.reset();
             }
@@ -1223,7 +1254,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                 // See if we deferred screen wake because long press power for torch is enabled
                 if (mResolvedLongPressOnPowerBehavior == LONG_PRESS_POWER_TORCH &&
                         (!isScreenOn() || isDozeMode())) {
-                    wakeUpFromWakeKey(event);
+                    wakeUpFromWakeKey(event, event.getDisplayId());
                 }
             }
         }
@@ -1317,46 +1348,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                     break;
                 }
                 case SHORT_PRESS_POWER_HUB_OR_DREAM_OR_SLEEP: {
-                    // With this power button behavior, the following behavior is expected from each
-                    // system space on a power button short press:
-                    // - Unlocked: go to hub if available, dream if not, screen off if neither
-                    // - Lock screen, hub, or dream: go to screen off
-                    // - Screen off: go to hub if available, dream if not, lock screen if enabled,
-                    //               unlocked if lockscreen is disabled
-                    // TODO(b/394657933): consolidate policy into SysUI
-                    final boolean hubEnabled = Settings.Secure.getIntForUser(
-                            mContext.getContentResolver(), Settings.Secure.GLANCEABLE_HUB_ENABLED,
-                            1, mCurrentUserId) == 1;
-
-                    final DreamManagerInternal dreamManagerInternal = getDreamManagerInternal();
-                    if (dreamManagerInternal == null) {
-                        break;
-                    }
-
-                    if (dreamManagerInternal.isDreaming() || isKeyguardShowing()) {
-                        // If the device is already dreaming or on keyguard, go to sleep.
-                        sleepDefaultDisplayFromPowerButton(eventTime, 0);
-                        break;
-                    }
-
-                    // Check isLockScreenDisabled to exclude NONE lock screen option, which cannot
-                    // show hub.
-                    boolean keyguardAvailable = !mLockPatternUtils.isLockScreenDisabled(
-                            mCurrentUserId);
-                    if (mUserManagerInternal.isUserUnlocked(mCurrentUserId) && hubEnabled
-                            && keyguardAvailable && dreamManagerInternal.dreamConditionActive()) {
-                        // If the hub can be launched, send a message to keyguard.
-                        Bundle options = new Bundle();
-                        options.putBoolean(EXTRA_TRIGGER_HUB, true);
-                        lockNow(options);
-                    } else {
-                        // If the hub cannot be run, attempt to dream instead.
-                        attemptToDreamOrAwakeFromShortPowerButtonPress(
-                                /* isScreenOn */ true,
-                                /* awakeWhenDream */ false,
-                                /* noDreamAction */
-                                () -> sleepDefaultDisplayFromPowerButton(eventTime, 0));
-                    }
+                    Slog.d(TAG, "Option 8 for config_shortPressOnPowerBehavior is deprecated. "
+                            + "Ignoring power press. Please use one of the other options.");
                     break;
                 }
                 case SHORT_PRESS_POWER_DREAM_OR_AWAKE_OR_SLEEP: {
@@ -1420,7 +1413,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
     private void attemptToDreamOrAwakeFromShortPowerButtonPress(
             boolean isScreenOn, boolean awakeWhenDream, Runnable noDreamAction) {
         if (mShortPressOnPowerBehavior != SHORT_PRESS_POWER_DREAM_OR_SLEEP
-                && mShortPressOnPowerBehavior != SHORT_PRESS_POWER_HUB_OR_DREAM_OR_SLEEP
                 && mShortPressOnPowerBehavior != SHORT_PRESS_POWER_DREAM_OR_AWAKE_OR_SLEEP) {
             // If the power button behavior isn't one that should be able to trigger the dream, give
             // up.
@@ -1440,7 +1432,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
 
         if (!dreamManagerInternal.canStartDreaming(isScreenOn)) {
             if (awakeWhenDream && dreamManagerInternal.isDreaming()) {
-                dreamManagerInternal.stopDream(false /*immediate*/, "short press power" /*reason*/);
+                dreamManagerInternal.stopDream(false /*immediate*/,
+                        DreamManager.DREAM_STOP_REASON_POWER_BUTTON_SHORT_PRESS);
                 return;
             }
             if (DEBUG_DREAMS) {
@@ -1460,7 +1453,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                     mLockPatternUtils.getPowerButtonInstantlyLocks(mCurrentUserId);
         }
 
-        dreamManagerInternal.requestDream();
+        dreamManagerInternal.requestDream(DreamManager.DREAM_START_REASON_POWER_BUTTON);
         if (mHasFeatureLeanback
                 && getResolvedLongPressOnPowerBehavior() == LONG_PRESS_POWER_GO_TO_SLEEP) {
             Runnable toastRunnable = () -> {
@@ -2061,10 +2054,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         if (dreamManagerInternal != null
                 && dreamManagerInternal.isDreaming()
                 && !skipDreamWakeForInteractiveDoze()) {
-            dreamManagerInternal.stopDream(false /*immediate*/, "short press on home" /*reason*/);
+            dreamManagerInternal.stopDream(false /*immediate*/,
+                    DreamManager.DREAM_STOP_REASON_HOME_BUTTON_SHORT_PRESS);
 
-            final boolean launchHomeAfterDreamStopForWear =
-                    mHasFeatureWatch && com.android.server.policy.Flags.wearKeyGestureHandling();
+            final boolean launchHomeAfterDreamStopForWear = mHasFeatureWatch;
             if (mHasFeatureLeanback || launchHomeAfterDreamStopForWear) {
                 if (localLOGV) Log.v(TAG, "TV and Wear will launch home after stopping dream");
             } else {
@@ -2687,6 +2680,9 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         mLongPressOnBackBehavior = mContext.getResources().getInteger(
                 com.android.internal.R.integer.config_longPressOnBackBehavior);
 
+        mBrightnessFallbackBehavior = mContext.getResources().getInteger(
+                com.android.internal.R.integer.config_brightnessFallbackBehavior);
+
         mLongPressOnPowerBehavior = mContext.getResources().getInteger(
                 com.android.internal.R.integer.config_longPressOnPowerBehavior);
         mLongPressOnPowerAssistantTimeoutMs = mContext.getResources().getInteger(
@@ -2753,10 +2749,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
 
         mKeyguardDrawnTimeoutMs = mContext.getResources().getInteger(
                 com.android.internal.R.integer.config_keyguardDrawnTimeout);
-        if (wearKeyguardDrawnTimeoutOnBootConfig()) {
-            mKeyguardDrawnTimeoutOnBootMs = mContext.getResources().getInteger(
-                    com.android.internal.R.integer.config_keyguardDrawnTimeoutOnBoot);
-        }
+        mKeyguardDrawnTimeoutOnBootMs = mContext.getResources().getInteger(
+                com.android.internal.R.integer.config_keyguardDrawnTimeoutOnBoot);
         mKeyguardDelegate = injector.getKeyguardServiceDelegate(new KeyguardStateCallback());
 
         // Controls rotation and the like.
@@ -3184,8 +3178,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         // planed. So, we temporarily allow Wear device to override it. Such exempt will be
         // removed as soon as Wear's keycode remapping is done.
         // TODO(b/422274999): remove this temporary override exemption when remapping is done.
-        final boolean useMigratedKeyGestureHandlingForWear =
-                mHasFeatureWatch && com.android.server.policy.Flags.wearKeyGestureHandling();
+        final boolean useMigratedKeyGestureHandlingForWear = mHasFeatureWatch;
         if (!useMigratedKeyGestureHandlingForWear) {
             mSingleKeyGestureDetector.addRule(new PowerKeyRule());
             if (hasStemPrimaryBehavior()) {
@@ -3327,7 +3320,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
             updateGestureActions();
 
             // use screen off timeout setting as the timeout for the lockscreen
-            mLockScreenTimeout = Settings.System.getIntForUser(resolver,
+            mLockScreenTimeoutMs = Settings.System.getIntForUser(resolver,
                     Settings.System.SCREEN_OFF_TIMEOUT, 0, UserHandle.USER_CURRENT);
             String imId = Settings.Secure.getStringForUser(resolver,
                     Settings.Secure.DEFAULT_INPUT_METHOD, UserHandle.USER_CURRENT);
@@ -3451,6 +3444,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         return mDreamManagerInternal;
     }
 
+    @GuardedBy("mLock")
     private void updateWakeGestureListenerLp() {
         if (shouldEnableWakeGestureLp()) {
             mWakeGestureListener.requestWakeUpTrigger();
@@ -3459,6 +3453,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         }
     }
 
+    @GuardedBy("mLock")
     private boolean shouldEnableWakeGestureLp() {
         return mWakeGestureEnabledSetting && !mDefaultDisplayPolicy.isAwake()
                 && (getLidBehavior() != LID_BEHAVIOR_SLEEP
@@ -3793,6 +3788,9 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                     }
                 }
                 break;
+            case KeyEvent.KEYCODE_STEM_CROWN:
+                // Send to app if permitted.
+                return !prepareToSendSystemKeyToApplication(focusedToken, event);
             case KeyEvent.KEYCODE_STEM_PRIMARY:
                 if (prepareToSendSystemKeyToApplication(focusedToken, event)) {
                     // Send to app.
@@ -3810,6 +3808,28 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         return false;
     }
 
+    private void launchHelpApp(int displayId) {
+        String helpPackage = mContext.getResources().getString(
+                com.android.internal.R.string.config_defaultHelpPackage);
+        Intent intent = null;
+        if (!android.text.TextUtils.isEmpty(helpPackage)) {
+            Intent launcherIntent = new Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_LAUNCHER)
+                    .setPackage(helpPackage);
+            ResolveInfo resolveInfo = mPackageManager.resolveActivityAsUser(
+                    launcherIntent, /* flags= */ 0, mCurrentUserId);
+            if (resolveInfo != null) {
+                intent = launcherIntent;
+                intent.setClassName(resolveInfo.activityInfo.packageName,
+                        resolveInfo.activityInfo.name);
+            }
+        }
+        if (intent != null) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivityAsUser(intent, UserHandle.of(mCurrentUserId), displayId);
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private void initKeyGestures() {
         List<Integer> supportedGestures = new ArrayList<>(List.of(
@@ -3822,8 +3842,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                 KeyGestureEvent.KEY_GESTURE_TYPE_TRIGGER_BUG_REPORT,
                 KeyGestureEvent.KEY_GESTURE_TYPE_MULTI_WINDOW_NAVIGATION,
                 KeyGestureEvent.KEY_GESTURE_TYPE_DESKTOP_MODE,
-                KeyGestureEvent.KEY_GESTURE_TYPE_SPLIT_SCREEN_NAVIGATION_LEFT,
-                KeyGestureEvent.KEY_GESTURE_TYPE_SPLIT_SCREEN_NAVIGATION_RIGHT,
                 KeyGestureEvent.KEY_GESTURE_TYPE_OPEN_SHORTCUT_HELPER,
                 KeyGestureEvent.KEY_GESTURE_TYPE_BRIGHTNESS_UP,
                 KeyGestureEvent.KEY_GESTURE_TYPE_BRIGHTNESS_DOWN,
@@ -3843,6 +3861,19 @@ public class PhoneWindowManager implements WindowManagerPolicy {
             supportedGestures.add(KeyGestureEvent.KEY_GESTURE_TYPE_RECENT_APPS);
             supportedGestures.add(KeyGestureEvent.KEY_GESTURE_TYPE_RECENT_APPS_SWITCHER);
         }
+
+        if (!consolidateSplitKeyboardShortcutControllers()) {
+            supportedGestures.add(KeyGestureEvent.KEY_GESTURE_TYPE_SPLIT_SCREEN_NAVIGATION_LEFT);
+            supportedGestures.add(KeyGestureEvent.KEY_GESTURE_TYPE_SPLIT_SCREEN_NAVIGATION_RIGHT);
+        }
+
+        if (com.android.hardware.input.Flags.metaQuestionsShortcut()) {
+            supportedGestures.add(KeyGestureEvent.KEY_GESTURE_TYPE_LAUNCH_HELP);
+        }
+
+        if (supportPoemInputCustomization()) {
+            supportedGestures.add(KeyGestureEvent.KEY_GESTURE_TYPE_LAUNCH_VOICE_ASSISTANT_POEM);
+        }
         mInputManager.registerKeyGestureEventHandler(supportedGestures,
                 PhoneWindowManager.this::handleKeyGestureEvent);
     }
@@ -3859,7 +3890,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         boolean keyguardOn = keyguardOn();
         boolean canLaunchApp = isUserSetupComplete() && !keyguardOn;
         boolean isPowerKeyPressed = Arrays.stream(event.getKeycodes()).anyMatch(
-                (keycode) -> keycode == KeyEvent.KEYCODE_POWER);
+                (keycode) -> keycode == KeyEvent.KEYCODE_POWER
+                        || keycode == KeyEvent.KEYCODE_STEM_CROWN);
         if (complete && isPowerKeyPressed) {
             mPowerKeyHandled = true;
         }
@@ -3892,6 +3924,13 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                                     : AssistUtils.INVOCATION_TYPE_UNKNOWN);
                 }
                 break;
+            // TODO(b/544612930): Unify this with KEY_GESTURE_TYPE_LAUNCH_VOICE_ASSISTANT.
+            case KeyGestureEvent.KEY_GESTURE_TYPE_LAUNCH_VOICE_ASSISTANT_POEM:
+                if (supportPoemInputCustomization() && complete && canLaunchApp) {
+                    launchAssistAction(null, deviceId, event.getDisplayId(),
+                            mInjector.getUptimeMillis(), AssistUtils.INVOCATION_TYPE_VOICE);
+                }
+                break;
             case KeyGestureEvent.KEY_GESTURE_TYPE_HOME:
                 if (complete) {
                     // Post to main thread to avoid blocking input pipeline.
@@ -3901,6 +3940,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
             case KeyGestureEvent.KEY_GESTURE_TYPE_LAUNCH_SYSTEM_SETTINGS:
                 if (complete && canLaunchApp) {
                     showSystemSettings(displayId);
+                }
+                break;
+            case KeyGestureEvent.KEY_GESTURE_TYPE_LAUNCH_HELP:
+                if (com.android.hardware.input.Flags.metaQuestionsShortcut()
+                        && complete && canLaunchApp) {
+                    mHandler.post(() -> launchHelpApp(displayId));
                 }
                 break;
             case KeyGestureEvent.KEY_GESTURE_TYPE_LOCK_SCREEN:
@@ -4039,9 +4084,15 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                 break;
             case KeyGestureEvent.KEY_GESTURE_TYPE_LAUNCH_APPLICATION:
                 AppLaunchData data = event.getAppLaunchData();
-                if (complete && canLaunchApp && data != null) {
-                    startActivityAsUser(mModifierShortcutManager.getIntentFromAppLaunchData(data),
-                            UserHandle.of(mCurrentUserId), displayId);
+                if (complete && isUserSetupComplete() && data != null) {
+                    Intent intent = mModifierShortcutManager.getIntentFromAppLaunchData(data);
+                    if (intent != null) {
+                        if (!keyguardOn) {
+                            startActivityAsUser(intent, UserHandle.of(mCurrentUserId), displayId);
+                        } else {
+                            mKeyguardDelegate.dismissKeyguardToLaunch(intent);
+                        }
+                    }
                 }
                 break;
             case KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_DO_NOT_DISTURB:
@@ -4069,8 +4120,47 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                 .show();
     }
 
+    private void showConnectedDisplayUnsupportedToast() {
+        Toast.makeText(
+                mContext,
+                UiThread.get().getLooper(),
+                mContext.getString(R.string.brightness_unsupported_for_connected_display),
+                Toast.LENGTH_SHORT)
+                .show();
+    }
+
     private void changeDisplayBrightnessValue(int displayId, int direction) {
         int screenDisplayId = displayId < 0 ? DEFAULT_DISPLAY : displayId;
+
+        if (brightnessKeysTargetDefaultDisplay()) {
+            final Display display = mDisplayManager.getDisplay(screenDisplayId);
+            if (display == null || !display.isInternal()) {
+                if (mBrightnessFallbackBehavior == BRIGHTNESS_FALLBACK_BEHAVIOR_IGNORE) {
+                    if (DEBUG_INPUT) {
+                        Slog.d(TAG, "Ignoring brightness change on external display "
+                                + "due to config_brightnessFallbackBehavior");
+                    }
+                    showConnectedDisplayUnsupportedToast();
+                    return;
+                }
+
+                if (DEBUG_INPUT) {
+                    Slog.d(TAG, "Display is not internal, "
+                            + "attempting to change default display brightness instead");
+                }
+
+                screenDisplayId = DEFAULT_DISPLAY;
+                final Display defaultDisplay = mDisplayManager.getDisplay(DEFAULT_DISPLAY);
+                if (defaultDisplay == null || !defaultDisplay.isInternal()) {
+                    if (DEBUG_INPUT) {
+                        Slog.d(TAG, "Ignoring brightness change "
+                                + "because the default display isn't an internal display");
+                    }
+                    showConnectedDisplayUnsupportedToast();
+                    return;
+                }
+            }
+        }
 
         float minLinearBrightness = mPowerManager.getBrightnessConstraint(
                 screenDisplayId, PowerManager.BRIGHTNESS_CONSTRAINT_TYPE_MINIMUM);
@@ -4085,27 +4175,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                 adjustedGammaBrightness);
         adjustedLinearBrightness = MathUtils.constrain(adjustedLinearBrightness,
                 minLinearBrightness, maxLinearBrightness);
+        // TODO(b/505519964): setTemporaryBrightness ensures brightness changes quickly, but
+        // this is not an ideal long term solution.
+        mDisplayManager.setTemporaryBrightness(screenDisplayId, adjustedLinearBrightness);
         mDisplayManager.setBrightness(screenDisplayId, adjustedLinearBrightness);
-
-        // When brightnessDialogOnSystemUser() is true, the dialog should launch in system user.
-        if (brightnessDialogOnSystemUser()) {
-            launchBrightnessDialogOnUser0();
-        } else {
-            launchBrightnessDialog();
-        }
-    }
-
-    private void launchBrightnessDialog() {
-        Intent intent = new Intent(Intent.ACTION_SHOW_BRIGHTNESS_DIALOG);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION
-                | Intent.FLAG_ACTIVITY_NO_USER_ACTION);
-
-        intent.putExtra(EXTRA_FROM_BRIGHTNESS_KEY, true);
-
-        startActivityAsUser(
-                intent,
-                UserHandle.CURRENT_OR_SELF
-        );
+        // The dialog should launch in system user.
+        launchBrightnessDialogOnUser0();
     }
 
     /**
@@ -4113,6 +4188,13 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      * Ensures we launch on user 0 so the dialog can receive updates from system ui
      */
     private void launchBrightnessDialogOnUser0() {
+        if (brightnessSystemUiDialog()) {
+            Intent intent = new Intent(Intent.ACTION_SHOW_BRIGHTNESS_DIALOG);
+            intent.addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY);
+            intent.putExtra(EXTRA_FROM_BRIGHTNESS_KEY, true);
+            mContext.sendBroadcastAsUser(intent, UserHandle.SYSTEM);
+            return;
+        }
         ActivityOptions options =
                 ActivityOptions.makeCustomAnimation(
                         mContext,
@@ -4278,6 +4360,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
             sendSystemKeyToStatusBarAsync(event);
             return true;
         }
+
+        if (keyCode == KEYCODE_STEM_CROWN) {
+            handleUnhandledSystemKey(event);
+            return true;
+        }
+
         return false;
     }
 
@@ -4761,18 +4849,37 @@ public class PhoneWindowManager implements WindowManagerPolicy {
     // TODO(b/117479243): handle it in InputPolicy
     /** {@inheritDoc} */
     @Override
-    public int interceptKeyBeforeQueueing(KeyEvent event, int policyFlags) {
+    public int interceptKeyBeforeQueueing(KeyEvent event, @PolicyFlag int policyFlags) {
+        // Alternate STEM_CROWN to power key when 27Q2 keycodes flag is disabled.
+        if (event.getKeyCode() == KEYCODE_STEM_CROWN && !enableNew27q2Keycodes()) {
+            event = KeyEvent.obtain(
+                    event.getDownTime(), event.getEventTime(),
+                    event.getAction(), KeyEvent.KEYCODE_POWER,
+                    event.getRepeatCount(), event.getMetaState(),
+                    event.getDeviceId(), event.getScanCode(),
+                    event.getFlags(), event.getSource(), event.getDisplayId(), null);
+        }
+
         final int keyCode = event.getKeyCode();
         final boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
-        boolean isWakeKey = (policyFlags & WindowManagerPolicy.FLAG_WAKE) != 0
+        boolean isWakeKey = (policyFlags & WindowManagerPolicyConstants.FLAG_WAKE) != 0
                 || event.isWakeKey();
-        boolean isKeyGestureTriggered = (policyFlags & FLAG_KEY_GESTURE_TRIGGERED) != 0;
+        boolean isKeyGestureTriggered =
+                (policyFlags & WindowManagerPolicyConstants.FLAG_KEY_GESTURE_TRIGGERED) != 0;
+        // Events with unknown target display should fallback to the top focused display, except
+        // power keys. Power keys are handled later in the stack.
+        final int eventDisplayId = event.getDisplayId();
+        final boolean isPowerKeyCode = keyCode == KeyEvent.KEYCODE_POWER
+                    || keyCode == KeyEvent.KEYCODE_SLEEP || keyCode == KeyEvent.KEYCODE_WAKEUP
+                    || keyCode == KeyEvent.KEYCODE_STEM_CROWN;
+        final int targetDisplayId = isPowerKeyCode || eventDisplayId != INVALID_DISPLAY
+                ? eventDisplayId : mTopFocusedDisplayId;
 
         // There are key events that perform the operation as the current user,
         // and these should be ignored for visible background users.
         if (mVisibleBackgroundUsersEnabled
                 && !KeyEvent.isVisibleBackgroundUserAllowedKey(keyCode)
-                && !isKeyEventForCurrentUser(event.getDisplayId(), keyCode, null)) {
+                && !isKeyEventForCurrentUser(targetDisplayId, keyCode, null)) {
             return 0;
         }
 
@@ -4784,11 +4891,11 @@ public class PhoneWindowManager implements WindowManagerPolicy {
             boolean shouldTurnOnTv = false;
             if (down && (keyCode == KeyEvent.KEYCODE_POWER
                     || keyCode == KeyEvent.KEYCODE_TV_POWER)) {
-                wakeUpFromWakeKey(event);
+                wakeUpFromWakeKey(event, targetDisplayId);
                 shouldTurnOnTv = true;
             } else if (down && (isWakeKey || keyCode == KeyEvent.KEYCODE_WAKEUP)
                     && isWakeKeyWhenScreenOff(keyCode)) {
-                wakeUpFromWakeKey(event);
+                wakeUpFromWakeKey(event, targetDisplayId);
                 shouldTurnOnTv = true;
             }
             if (shouldTurnOnTv) {
@@ -4800,7 +4907,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
             return 0;
         }
 
-        final boolean interactive = (policyFlags & FLAG_INTERACTIVE) != 0;
+        final boolean interactive =
+                (policyFlags & WindowManagerPolicyConstants.FLAG_INTERACTIVE) != 0;
 
         // Pre-basic policy based on interactive and pocket lock state.
         if (mIsDeviceInPocket && (!interactive || mPocketLockShowing)) {
@@ -4820,9 +4928,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         }
 
         final boolean canceled = event.isCanceled();
-        final int displayId = event.getDisplayId();
-        final boolean isInjected = (policyFlags & WindowManagerPolicy.FLAG_INJECTED) != 0;
-
+        final boolean isInjected = (policyFlags & WindowManagerPolicyConstants.FLAG_INJECTED) != 0;
         if (DEBUG_INPUT) {
             // If screen is off then we treat the case where the keyguard is open but hidden
             // the same as if it were open and in front.
@@ -4842,17 +4948,17 @@ public class PhoneWindowManager implements WindowManagerPolicy {
             // key to the application.
             result = ACTION_PASS_TO_USER;
             isWakeKey = false;
-
             if (interactive) {
                 // If the screen is awake, but the button pressed was the one that woke the device
-                // then don't pass it to the application
+                // then don't pass it to the application.
                 if (keyCode == mPendingWakeKey && !down) {
                     result = 0;
                 }
                 // Reset the pending key
                 mPendingWakeKey = PENDING_KEY_NULL;
             }
-        } else if (shouldDispatchInputWhenNonInteractive(displayId, keyCode)) {
+        }
+        else if (shouldDispatchInputWhenNonInteractive(targetDisplayId, keyCode)) {
             // If we're currently dozing with the screen on and the keyguard showing, pass the key
             // to the application but preserve its wake key status to make sure we still move
             // from dozing to fully interactive if we would normally go from off to fully
@@ -4887,7 +4993,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
             }
 
             if (isWakeKey) {
-                wakeUpFromWakeKey(event);
+                wakeUpFromWakeKey(event, targetDisplayId);
             }
             return result;
         }
@@ -4910,8 +5016,9 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         final int defaultDisplayState = mDefaultDisplay.getState();
         final boolean isDefaultDisplayAwake = mDefaultDisplayPolicy.isAwake();
         final boolean interactiveAndAwake = interactive && isDefaultDisplayAwake;
+
         if (isKeyGestureTriggered) {
-            // If key gesture is triggered outside policy, reset gesture handlers here
+            // If key gesture is triggered outside policy, reset gesture handlers here.
             mSingleKeyGestureDetector.reset();
         } else {
             if ((event.getFlags() & KeyEvent.FLAG_FALLBACK) == 0) {
@@ -4923,7 +5030,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         // virtual key such as a navigation bar button, only vibrate if flag is enabled.
         final boolean isNavBarVirtKey = ((event.getFlags() & KeyEvent.FLAG_VIRTUAL_HARD_KEY) != 0);
         boolean useHapticFeedback = down
-                && (policyFlags & WindowManagerPolicy.FLAG_VIRTUAL) != 0
+                && (policyFlags & WindowManagerPolicyConstants.FLAG_VIRTUAL) != 0
                 && (!isNavBarVirtKey || mNavBarVirtualKeyHapticFeedbackEnabled)
                 && event.getRepeatCount() == 0;
 
@@ -4957,7 +5064,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                     mBackKeyHandled = false;
                 } else {
                     if (!hasLongPressOnBackBehavior()) {
-                        mBackKeyHandled |= backKeyPress(event.getDisplayId());
+                        mBackKeyHandled |= backKeyPress(targetDisplayId);
                     }
                     // Don't pass back press to app if we've already handled it via long press
                     if (mBackKeyHandled) {
@@ -5306,6 +5413,38 @@ public class PhoneWindowManager implements WindowManagerPolicy {
             case KeyEvent.KEYCODE_MACRO_4:
                 result &= ~ACTION_PASS_TO_USER;
                 break;
+
+            case KEYCODE_STEM_CROWN: {
+                notifyKeyGestureCompletedOnActionUp(event,
+                        KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_POWER);
+
+                // The wear crown key mirrors the behavior of KEYCODE_POWER except that it's
+                // allowed to pass to apps when enable_new_27q2_keycodes is enabled.
+                isWakeKey = false; // wake-up will be handled separately
+
+                if (down) {
+                    interceptPowerKeyDown(event, interactiveAndAwake, isKeyGestureTriggered);
+                }
+
+                boolean handled = mPowerKeyHandled;
+
+                if (!down) {
+                    interceptPowerKeyUp(event, canceled);
+                }
+
+                // prevent power key from forwarding to apps for both down and up events.
+                if (handled) {
+                    result &= ~ACTION_PASS_TO_USER;
+                    break;
+                }
+
+                if (down && event.getRepeatCount() == 0 && (result & ACTION_PASS_TO_USER) == 0) {
+                    // We've decided not to pass key to user at queueing stage. Make the gesture
+                    // executable.
+                    setDeferredKeyActionsExecutableAsync(keyCode, event.getDownTime());
+                }
+                break;
+            }
         }
 
         if (useHapticFeedback) {
@@ -5313,30 +5452,32 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         }
 
         if (isWakeKey) {
-            wakeUpFromWakeKey(event);
+            wakeUpFromWakeKey(event, targetDisplayId);
         }
 
         // If the key event is targeted to a specific display, then the user is interacting with
         // that display. Therefore, try to give focus to the display that the user is interacting
         // with.
-        if ((result & ACTION_PASS_TO_USER) != 0 && displayId != INVALID_DISPLAY
-                && displayId != mTopFocusedDisplayId) {
+        if ((result & ACTION_PASS_TO_USER) != 0 && eventDisplayId != INVALID_DISPLAY
+                && eventDisplayId != mTopFocusedDisplayId) {
             // An event is targeting a non-focused display. Move the display to top so that
             // it can become the focused display to interact with the user.
             // This should be done asynchronously, once the focus logic is fully moved to input
             // from windowmanager. Currently, we need to ensure the setInputWindows completes,
             // which would force the focus event to be queued before the current key event.
             // TODO(b/70668286): post call to 'moveDisplayToTop' to mHandler instead
-            Log.i(TAG, "Attempting to move non-focused display " + displayId + " to top "
+            Log.i(TAG, "Attempting to move non-focused display " + eventDisplayId + " to top "
                     + "because a key is targeting it");
-            mWindowManagerFuncs.moveDisplayToTopIfAllowed(displayId);
+            mWindowManagerFuncs.moveDisplayToTopIfAllowed(eventDisplayId);
         }
 
         return result;
     }
 
     private void handleKeyGesture(KeyEvent event, boolean interactive, int defaultDisplayState) {
-        if (event.getKeyCode() == KEYCODE_POWER && event.getAction() == KeyEvent.ACTION_DOWN) {
+        final int keyCode = event.getKeyCode();
+        if ((keyCode == KEYCODE_POWER || keyCode == KEYCODE_STEM_CROWN)
+                && event.getAction() == KeyEvent.ACTION_DOWN) {
             mPowerKeyHandled = handleCameraGesture(event, interactive);
             if (mPowerKeyHandled) {
                 // handled by camera gesture.
@@ -5467,8 +5608,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
     /** {@inheritDoc} */
     @Override
     public int interceptMotionBeforeQueueingNonInteractive(int displayId, int source, int action,
-            long whenNanos, int policyFlags) {
-        if ((policyFlags & FLAG_WAKE) != 0) {
+            long whenNanos, @PolicyFlag int policyFlags) {
+        if ((policyFlags & WindowManagerPolicyConstants.FLAG_WAKE) != 0) {
             if (mWindowWakeUpPolicy.wakeUpFromMotion(displayId, whenNanos / 1000000, source,
                     action == MotionEvent.ACTION_DOWN, mDeviceGoingToSleep)) {
                 // Woke up. Pass motion events to user.
@@ -5492,16 +5633,17 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                 : mDisplayManager.getDisplay(displayId);
         final boolean displayOff = (display == null
                 || display.getState() == STATE_OFF);
-
         if (displayOff) {
             return false;
         }
-
+        // Send events to non-default displays in an extended display setup if they are on.
+        if (!isDefaultDisplay && !displayOff) {
+            return true;
+        }
         // Send events to keyguard while the screen is on and it's showing.
         if (isKeyguardShowingAndNotOccluded()) {
             return true;
         }
-
         // TODO(b/123372519): Refine when dream can support multi display.
         if (isDefaultDisplay) {
             // Send events to a dozing dream since the dream is in control of the state of the
@@ -5516,7 +5658,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                 Slog.e(TAG, "RemoteException when checking if dreaming", e);
             }
         }
-
         // Otherwise, consume events since the user can't see what is being
         // interacted with.
         return false;
@@ -5709,9 +5850,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
     // Both the default and default adjacent groups should be non interactive
     private boolean isReadyToSignalSleep(
             int displayGroupId, boolean anyDefaultOrAdjacentGroupInteractive) {
-        if (!com.android.server.display.feature.flags.Flags.separateTimeouts()) {
-            return displayGroupId == Display.DEFAULT_DISPLAY_GROUP;
-        }
 
         // We only care about default and default-adjacent groups
         if (displayGroupId != Display.DEFAULT_DISPLAY_GROUP
@@ -5723,18 +5861,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
     }
 
     private boolean shouldFinishSleeping(int displayGroupId) {
-        if (!com.android.server.display.feature.flags.Flags.separateTimeouts()) {
-            return displayGroupId == Display.DEFAULT_DISPLAY_GROUP;
-        }
-
         return mPendingSleepingGroup == displayGroupId;
     }
 
     private boolean shouldFinishWakingUp(int displayGroupId) {
-        if (!com.android.server.display.feature.flags.Flags.separateTimeouts()) {
-            return displayGroupId == Display.DEFAULT_DISPLAY_GROUP;
-        }
-
         return mPendingWakeupGroup == displayGroupId;
     }
 
@@ -5759,10 +5889,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
     // Either of the default or default adjacent groups should be interactive
     private boolean isReadyToSignalWakeup(
             int displayGroupId, boolean anyDefaultOrAdjacentGroupInteractive) {
-        if (!com.android.server.display.feature.flags.Flags.separateTimeouts()) {
-            return displayGroupId == Display.DEFAULT_DISPLAY_GROUP;
-        }
-
         // We only care about default and default-adjacent groups
         if (displayGroupId != Display.DEFAULT_DISPLAY_GROUP
                 && !mPowerManagerInternal.isDefaultGroupAdjacent(displayGroupId)) {
@@ -5814,7 +5940,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                             WindowManagerPolicyConstants.translateSleepReasonToOffReason(
                                     pmSleepReason)) + ")");
         }
-        MetricsLogger.histogram(mContext, "screen_timeout", mLockScreenTimeout / 1000);
+        MetricsLogger.histogram(mContext, "screen_timeout", mLockScreenTimeoutMs / 1000);
 
         mRequestedOrSleepingDefaultDisplay = false;
         mIsGoingToSleep = false;
@@ -5826,7 +5952,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         // the wake lock and let the system suspend once this function returns.
         synchronized (mLock) {
             updateWakeGestureListenerLp();
-            updateLockScreenTimeout();
+            updateScreenLockTimeout();
         }
         mDefaultDisplayRotation.updateOrientationListener();
 
@@ -5868,7 +5994,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         // may happen in a future call to goToSleep.
         synchronized (mLock) {
             updateWakeGestureListenerLp();
-            updateLockScreenTimeout();
+            updateScreenLockTimeout();
         }
         mDefaultDisplayRotation.updateOrientationListener();
 
@@ -5919,13 +6045,13 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         return sleepDurationRealtime > mWakeUpToLastStateTimeout;
     }
 
-    private void wakeUpFromWakeKey(KeyEvent event) {
+    private void wakeUpFromWakeKey(KeyEvent event, int targetDisplayId) {
         if (!isKeyEventForCurrentUser(
-                event.getDisplayId(), event.getKeyCode(), "wakeUpFromWakeKey")) {
+                targetDisplayId, event.getKeyCode(), "wakeUpFromWakeKey")) {
             return;
         }
         wakeUpFromWakeKey(
-                event.getDisplayId(),
+                targetDisplayId,
                 event.getEventTime(),
                 event.getKeyCode(),
                 event.getAction() == KeyEvent.ACTION_DOWN,
@@ -5933,11 +6059,11 @@ public class PhoneWindowManager implements WindowManagerPolicy {
     }
 
     private void wakeUpFromWakeKey(
-            int eventDisplayId, long eventTime, int keyCode, boolean isDown, int keyEventFlags) {
-        final int displayId = useEventDisplayIdForKeyWakeup() ? eventDisplayId : DEFAULT_DISPLAY;
+            int displayId, long eventTime, int keyCode, boolean isDown, int keyEventFlags) {
         if (mWindowWakeUpPolicy.wakeUpFromKey(
                 displayId, eventTime, keyCode, isDown, keyEventFlags)) {
-            final boolean keyCanLaunchHome = keyCode == KEYCODE_HOME || keyCode == KEYCODE_POWER;
+            final boolean keyCanLaunchHome = keyCode == KEYCODE_HOME || keyCode == KEYCODE_POWER
+                    || keyCode == KEYCODE_STEM_CROWN;
             // Start HOME with "reason" extra if sleeping for more than mWakeUpToLastStateTimeout
             if (shouldWakeUpWithHomeIntent() &&  keyCanLaunchHome) {
                 startDockOrHome(
@@ -6355,12 +6481,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
     }
 
     private void bindKeyguard() {
-        synchronized (mLock) {
-            if (mKeyguardBound) {
-                return;
-            }
-            mKeyguardBound = true;
-        }
         mKeyguardDelegate.bindService(mContext, mHandler);
     }
 
@@ -6555,49 +6675,112 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         if (displayGroupId == DEFAULT_DISPLAY && event == PowerManager.USER_ACTIVITY_EVENT_TOUCH) {
             mDefaultDisplayPolicy.onUserActivityEventTouch();
         }
-        synchronized (mScreenLockTimeout) {
-            if (mLockScreenTimerActive) {
-                // reset the timer
-                mHandler.removeCallbacks(mScreenLockTimeout);
-                mHandler.postDelayed(mScreenLockTimeout, mLockScreenTimeout);
-            }
-        }
+        mScreenLockTimeout.resetInactivityTimeout();
     }
 
-    class ScreenLockTimeout implements Runnable {
-        Bundle options;
+    /**
+     * Runnable for locking the screen. This handles both inactivity timeouts after
+     * {@link #userActivity} and immediate lock requests from {@link #lockNow}.
+     */
+    private final class ScreenLockTimeout implements Runnable {
+
+        /** Whether the runnable is posted for {@link #lockNow}. */
+        @GuardedBy("this")
+        private boolean mLockNowPosted;
+
+        /** Whether the runnable is posted for the inactivity timeout. */
+        @GuardedBy("this")
+        private boolean mInactivityTimeoutPosted;
+
+        /** Extra options for locking the screen. */
+        @GuardedBy("this")
+        @Nullable
+        private Bundle mOptions;
 
         @Override
         public void run() {
-            synchronized (this) {
-                if (localLOGV) Log.v(TAG, "mScreenLockTimeout activating keyguard");
-                mKeyguardDelegate.doKeyguardTimeout(options);
-                mLockScreenTimerActive = false;
-                mLockNowPending = false;
-                options = null;
+            synchronized (ScreenLockTimeout.this) {
+                if (localLOGV) Log.v(TAG, "ScreenLockTimeout activating keyguard");
+                mKeyguardDelegate.doKeyguardTimeout(mOptions);
+                mLockNowPosted = false;
+                mInactivityTimeoutPosted = false;
+                mOptions = null;
             }
         }
 
-        public void setLockOptions(Bundle options) {
-            this.options = options;
+        /**
+         * Requests locking the screen immediately, by posting the runnable without a delay.
+         *
+         * @param options extra options for locking the screen.
+         */
+        void lockNow(@Nullable Bundle options) {
+            synchronized (ScreenLockTimeout.this) {
+                mHandler.removeCallbacks(this);
+                if (options != null) {
+                    // In case multiple calls are made to lockNow, we don't wipe out the options
+                    // until the runnable actually executes.
+                    mOptions = options;
+                }
+                mHandler.post(this);
+                mInactivityTimeoutPosted = false;
+                mLockNowPosted = true;
+            }
+        }
+
+        /**
+         * Updates the inactivity timeout, either posting the runnable with a delay, or clearing it.
+         *
+         * @param shouldPost whether the runnable should be posted or cleared.
+         */
+        void updateInactivityTimeout(boolean shouldPost) {
+            synchronized (ScreenLockTimeout.this) {
+                if (mLockNowPosted) {
+                    Log.w(TAG, "lockNow posted, ignore updating ScreenLockTimeout");
+                    return;
+                }
+                if (mInactivityTimeoutPosted != shouldPost) {
+                    if (shouldPost) {
+                        if (localLOGV) Log.v(TAG, "posting ScreenLockTimeout");
+                        mHandler.removeCallbacks(this);
+                        mHandler.postDelayed(this, mLockScreenTimeoutMs);
+                    } else {
+                        if (localLOGV) Log.v(TAG, "clearing ScreenLockTimeout");
+                        mHandler.removeCallbacks(this);
+                    }
+                    mInactivityTimeoutPosted = shouldPost;
+                }
+            }
+        }
+
+        /**
+         * Resets the inactivity timeout by posting it with a delay again, if it is currently
+         * pending.
+         */
+        void resetInactivityTimeout() {
+            synchronized (ScreenLockTimeout.this) {
+                if (mInactivityTimeoutPosted) {
+                    mHandler.removeCallbacks(this);
+                    mHandler.postDelayed(this, mLockScreenTimeoutMs);
+                }
+            }
+        }
+
+        void dump(@NonNull PrintWriter pw) {
+            synchronized (ScreenLockTimeout.this) {
+                pw.print(" mLockNowPosted=");
+                pw.print(mLockNowPosted);
+                pw.print(" mInactivityTimeoutPosted=");
+                pw.println(mInactivityTimeoutPosted);
+            }
         }
     }
 
-    final ScreenLockTimeout mScreenLockTimeout = new ScreenLockTimeout();
+    private final ScreenLockTimeout mScreenLockTimeout = new ScreenLockTimeout();
 
     @Override
     public void lockNow(Bundle options) {
         mContext.enforceCallingOrSelfPermission(android.Manifest.permission.DEVICE_POWER, null);
-        mHandler.removeCallbacks(mScreenLockTimeout);
-        if (options != null) {
-            // In case multiple calls are made to lockNow, we don't wipe out the options
-            // until the runnable actually executes.
-            mScreenLockTimeout.setLockOptions(options);
-        }
-        mHandler.post(mScreenLockTimeout);
-        synchronized (mScreenLockTimeout) {
-            mLockNowPending = true;
-        }
+        mScreenLockTimeout.lockNow(options);
     }
 
     // TODO (b/113840485): Move this logic to DisplayPolicy when lockscreen supports multi-display.
@@ -6614,30 +6797,18 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         } else {
             mAllowLockscreenWhenOnDisplays.remove(displayId);
         }
-        updateLockScreenTimeout();
+        updateScreenLockTimeout();
     }
 
-    private void updateLockScreenTimeout() {
-        synchronized (mScreenLockTimeout) {
-            if (mLockNowPending) {
-                Log.w(TAG, "lockNow pending, ignore updating lockscreen timeout");
-                return;
-            }
-            final boolean enable = !mAllowLockscreenWhenOnDisplays.isEmpty()
-                    && mDefaultDisplayPolicy.isAwake()
-                    && mKeyguardDelegate.isSecure(mCurrentUserId);
-            if (mLockScreenTimerActive != enable) {
-                if (enable) {
-                    if (localLOGV) Log.v(TAG, "setting lockscreen timer");
-                    mHandler.removeCallbacks(mScreenLockTimeout); // remove any pending requests
-                    mHandler.postDelayed(mScreenLockTimeout, mLockScreenTimeout);
-                } else {
-                    if (localLOGV) Log.v(TAG, "clearing lockscreen timer");
-                    mHandler.removeCallbacks(mScreenLockTimeout);
-                }
-                mLockScreenTimerActive = enable;
-            }
-        }
+    /**
+     * Updates the {@link ScreenLockTimeout}, either posting it or clearing it based on the current
+     * device state.
+     */
+    private void updateScreenLockTimeout() {
+        final boolean shouldPost = !mAllowLockscreenWhenOnDisplays.isEmpty()
+                && mDefaultDisplayPolicy.isAwake()
+                && mKeyguardDelegate.isSecure(mCurrentUserId);
+        mScreenLockTimeout.updateInactivityTimeout(shouldPost);
     }
 
     /** {@inheritDoc} */
@@ -6780,7 +6951,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         if (dock != null) {
             try {
                 if (fromHomeKey) {
-                    dock.putExtra(WindowManagerPolicy.EXTRA_FROM_HOME_KEY, fromHomeKey);
+                    dock.putExtra(WindowManagerPolicyConstants.EXTRA_FROM_HOME_KEY, fromHomeKey);
                 }
                 startActivityAsUser(dock, UserHandle.CURRENT, displayId);
                 return;
@@ -6792,9 +6963,9 @@ public class PhoneWindowManager implements WindowManagerPolicy {
             Log.d(TAG, "startDockOrHome: startReason= " + startReason);
         }
 
-        DisplayInfo displayInfo = mDisplayManagerInternal.getDisplayInfo(displayId);
-        boolean isDisplayExternal = displayInfo != null && displayInfo.type == TYPE_EXTERNAL;
-        if (isDisplayExternal) {
+        if (mContext.getResources().getBoolean(R.bool.config_homeGestureOnlyOnPrimaryHome)
+                && !mWindowManagerInternal.shouldPlacePrimaryHomeOnDisplay(displayId)) {
+            Slog.i(TAG, "Not going home because this is not allowed on display=" + displayId);
             // TODO(b/441952247): Clean up using home gesture handling in WM Core
             mInputManagerInternal.handleKeyGestureInKeyGestureController(
                     new KeyGestureEvent.Builder()
@@ -6920,7 +7091,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
 
     @Override
     public void setSwitchingUser(boolean switching) {
-        mKeyguardDelegate.setSwitchingUser(switching);
         if (switching) {
             dismissKeyboardShortcutsMenu();
         }
@@ -6928,136 +7098,141 @@ public class PhoneWindowManager implements WindowManagerPolicy {
 
     @Override
     public void dumpDebug(ProtoOutputStream proto, long fieldId) {
-        final long token = proto.start(fieldId);
-        proto.write(ROTATION_MODE, mDefaultDisplayRotation.getUserRotationMode());
-        proto.write(ROTATION, mDefaultDisplayRotation.getUserRotation());
-        proto.write(ORIENTATION, mDefaultDisplayRotation.getCurrentAppOrientation());
-        proto.write(SCREEN_ON_FULLY, mDefaultDisplayPolicy.isScreenOnFully());
-        proto.write(KEYGUARD_DRAW_COMPLETE, mDefaultDisplayPolicy.isKeyguardDrawComplete());
-        proto.write(WINDOW_MANAGER_DRAW_COMPLETE,
-                mDefaultDisplayPolicy.isWindowManagerDrawComplete());
-        proto.write(KEYGUARD_OCCLUDED, isKeyguardOccluded());
-        proto.write(KEYGUARD_OCCLUDED_PENDING, mPendingKeyguardOccluded);
-        if (mKeyguardDelegate != null) {
-            mKeyguardDelegate.dumpDebug(proto, KEYGUARD_DELEGATE);
+        synchronized (mLock) {
+            final long token = proto.start(fieldId);
+            proto.write(ROTATION_MODE, mDefaultDisplayRotation.getUserRotationMode());
+            proto.write(ROTATION, mDefaultDisplayRotation.getUserRotation());
+            proto.write(ORIENTATION, mDefaultDisplayRotation.getCurrentAppOrientation());
+            proto.write(SCREEN_ON_FULLY, mDefaultDisplayPolicy.isScreenOnFully());
+            proto.write(KEYGUARD_DRAW_COMPLETE, mDefaultDisplayPolicy.isKeyguardDrawComplete());
+            proto.write(WINDOW_MANAGER_DRAW_COMPLETE,
+                    mDefaultDisplayPolicy.isWindowManagerDrawComplete());
+            proto.write(KEYGUARD_OCCLUDED, isKeyguardOccluded());
+            proto.write(KEYGUARD_OCCLUDED_PENDING, mPendingKeyguardOccluded);
+            if (mKeyguardDelegate != null) {
+                mKeyguardDelegate.dumpDebug(proto, KEYGUARD_DELEGATE);
+            }
+            proto.end(token);
         }
-        proto.end(token);
     }
 
     @Override
     public void dump(String prefix, PrintWriter pw, String[] args) {
-        pw.print(prefix); pw.print("mSafeMode="); pw.print(mSafeMode);
-                pw.print(" mSystemReady="); pw.print(mSystemReady);
-                pw.print(" mSystemBooted="); pw.println(mSystemBooted);
-        pw.print(prefix); pw.print("mCameraLensCoverState=");
-                pw.println(WindowManagerFuncs.cameraLensStateToString(mCameraLensCoverState));
-        pw.print(prefix); pw.print("mWakeGestureEnabledSetting=");
-                pw.println(mWakeGestureEnabledSetting);
+        synchronized (mLock) {
+            pw.print(prefix); pw.print("mSafeMode="); pw.print(mSafeMode);
+                    pw.print(" mSystemReady="); pw.print(mSystemReady);
+                    pw.print(" mSystemBooted="); pw.println(mSystemBooted);
+            pw.print(prefix); pw.print("mCameraLensCoverState=");
+                    pw.println(WindowManagerFuncs.cameraLensStateToString(mCameraLensCoverState));
+            pw.print(prefix); pw.print("mWakeGestureEnabledSetting=");
+                    pw.println(mWakeGestureEnabledSetting);
 
-        pw.print(prefix);
-                pw.print("mUiMode=");
-                pw.print(Configuration.uiModeToString(mUiMode));
-                pw.print("mEnableCarDockHomeCapture="); pw.println(mEnableCarDockHomeCapture);
-        pw.print(prefix); pw.print("mLidKeyboardAccessibility=");
-                pw.print(mLidKeyboardAccessibility);
-                pw.print(" mLidNavigationAccessibility="); pw.print(mLidNavigationAccessibility);
-                pw.print(" getLidBehavior="); pw.println(lidBehaviorToString(getLidBehavior()));
-        pw.print(prefix);
-                pw.print("mLongPressOnBackBehavior=");
-                pw.println(longPressOnBackBehaviorToString(mLongPressOnBackBehavior));
-        pw.print(prefix);
-                pw.print("mLongPressOnHomeBehavior=");
-                pw.println(longPressOnHomeBehaviorToString(mLongPressOnHomeBehavior));
-        pw.print(prefix);
-                pw.print("mDoubleTapOnHomeBehavior=");
-                pw.println(doubleTapOnHomeBehaviorToString(mDoubleTapOnHomeBehavior));
-        pw.print(prefix);
-                pw.print("mShortPressOnPowerBehavior=");
-                pw.println(shortPressOnPowerBehaviorToString(mShortPressOnPowerBehavior));
-        pw.print(prefix);
-                pw.print("mLongPressOnPowerBehavior=");
-                pw.println(longPressOnPowerBehaviorToString(mLongPressOnPowerBehavior));
-        pw.print(prefix);
-        pw.print("mLongPressOnPowerAssistantTimeoutMs=");
-        pw.println(mLongPressOnPowerAssistantTimeoutMs);
-        pw.print(prefix);
-                pw.print("mVeryLongPressOnPowerBehavior=");
-                pw.println(veryLongPressOnPowerBehaviorToString(mVeryLongPressOnPowerBehavior));
-        pw.print(prefix);
-                pw.print("mDoublePressOnPowerBehavior=");
-                pw.println(multiPressOnPowerBehaviorToString(mDoublePressOnPowerBehavior));
-        pw.print(prefix);
-                pw.print("mTriplePressOnPowerBehavior=");
-                pw.println(multiPressOnPowerBehaviorToString(mTriplePressOnPowerBehavior));
-        pw.print(prefix);
-                pw.print("mSupportShortPressPowerWhenDefaultDisplayOn=");
-                pw.println(mSupportShortPressPowerWhenDefaultDisplayOn);
-        pw.print(prefix);
-        pw.print(prefix);
-                pw.print("mShortPressOnSleepBehavior=");
-                pw.println(shortPressOnSleepBehaviorToString(mShortPressOnSleepBehavior));
-        pw.print(prefix);
-                pw.print("mShortPressOnWindowBehavior=");
-                pw.println(shortPressOnWindowBehaviorToString(mShortPressOnWindowBehavior));
-        pw.print(prefix);
-                pw.print("mShortPressOnStemPrimaryBehavior=");
-                pw.println(shortPressOnStemPrimaryBehaviorToString(
-                    mShortPressOnStemPrimaryBehavior));
-        pw.print(prefix);
-                pw.print("mDoublePressOnStemPrimaryBehavior=");
-                pw.println(doublePressOnStemPrimaryBehaviorToString(
-                    mDoublePressOnStemPrimaryBehavior));
-        pw.print(prefix);
-                pw.print("mTriplePressOnStemPrimaryBehavior=");
-                pw.println(triplePressOnStemPrimaryBehaviorToString(
-                    mTriplePressOnStemPrimaryBehavior));
-        pw.print(prefix);
-                pw.print("mLongPressOnStemPrimaryBehavior=");
-                pw.println(longPressOnStemPrimaryBehaviorToString(
-                    mLongPressOnStemPrimaryBehavior));
-        pw.print(prefix);
-                pw.print("mAllowStartActivityForLongPressOnPowerDuringSetup=");
-                pw.println(mAllowStartActivityForLongPressOnPowerDuringSetup);
-        pw.print(prefix);
-                pw.print("mHasSoftInput="); pw.println(mHasSoftInput);
-        pw.print(prefix);
-                pw.print("mDismissImeOnBackKeyPressed="); pw.print(mDismissImeOnBackKeyPressed);
-                pw.print(" mIncallPowerBehavior=");
-                pw.println(incallPowerBehaviorToString(mIncallPowerBehavior));
-        pw.print(prefix);
-                pw.print("mIncallBackBehavior=");
-                pw.print(incallBackBehaviorToString(mIncallBackBehavior));
-                pw.print(" mEndcallBehavior=");
-                pw.println(endcallBehaviorToString(mEndcallBehavior));
-        pw.print(prefix);
-        // TODO(b/117479243): handle it in InputPolicy
-        pw.println("mDisplayHomeButtonHandlers=");
-        for (int i = 0; i < mDisplayHomeButtonHandlers.size(); i++) {
-            final int key = mDisplayHomeButtonHandlers.keyAt(i);
-            pw.print(prefix); pw.print("  "); pw.println(mDisplayHomeButtonHandlers.get(key));
+            pw.print(prefix);
+                    pw.print("mUiMode=");
+                    pw.print(Configuration.uiModeToString(mUiMode));
+                    pw.print("mEnableCarDockHomeCapture="); pw.println(mEnableCarDockHomeCapture);
+            pw.print(prefix); pw.print("mLidKeyboardAccessibility=");
+                    pw.print(mLidKeyboardAccessibility);
+                    pw.print(" mLidNavigationAccessibility=");
+                    pw.print(mLidNavigationAccessibility);
+                    pw.print(" getLidBehavior="); pw.println(lidBehaviorToString(getLidBehavior()));
+            pw.print(prefix);
+                    pw.print("mLongPressOnBackBehavior=");
+                    pw.println(longPressOnBackBehaviorToString(mLongPressOnBackBehavior));
+            pw.print(prefix);
+                    pw.print("mLongPressOnHomeBehavior=");
+                    pw.println(longPressOnHomeBehaviorToString(mLongPressOnHomeBehavior));
+            pw.print(prefix);
+                    pw.print("mDoubleTapOnHomeBehavior=");
+                    pw.println(doubleTapOnHomeBehaviorToString(mDoubleTapOnHomeBehavior));
+            pw.print(prefix);
+                    pw.print("mShortPressOnPowerBehavior=");
+                    pw.println(shortPressOnPowerBehaviorToString(mShortPressOnPowerBehavior));
+            pw.print(prefix);
+                    pw.print("mLongPressOnPowerBehavior=");
+                    pw.println(longPressOnPowerBehaviorToString(mLongPressOnPowerBehavior));
+            pw.print(prefix);
+            pw.print("mLongPressOnPowerAssistantTimeoutMs=");
+            pw.println(mLongPressOnPowerAssistantTimeoutMs);
+            pw.print(prefix);
+                    pw.print("mVeryLongPressOnPowerBehavior=");
+                    pw.println(veryLongPressOnPowerBehaviorToString(mVeryLongPressOnPowerBehavior));
+            pw.print(prefix);
+                    pw.print("mDoublePressOnPowerBehavior=");
+                    pw.println(multiPressOnPowerBehaviorToString(mDoublePressOnPowerBehavior));
+            pw.print(prefix);
+                    pw.print("mTriplePressOnPowerBehavior=");
+                    pw.println(multiPressOnPowerBehaviorToString(mTriplePressOnPowerBehavior));
+            pw.print(prefix);
+                    pw.print("mSupportShortPressPowerWhenDefaultDisplayOn=");
+                    pw.println(mSupportShortPressPowerWhenDefaultDisplayOn);
+            pw.print(prefix);
+            pw.print(prefix);
+                    pw.print("mShortPressOnSleepBehavior=");
+                    pw.println(shortPressOnSleepBehaviorToString(mShortPressOnSleepBehavior));
+            pw.print(prefix);
+                    pw.print("mShortPressOnWindowBehavior=");
+                    pw.println(shortPressOnWindowBehaviorToString(mShortPressOnWindowBehavior));
+            pw.print(prefix);
+                    pw.print("mShortPressOnStemPrimaryBehavior=");
+                    pw.println(shortPressOnStemPrimaryBehaviorToString(
+                        mShortPressOnStemPrimaryBehavior));
+            pw.print(prefix);
+                    pw.print("mDoublePressOnStemPrimaryBehavior=");
+                    pw.println(doublePressOnStemPrimaryBehaviorToString(
+                        mDoublePressOnStemPrimaryBehavior));
+            pw.print(prefix);
+                    pw.print("mTriplePressOnStemPrimaryBehavior=");
+                    pw.println(triplePressOnStemPrimaryBehaviorToString(
+                        mTriplePressOnStemPrimaryBehavior));
+            pw.print(prefix);
+                    pw.print("mLongPressOnStemPrimaryBehavior=");
+                    pw.println(longPressOnStemPrimaryBehaviorToString(
+                        mLongPressOnStemPrimaryBehavior));
+            pw.print(prefix);
+                    pw.print("mAllowStartActivityForLongPressOnPowerDuringSetup=");
+                    pw.println(mAllowStartActivityForLongPressOnPowerDuringSetup);
+            pw.print(prefix);
+                    pw.print("mHasSoftInput="); pw.println(mHasSoftInput);
+            pw.print(prefix);
+                    pw.print("mDismissImeOnBackKeyPressed="); pw.print(mDismissImeOnBackKeyPressed);
+                    pw.print(" mIncallPowerBehavior=");
+                    pw.println(incallPowerBehaviorToString(mIncallPowerBehavior));
+            pw.print(prefix);
+                    pw.print("mIncallBackBehavior=");
+                    pw.print(incallBackBehaviorToString(mIncallBackBehavior));
+                    pw.print(" mEndcallBehavior=");
+                    pw.println(endcallBehaviorToString(mEndcallBehavior));
+            pw.print(prefix);
+            // TODO(b/117479243): handle it in InputPolicy
+            pw.println("mDisplayHomeButtonHandlers=");
+            for (int i = 0; i < mDisplayHomeButtonHandlers.size(); i++) {
+                final int key = mDisplayHomeButtonHandlers.keyAt(i);
+                pw.print(prefix); pw.print("  "); pw.println(mDisplayHomeButtonHandlers.get(key));
+            }
+            pw.print(prefix); pw.print("mKeyguardOccluded="); pw.print(isKeyguardOccluded());
+                    pw.print(" mPendingKeyguardOccluded="); pw.println(mPendingKeyguardOccluded);
+            pw.print(prefix); pw.print("mAllowLockscreenWhenOnDisplays=");
+                    pw.print(!mAllowLockscreenWhenOnDisplays.isEmpty());
+                    pw.print(" mLockScreenTimeout="); pw.print(mLockScreenTimeoutMs);
+            mScreenLockTimeout.dump(pw);
+            pw.print(prefix); pw.print("mKidsModeEnabled="); pw.println(mKidsModeEnabled);
+
+            mGlobalKeyManager.dump(prefix, pw);
+            mSingleKeyGestureDetector.dump(prefix, pw);
+            mDeferredKeyActionExecutor.dump(prefix, pw);
+
+            if (mWakeGestureListener != null) {
+                mWakeGestureListener.dump(pw, prefix);
+            }
+            if (mBurnInProtectionHelper != null) {
+                mBurnInProtectionHelper.dump(prefix, pw);
+            }
+            mKeyguardDelegate.dump(prefix, pw);
+
+            pw.print(prefix); pw.println("Looper state:");
+            mHandler.getLooper().dump(new PrintWriterPrinter(pw), prefix + "  ");
         }
-        pw.print(prefix); pw.print("mKeyguardOccluded="); pw.print(isKeyguardOccluded());
-                pw.print(" mPendingKeyguardOccluded="); pw.println(mPendingKeyguardOccluded);
-        pw.print(prefix); pw.print("mAllowLockscreenWhenOnDisplays=");
-                pw.print(!mAllowLockscreenWhenOnDisplays.isEmpty());
-                pw.print(" mLockScreenTimeout="); pw.print(mLockScreenTimeout);
-                pw.print(" mLockScreenTimerActive="); pw.println(mLockScreenTimerActive);
-        pw.print(prefix); pw.print("mKidsModeEnabled="); pw.println(mKidsModeEnabled);
-
-        mGlobalKeyManager.dump(prefix, pw);
-        mSingleKeyGestureDetector.dump(prefix, pw);
-        mDeferredKeyActionExecutor.dump(prefix, pw);
-
-        if (mWakeGestureListener != null) {
-            mWakeGestureListener.dump(pw, prefix);
-        }
-        if (mBurnInProtectionHelper != null) {
-            mBurnInProtectionHelper.dump(prefix, pw);
-        }
-        mKeyguardDelegate.dump(prefix, pw);
-
-        pw.print(prefix); pw.println("Looper state:");
-        mHandler.getLooper().dump(new PrintWriterPrinter(pw), prefix + "  ");
     }
 
     private void cancelTorchOff() {
@@ -7248,6 +7423,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                 return "SHORT_PRESS_POWER_GO_HOME";
             case SHORT_PRESS_POWER_CLOSE_IME_OR_GO_HOME:
                 return "SHORT_PRESS_POWER_CLOSE_IME_OR_GO_HOME";
+            case SHORT_PRESS_POWER_LOCK_OR_SLEEP:
+                return "SHORT_PRESS_POWER_LOCK_OR_SLEEP";
+            case SHORT_PRESS_POWER_DREAM_OR_SLEEP:
+                return "SHORT_PRESS_POWER_DREAM_OR_SLEEP";
+            case SHORT_PRESS_POWER_DREAM_OR_AWAKE_OR_SLEEP:
+                return "SHORT_PRESS_POWER_DREAM_OR_AWAKE_OR_SLEEP";
             default:
                 return Integer.toString(behavior);
         }

@@ -46,11 +46,10 @@ import static com.android.internal.widget.LockPatternUtils.StrongAuthTracker.STR
 import static com.android.internal.widget.LockPatternUtils.StrongAuthTracker.STRONG_AUTH_REQUIRED_AFTER_LOCKOUT;
 import static com.android.internal.widget.LockPatternUtils.StrongAuthTracker.STRONG_AUTH_REQUIRED_AFTER_USER_LOCKDOWN;
 import static com.android.internal.widget.LockPatternUtils.StrongAuthTracker.STRONG_BIOMETRIC_AUTH_REQUIRED_FOR_SECURE_LOCK_DEVICE;
+import static com.android.systemui.Flags.fpWatchdogMove;
 import static com.android.systemui.Flags.glanceableHubV2;
-import static com.android.systemui.Flags.simPinBouncerReset;
 import static com.android.systemui.statusbar.policy.DevicePostureController.DEVICE_POSTURE_OPENED;
 
-import android.annotation.AnyThread;
 import android.annotation.MainThread;
 import android.annotation.SuppressLint;
 import android.app.ActivityTaskManager.RootTaskInfo;
@@ -114,11 +113,13 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.WorkerThread;
 
+import com.android.app.tracing.TraceUtils;
 import com.android.compose.animation.scene.ObservableTransitionState;
 import com.android.internal.annotations.VisibleForTesting;
 import com.android.internal.jank.InteractionJankMonitor;
 import com.android.internal.logging.InstanceId;
 import com.android.internal.logging.UiEventLogger;
+import com.android.internal.telephony.flags.Flags;
 import com.android.internal.util.LatencyTracker;
 import com.android.internal.widget.LockPatternUtils;
 import com.android.keyguard.logging.KeyguardUpdateMonitorLogger;
@@ -138,6 +139,7 @@ import com.android.systemui.dagger.qualifiers.Background;
 import com.android.systemui.dagger.qualifiers.Main;
 import com.android.systemui.deviceentry.data.repository.FaceWakeUpTriggersConfig;
 import com.android.systemui.deviceentry.domain.interactor.DeviceEntryFaceAuthInteractor;
+import com.android.systemui.deviceentry.domain.interactor.DeviceEntryInteractor;
 import com.android.systemui.deviceentry.domain.interactor.DeviceUnlockedInteractor;
 import com.android.systemui.deviceentry.domain.interactor.FaceAuthenticationListener;
 import com.android.systemui.deviceentry.shared.model.AcquiredFaceAuthenticationStatus;
@@ -150,7 +152,6 @@ import com.android.systemui.deviceentry.shared.model.SuccessFaceAuthenticationSt
 import com.android.systemui.dreams.DreamOverlayCallbackController;
 import com.android.systemui.dump.DumpManager;
 import com.android.systemui.dump.DumpsysTableLogger;
-import com.android.systemui.keyguard.KeyguardWmStateRefactor;
 import com.android.systemui.keyguard.domain.interactor.KeyguardServiceShowLockscreenInteractor;
 import com.android.systemui.keyguard.domain.interactor.ShowWhileAwakeReason;
 import com.android.systemui.keyguard.shared.constants.TrustAgentUiEvent;
@@ -158,9 +159,10 @@ import com.android.systemui.log.SessionTracker;
 import com.android.systemui.plugins.keyguard.data.model.WeatherData;
 import com.android.systemui.plugins.statusbar.StatusBarStateController;
 import com.android.systemui.res.R;
-import com.android.systemui.scene.domain.interactor.SceneInteractor;
+import com.android.systemui.scene.domain.interactor.LegacySceneInteractor;
 import com.android.systemui.scene.shared.flag.SceneContainerFlag;
 import com.android.systemui.scene.shared.model.Overlays;
+import com.android.systemui.scene.shared.model.Scenes;
 import com.android.systemui.securelockdevice.domain.interactor.SecureLockDeviceInteractor;
 import com.android.systemui.settings.UserTracker;
 import com.android.systemui.shade.ShadeDisplayAware;
@@ -180,6 +182,8 @@ import com.android.systemui.util.ScrimUtils;
 import dalvik.annotation.optimization.NeverCompile;
 
 import com.google.android.collect.Lists;
+
+import kotlin.Unit;
 
 import java.io.PrintWriter;
 import java.lang.ref.WeakReference;
@@ -219,6 +223,7 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
     private static final int MSG_DEVICE_PROVISIONED = 308;
     private static final int MSG_DPM_STATE_CHANGED = 309;
     private static final int MSG_USER_SWITCHING = 310;
+    private static final int MSG_BEFORE_USER_SWITCHING = 311;
     private static final int MSG_KEYGUARD_RESET = 312;
     private static final int MSG_USER_SWITCH_COMPLETE = 314;
     private static final int MSG_REPORT_EMERGENCY_CALL_ACTION = 318;
@@ -301,13 +306,14 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
     private final SimLogger mSimLogger;
     private final boolean mIsSystemUser;
     private final Provider<JavaAdapter> mJavaAdapter;
-    private final Provider<SceneInteractor> mSceneInteractor;
+    private final Provider<LegacySceneInteractor> mSceneInteractor;
     private final Provider<AlternateBouncerInteractor> mAlternateBouncerInteractor;
     private final Provider<SecureLockDeviceInteractor> mSecureLockDeviceInteractor;
     private final Provider<CommunalSceneInteractor> mCommunalSceneInteractor;
     private final Provider<KeyguardServiceShowLockscreenInteractor>
             mKeyguardServiceShowLockscreenInteractor;
     private final Provider<DeviceUnlockedInteractor> mDeviceUnlockedInteractor;
+    private final Provider<DeviceEntryInteractor> mDeviceEntryInteractor;
     private final AuthController mAuthController;
     private final UiEventLogger mUiEventLogger;
     private final Set<String> mAllowFingerprintOnOccludingActivitiesFromPackage;
@@ -664,6 +670,7 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
 
                 // It is possible for active subscriptions to become invalid (-1), and these will
                 // not be present in the subscriptionInfo list
+                var notifyList = new ArrayList<SimData>();
                 synchronized (mSimDataLockObject) {
                     var iter = mSimDatasBySlotId.entrySet().iterator();
                     while (iter.hasNext()) {
@@ -672,12 +679,7 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
                             mSimLogger.logInvalidSubId(data.subId, data.slotId);
                             iter.remove();
 
-                            for (int j = 0; j < mCallbacks.size(); j++) {
-                                var cb = mCallbacks.get(j).get();
-                                if (cb != null) {
-                                    cb.onSimStateChanged(data.subId, data.slotId, data.simState);
-                                }
-                            }
+                            notifyList.add(new SimData(data));
                         }
                     }
 
@@ -689,15 +691,18 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
                                     + changedSubscriptions.get(i));
                             continue;
                         }
-                        for (int j = 0; j < mCallbacks.size(); j++) {
-                            var cb = mCallbacks.get(j).get();
-                            if (cb != null) {
-                                cb.onSimStateChanged(data.subId, data.slotId, data.simState);
-                            }
+                        notifyList.add(new SimData(data));
+                    }
+                }
+                for (SimData data : notifyList) {
+                    for (int j = 0; j < mCallbacks.size(); j++) {
+                        var cb = mCallbacks.get(j).get();
+                        if (cb != null) {
+                            cb.onSimStateChanged(data.subId, data.slotId, data.simState);
                         }
                     }
-                    callbacksRefreshCarrierInfo();
                 }
+                callbacksRefreshCarrierInfo();
             });
         });
     }
@@ -748,6 +753,16 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
      */
     public List<SubscriptionInfo> getFilteredSubscriptionInfo() {
         List<SubscriptionInfo> subscriptions = getSubscriptionInfo(false);
+
+        // If the subscription is opportunistic, only show it when selected as the active data
+        // subscription regardless whether grouped or standalone.
+        if (Flags.hideNonActiveOpportunisticSubscriptions()) {
+            subscriptions = subscriptions.stream()
+                    .filter(info -> !info.isOpportunistic()
+                            || info.getSubscriptionId() == mActiveMobileDataSubscription)
+                    .collect(Collectors.toList());
+        }
+
         if (subscriptions.size() == 2) {
             SubscriptionInfo info1 = subscriptions.get(0);
             SubscriptionInfo info2 = subscriptions.get(1);
@@ -810,8 +825,21 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
 
     /**
      * Updates KeyguardUpdateMonitor's internal state to know if keyguard is going away.
+     * @deprecated keyguardGoingAway state is updated internally via setKeyguardGoingAwayInternal
+     * instead
      */
+    @Deprecated
     public void setKeyguardGoingAway(boolean goingAway) {
+        if (!SceneContainerFlag.isEnabled()) {
+            setKeyguardGoingAwayInternal(goingAway);
+        }
+    }
+
+    @VisibleForTesting
+    protected void setKeyguardGoingAwayInternal(boolean goingAway) {
+        if (mKeyguardGoingAway == goingAway) {
+            return;
+        }
         mKeyguardGoingAway = goingAway;
         if (mKeyguardGoingAway) {
             for (int i = 0; i < mCallbacks.size(); i++) {
@@ -820,8 +848,8 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
                     cb.onKeyguardGoingAway();
                 }
             }
+            updateFingerprintListeningState(BIOMETRIC_ACTION_STOP);
         }
-        updateFingerprintListeningState(BIOMETRIC_ACTION_UPDATE);
     }
 
     /**
@@ -2048,6 +2076,12 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
             subId = id;
         }
 
+        SimData(SimData other) {
+            this.simState = other.simState;
+            this.slotId = other.slotId;
+            this.subId = other.subId;
+        }
+
         static SimData fromIntent(Intent intent) {
             if (!Intent.ACTION_SIM_STATE_CHANGED.equals(intent.getAction())) {
                 throw new IllegalArgumentException("only handles intent ACTION_SIM_STATE_CHANGED");
@@ -2055,10 +2089,7 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
             int state = TelephonyManager.SIM_STATE_UNKNOWN;
             String stateExtra = intent.getStringExtra(Intent.EXTRA_SIM_STATE);
 
-            int defaultSlotId = 0;
-            if (simPinBouncerReset()) {
-                defaultSlotId = SubscriptionManager.INVALID_SIM_SLOT_INDEX;
-            }
+            int defaultSlotId = SubscriptionManager.INVALID_SIM_SLOT_INDEX;
             int slotId = intent.getIntExtra(SubscriptionManager.EXTRA_SLOT_INDEX,
                     defaultSlotId);
             int subId = intent.getIntExtra(SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX,
@@ -2299,11 +2330,12 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
             Provider<SecureLockDeviceInteractor> secureLockDeviceInteractor,
             Provider<AlternateBouncerInteractor> alternateBouncerInteractor,
             Provider<JavaAdapter> javaAdapter,
-            Provider<SceneInteractor> sceneInteractor,
+            Provider<LegacySceneInteractor> sceneInteractor,
             Provider<CommunalSceneInteractor> communalSceneInteractor,
             Provider<KeyguardServiceShowLockscreenInteractor>
                     keyguardServiceShowLockscreenInteractor,
             Provider<DeviceUnlockedInteractor> deviceUnlockedInteractor,
+            Provider<DeviceEntryInteractor> deviceEntryInteractor,
             Provider<DozeParameters> dozeParameters) {
         mContext = context;
         mSubscriptionManager = subscriptionManager;
@@ -2359,6 +2391,7 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
         mCommunalSceneInteractor = communalSceneInteractor;
         mKeyguardServiceShowLockscreenInteractor = keyguardServiceShowLockscreenInteractor;
         mDeviceUnlockedInteractor = deviceUnlockedInteractor;
+        mDeviceEntryInteractor = deviceEntryInteractor;
 
         mPocketManager = (PocketManager) context.getSystemService(Context.POCKET_SERVICE);
         if (mPocketManager != null) {
@@ -2393,6 +2426,9 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
                         break;
                     case MSG_USER_SWITCHING:
                         handleUserSwitching(msg.arg1, (Runnable) msg.obj);
+                        break;
+                    case MSG_BEFORE_USER_SWITCHING:
+                        handleBeforeUserSwitching(msg.arg1, (Runnable) msg.obj);
                         break;
                     case MSG_USER_SWITCH_COMPLETE:
                         handleUserSwitchComplete(msg.arg1);
@@ -2674,7 +2710,7 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
                     this::onSecureLockDeviceEnabledUpdated);
         }
 
-        if (KeyguardWmStateRefactor.isEnabled()) {
+        if (SceneContainerFlag.isEnabled()) {
             mJavaAdapter.get().alwaysCollectFlow(
                     mKeyguardServiceShowLockscreenInteractor.get().getShowNowEvents(),
                     this::onKeyguardServiceShowLockscreenNowEvents
@@ -2695,6 +2731,7 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
         // start() can be invoked in the middle of user switching, so check for this state and issue
         // the call manually as that important event was missed.
         if (mUserTracker.isUserSwitching()) {
+            handleBeforeUserSwitching(mUserTracker.getUserId(), () -> {});
             handleUserSwitching(mUserTracker.getUserId(), () -> {});
         }
 
@@ -2716,6 +2753,9 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
         int primaryBouncerIsOrWillBeShowing =
                   isPrimaryBouncerShowingOrWillBeShowing(transitionState) ? 1 : 0;
         handlePrimaryBouncerChanged(primaryBouncerIsOrWillBeShowing, primaryBouncerFullyShown);
+
+        setKeyguardGoingAwayInternal(transitionState.isTransitioning(null, Scenes.Gone)
+                && !mDeviceEntryInteractor.get().isDeviceEntered().getValue());
     }
 
     void onKeyguardServiceShowLockscreenNowEvents(ShowWhileAwakeReason reason) {
@@ -2792,6 +2832,12 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
     }
 
     private final UserTracker.Callback mUserChangedCallback = new UserTracker.Callback() {
+
+        @Override
+        public void onBeforeUserSwitching(int newUser, @NonNull Runnable resultCallback) {
+            mHandler.sendMessage(mHandler.obtainMessage(MSG_BEFORE_USER_SWITCHING,
+                    newUser, 0, resultCallback));
+        }
 
         @Override
         public void onUserChanging(int newUser, @NonNull Context userContext,
@@ -3348,7 +3394,7 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
                 return true;
             }
         }
-        return isFingerprintClass3() && isUnlockWithFingerprintPossible(userId);
+        return !isFingerprintClass3() && isUnlockWithFingerprintPossible(userId);
     }
 
     @SuppressLint("MissingPermission")
@@ -3390,7 +3436,10 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
         mLogger.v("stopListeningForFingerprint()");
         if (mFingerprintRunningState == BIOMETRIC_STATE_RUNNING) {
             if (mFingerprintCancelSignal != null) {
-                mFingerprintCancelSignal.cancel();
+                TraceUtils.trace("KeyguardUpdateMonitor#cancelFingerprint", () -> {
+                    mFingerprintCancelSignal.cancel();
+                    return Unit.INSTANCE;
+                });
                 mFingerprintCancelSignal = null;
                 mHandler.removeCallbacks(mFpCancelNotReceived);
                 mHandler.postDelayed(mFpCancelNotReceived, mDefaultCancelSignalTimeout);
@@ -3452,6 +3501,14 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
         }
     }
 
+    @VisibleForTesting
+    void handleBeforeUserSwitching(int userId, Runnable resultCallback) {
+        mSwitchingUser = true;
+        updateFingerprintListeningState(BIOMETRIC_ACTION_STOP);
+
+        resultCallback.run();
+    }
+
     /**
      * Handle {@link #MSG_USER_SWITCHING}
      */
@@ -3494,6 +3551,8 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
                     mFingerprintSensorProperties.get(0).sensorId, userId));
         }
 
+        mSwitchingUser = false;
+        updateFingerprintListeningState(BIOMETRIC_ACTION_START);
         mInteractionJankMonitor.end(InteractionJankMonitor.CUJ_USER_SWITCH);
         mLatencyTracker.onActionEnd(LatencyTracker.ACTION_USER_SWITCH);
     }
@@ -3945,20 +4004,6 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
         return mSwitchingUser;
     }
 
-    @AnyThread
-    public void setSwitchingUser(boolean switching) {
-        if (switching) {
-            mLogger.logUserSwitching(
-                    mSelectedUserInteractor.getSelectedUserId(), "from setSwitchingUser");
-        } else {
-            mLogger.logUserSwitchComplete(
-                    mSelectedUserInteractor.getSelectedUserId(), "from setSwitchingUser");
-        }
-        mSwitchingUser = switching;
-        // Since this comes in on a binder thread, we need to post it first
-        mHandler.post(() -> updateFingerprintListeningState(BIOMETRIC_ACTION_UPDATE));
-    }
-
     private void sendUpdates(KeyguardUpdateMonitorCallback callback) {
         // Notify listener of the current state
         if (mBatteryStatus != null) {
@@ -3969,6 +4014,7 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
         callback.onRefreshCarrierInfo();
         callback.onKeyguardVisibilityChanged(isKeyguardVisible());
         callback.onTelephonyCapable(mTelephonyCapable);
+        callback.onTimeZoneChanged(TimeZone.getDefault());
 
         synchronized (mSimDataLockObject) {
             for (Entry<Integer, SimData> data : mSimDatasBySlotId.entrySet()) {
@@ -4245,9 +4291,15 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
      * Sends a message to update the keyguard going away state on the main thread.
      *
      * @param goingAway Whether the keyguard is going away.
+     *
+     * @deprecated keyguardGoingAway state is updated internally via setKeyguardGoingAwayInternal
+     * instead of externally.
      */
+    @Deprecated
     public void dispatchKeyguardGoingAway(boolean goingAway) {
-        mHandler.sendMessage(mHandler.obtainMessage(MSG_KEYGUARD_GOING_AWAY, goingAway));
+        if (!SceneContainerFlag.isEnabled()) {
+            mHandler.sendMessage(mHandler.obtainMessage(MSG_KEYGUARD_GOING_AWAY, goingAway));
+        }
     }
 
     /**
@@ -4449,10 +4501,13 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
     }
 
     /**
-     * Schedules a watchdog for the face and fingerprint BiometricScheduler.
+     * Schedules a watchdog for the fingerprint BiometricScheduler.
      * Cancels all operations in the scheduler if it is hung for 10 seconds.
      */
     public void startBiometricWatchdog() {
+        if (fpWatchdogMove()) {
+            return;
+        }
         mBackgroundExecutor.execute(() -> {
             Trace.beginSection("#startBiometricWatchdog");
             if (mFpm != null) {
@@ -4472,15 +4527,6 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
      */
     public boolean isSimPinPlatformManaged(int subId) {
         if (!SubscriptionManager.isValidSubscriptionId(subId)) {
-            return false;
-        }
-
-        // Return false if the flag is set to false, because flagged API is not supposed to be
-        // called if the flag is not set.
-        // However, there is a risk that the flag has been previously enabled on the device
-        // and a SIM enrolled in automatic PIN management. In that case, the user need to have
-        // kept the PIN out-of-band.
-        if (!android.security.Flags.autoSimPinManagement()) {
             return false;
         }
 

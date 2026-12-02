@@ -29,7 +29,7 @@ import com.android.systemui.mediaprojection.permission.SINGLE_APP
 import com.android.systemui.mediaprojection.permission.ScreenShareMode
 import com.android.systemui.plugins.ActivityStarter
 import com.android.systemui.res.R
-import com.android.systemui.screenrecord.data.repository.ScreenRecordingStartStopRepository
+import com.android.systemui.screenrecord.data.repository.ScreenRecordingServiceRepository
 import com.android.systemui.shade.ShadeDisplayAware
 import com.android.systemui.shade.domain.interactor.ShadeDialogContextInteractor
 import com.android.systemui.statusbar.phone.SystemUIDialog
@@ -50,7 +50,7 @@ class ScreenRecordPermissionDialogDelegate(
     @StyleRes private val theme: Int,
     context: Context,
     private val displayManager: DisplayManager,
-    private val screenRecordingStartStopRepository: ScreenRecordingStartStopRepository,
+    private val screenRecordingServiceRepository: ScreenRecordingServiceRepository,
     private val shadeDialogContextInteractor: ShadeDialogContextInteractor,
 ) :
     BaseMediaProjectionPermissionDialogDelegate(
@@ -75,7 +75,7 @@ class ScreenRecordPermissionDialogDelegate(
         systemUIDialogFactory: SystemUIDialog.Factory,
         @ShadeDisplayAware context: Context,
         displayManager: DisplayManager,
-        screenRecordingStartStopRepository: ScreenRecordingStartStopRepository,
+        screenRecordingServiceRepository: ScreenRecordingServiceRepository,
         shadeDialogContextInteractor: ShadeDialogContextInteractor,
     ) : this(
         hostUserHandle,
@@ -89,7 +89,7 @@ class ScreenRecordPermissionDialogDelegate(
         theme = SystemUIDialog.DEFAULT_THEME,
         context,
         displayManager,
-        screenRecordingStartStopRepository,
+        screenRecordingServiceRepository,
         shadeDialogContextInteractor,
     )
 
@@ -113,7 +113,7 @@ class ScreenRecordPermissionDialogDelegate(
             controller,
             activityStarter,
             onStartRecordingClicked,
-            screenRecordingStartStopRepository,
+            screenRecordingServiceRepository,
         )
     }
 

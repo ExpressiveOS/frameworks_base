@@ -1,5 +1,6 @@
 package android.security.pif;
 
+import android.annotation.Hide;
 import android.app.ActivityManager;
 import android.app.ActivityThread;
 import android.app.IActivityManager;
@@ -29,7 +30,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** @hide */
+@Hide
 public final class PlayIntegritySpoofService {
     private static final String TAG = "PIF";
 

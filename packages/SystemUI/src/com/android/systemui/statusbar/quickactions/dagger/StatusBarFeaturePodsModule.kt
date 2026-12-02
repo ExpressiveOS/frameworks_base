@@ -45,5 +45,4 @@ interface StatusBarFeaturePodsModule {
     fun bindShareScreenPrivacyIndicatorInteractor(
         impl: ShareScreenPrivacyIndicatorInteractor
     ): CoreStartable
-
 }

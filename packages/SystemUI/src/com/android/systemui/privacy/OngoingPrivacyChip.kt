@@ -155,7 +155,8 @@ constructor(
                 iconsContainer.background = chipDrawable
             }
             chipDrawable?.let { drawable ->
-                val color = context.getColor(PrivacyConfig.Companion.getPrivacyColor(locationOnly))
+                val color =
+                    context.getColor(PrivacyConfig.Companion.getPrivacyColor(context, locationOnly))
                 drawable.setColor(color)
             }
         } else {

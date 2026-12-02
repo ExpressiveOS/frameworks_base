@@ -43,6 +43,7 @@ import android.annotation.Nullable;
 import android.annotation.UserIdInt;
 import android.app.AppOpsManager;
 import android.app.ApplicationPackageManager;
+import android.content.pm.Flags;
 import android.content.pm.PackageManager;
 import android.content.pm.PackageManagerInternal;
 import android.content.pm.SigningDetails;
@@ -70,7 +71,7 @@ import com.android.internal.util.FrameworkStatsLog;
 import com.android.server.FgThread;
 import com.android.server.compat.CompatChange;
 import com.android.server.om.OverlayReferenceMapper;
-import com.android.server.pm.AppsFilterUtils.ParallelComputeComponentVisibility;
+import com.android.server.pm.AppsFilterUtils.ComputeComponentVisibility;
 import com.android.server.pm.parsing.pkg.AndroidPackageUtils;
 import com.android.server.pm.pkg.AndroidPackage;
 import com.android.server.pm.pkg.PackageStateInternal;
@@ -88,6 +89,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Implementation of the methods that update the internal structures of AppsFilter. Because of the
@@ -101,6 +103,14 @@ public final class AppsFilterImpl extends AppsFilterLocked implements Watchable,
      */
     @NonNull
     private final SnapshotCache<AppsFilterSnapshot> mSnapshot;
+
+    /**
+     * Lock to serialize component visibility recomputation.
+     */
+    private final Object mRecomputeComponentVisibilityLock = new Object();
+
+    private final java.util.concurrent.atomic.AtomicLong mRecomputeVersion =
+            new java.util.concurrent.atomic.AtomicLong(0);
 
     /**
      * Watchable machinery
@@ -231,6 +241,10 @@ public final class AppsFilterImpl extends AppsFilterLocked implements Watchable,
         mForceQueryable = new WatchedArraySet<>();
         mForceQueryableSnapshot = new SnapshotCache.Auto<>(
                 mForceQueryable, mForceQueryable, "AppsFilter.mForceQueryable");
+        mDynamicForceQueryable = new WatchedArraySet<>();
+        mDynamicForceQueryableSnapshot = new SnapshotCache.Auto<>(
+                mDynamicForceQueryable, mDynamicForceQueryable,
+                "AppsFilter.mDynamicForceQueryable");
         mProtectedBroadcasts = new WatchedArraySet<>();
         mProtectedBroadcastsSnapshot = new SnapshotCache.Auto<>(
                 mProtectedBroadcasts, mProtectedBroadcasts, "AppsFilter.mProtectedBroadcasts");
@@ -601,6 +615,7 @@ public final class AppsFilterImpl extends AppsFilterLocked implements Watchable,
             }
             if (protectedBroadcastsChanged) {
                 mQueriesViaComponentRequireRecompute.set(true);
+                mRecomputeVersion.incrementAndGet();
             }
         }
 
@@ -776,6 +791,7 @@ public final class AppsFilterImpl extends AppsFilterLocked implements Watchable,
                     i--;
                 }
             }
+            mShouldFilterCache.compact();
         }
     }
 
@@ -867,12 +883,25 @@ public final class AppsFilterImpl extends AppsFilterLocked implements Watchable,
             }
 
             final long currentTimeUs = SystemClock.currentTimeMicro();
+            final ArrayMap<String, AndroidPackage> packagesCache = new ArrayMap<>();
+            final UserInfo[][] usersRef = new UserInfo[1][];
             final Computer snapshot = (Computer) pmInternal.snapshot();
             final ArrayMap<String, ? extends PackageStateInternal> settings =
                     snapshot.getPackageStates();
             final UserInfo[] users = snapshot.getUserInfos();
 
-            updateEntireShouldFilterCacheInner(snapshot, settings, users, USER_ALL);
+            packagesCache.ensureCapacity(settings.size());
+            usersRef[0] = users;
+            // store away the references to the immutable packages, since settings are retained
+            // during updates.
+            for (int i = 0, max = settings.size(); i < max; i++) {
+                final AndroidPackage pkg = settings.valueAt(i).getPkg();
+                packagesCache.put(settings.keyAt(i), pkg);
+            }
+
+            recomputeComponentVisibility(settings);
+
+            updateEntireShouldFilterCacheInner(snapshot, settings, usersRef[0], USER_ALL);
             logCacheRebuilt(reason, SystemClock.currentTimeMicro() - currentTimeUs,
                     users.length, settings.size());
 
@@ -1068,6 +1097,53 @@ public final class AppsFilterImpl extends AppsFilterLocked implements Watchable,
      */
     private void recomputeComponentVisibility(
             ArrayMap<String, ? extends PackageStateInternal> existingSettings) {
+        if (Flags.appsFilterSerializeComponentVisibilityRecompute()) {
+            recomputeComponentVisibilityLocked(existingSettings);
+        } else {
+            recomputeComponentVisibilityOld(existingSettings);
+        }
+    }
+
+    private void recomputeComponentVisibilityLocked(
+            ArrayMap<String, ? extends PackageStateInternal> existingSettings) {
+        // Fast path: avoid lock if recomputation is not required.
+        if (!mQueriesViaComponentRequireRecompute.get()) {
+            return;
+        }
+        synchronized (mRecomputeComponentVisibilityLock) {
+            if (!mQueriesViaComponentRequireRecompute.get()) {
+                return;
+            }
+            long copiedVersion = mRecomputeVersion.get();
+            final WatchedArraySet<String> protectedBroadcasts;
+            final ArraySet<Integer> forceQueryable;
+            // Acquire locks to get a consistent snapshot of broadcasts and force queryable.
+            synchronized (mProtectedBroadcastsLock) {
+                synchronized (mForceQueryableLock) {
+                    protectedBroadcasts = new WatchedArraySet<String>(mProtectedBroadcasts);
+                    forceQueryable = new ArraySet<Integer>(mForceQueryable.untrackedStorage());
+                }
+            }
+            final ComputeComponentVisibility computer =
+                    new ComputeComponentVisibility(existingSettings, forceQueryable,
+                            protectedBroadcasts);
+            SparseSetArray<Integer> queriesViaComponent = computer.execute();
+            synchronized (mQueriesViaComponentLock) {
+                mQueriesViaComponent = new WatchedSparseSetArray<>(queriesViaComponent);
+                mQueriesViaComponentSnapshot = new SnapshotCache.Auto<>(
+                        mQueriesViaComponent, mQueriesViaComponent,
+                        "AppsFilter.mQueriesViaComponent");
+            }
+
+            if (mRecomputeVersion.get() == copiedVersion) {
+                mQueriesViaComponentRequireRecompute.set(false);
+            }
+        }
+        onChanged();
+    }
+
+    private void recomputeComponentVisibilityOld(
+            ArrayMap<String, ? extends PackageStateInternal> existingSettings) {
         final WatchedArraySet<String> protectedBroadcasts;
         final ArraySet<Integer> forceQueryable;
         synchronized (mProtectedBroadcastsLock) {
@@ -1076,13 +1152,15 @@ public final class AppsFilterImpl extends AppsFilterLocked implements Watchable,
         synchronized (mForceQueryableLock) {
             forceQueryable = new ArraySet<Integer>(mForceQueryable.untrackedStorage());
         }
-        final ParallelComputeComponentVisibility computer = new ParallelComputeComponentVisibility(
-                existingSettings, forceQueryable, protectedBroadcasts);
+        final ComputeComponentVisibility computer =
+                new ComputeComponentVisibility(existingSettings, forceQueryable,
+                        protectedBroadcasts);
         SparseSetArray<Integer> queriesViaComponent = computer.execute();
         synchronized (mQueriesViaComponentLock) {
             mQueriesViaComponent = new WatchedSparseSetArray<>(queriesViaComponent);
             mQueriesViaComponentSnapshot = new SnapshotCache.Auto<>(
-                    mQueriesViaComponent, mQueriesViaComponent, "AppsFilter.mQueriesViaComponent");
+                    mQueriesViaComponent, mQueriesViaComponent,
+                    "AppsFilter.mQueriesViaComponent");
         }
 
         mQueriesViaComponentRequireRecompute.set(false);
@@ -1210,6 +1288,7 @@ public final class AppsFilterImpl extends AppsFilterLocked implements Watchable,
 
         synchronized (mForceQueryableLock) {
             mForceQueryable.remove(setting.getAppId());
+            mDynamicForceQueryable.remove(setting.getAppId());
         }
 
         boolean protectedBroadcastsChanged = false;
@@ -1231,6 +1310,7 @@ public final class AppsFilterImpl extends AppsFilterLocked implements Watchable,
 
         if (protectedBroadcastsChanged) {
             mQueriesViaComponentRequireRecompute.set(true);
+            mRecomputeVersion.incrementAndGet();
         }
 
         additionalChangedPackages = mOverlayReferenceMapper.removePkg(setting.getPackageName());
@@ -1331,5 +1411,34 @@ public final class AppsFilterImpl extends AppsFilterLocked implements Watchable,
         }
         FrameworkStatsLog.write(PACKAGE_MANAGER_APPS_FILTER_CACHE_UPDATE_REPORTED,
                 eventId, appId, latency, userCount, packageCount, mShouldFilterCache.size());
+    }
+
+    /**
+     * Adds a new package to the dynamic set of force-queryable packages.
+     */
+    public void addDynamicForceQueryablePackage(Computer snapshot, String packageName) {
+        synchronized (mForceQueryableLock) {
+            final ArrayMap<String, ? extends PackageStateInternal> settings =
+                    snapshot.getPackageStates();
+            PackageStateInternal targetSetting = settings.get(packageName);
+            if (targetSetting == null) {
+                return;
+            }
+
+            int targetAppId = targetSetting.getAppId();
+            mDynamicForceQueryable.add(targetAppId);
+
+            if (mCacheReady) {
+                synchronized (mCacheLock) {
+                    for (int i = 0; i < mShouldFilterCache.size(); i++) {
+                        int callingUid = mShouldFilterCache.keyAt(i);
+                        int userId = UserHandle.getUserId(callingUid);
+                        int targetUid = UserHandle.getUid(userId, targetAppId);
+                        mShouldFilterCache.put(callingUid, targetUid, false);
+                    }
+                }
+            }
+        }
+        onChanged();
     }
 }

@@ -21,6 +21,7 @@ import static android.content.res.FontResourcesParser.FontFamilyFilesResourceEnt
 import static android.content.res.FontResourcesParser.FontFileResourceEntry;
 import static android.content.res.FontResourcesParser.ProviderResourceEntry;
 
+import android.annotation.Hide;
 import android.annotation.IntDef;
 import android.annotation.IntRange;
 import android.annotation.NonNull;
@@ -49,6 +50,7 @@ import android.ravenwood.annotation.RavenwoodReplace;
 import android.system.ErrnoException;
 import android.system.OsConstants;
 import android.text.FontConfig;
+import android.text.TextUtils;
 import android.util.ArrayMap;
 import android.util.Base64;
 import android.util.Log;
@@ -99,8 +101,26 @@ public class Typeface {
 
     private static String TAG = "Typeface";
 
-    /** @hide */
-    public static final boolean ENABLE_LAZY_TYPEFACE_INITIALIZATION = true;
+    @Hide
+    public static final int GENERIC_FAMILY_SANS_SERIF_INDEX = 0;
+
+    @Hide
+    public static final class FrozenTextFlags {
+        private static final boolean DEFAULT_FONT_CUSTOMIZATION = Flags.defaultFontCustomization();
+
+        /**
+         * Returns the frozen configurableDefaultFont flag value.
+         *
+         * The OEM font customization does not support dynamic runtime override.
+         */
+        public static boolean defaultFontCustomization() {
+            return DEFAULT_FONT_CUSTOMIZATION;
+        }
+
+        private FrozenTextFlags() {}
+    }
+
+
 
     private static class NoImagePreloadHolder {
         static final NativeAllocationRegistry sRegistry =
@@ -163,7 +183,7 @@ public class Typeface {
             new LruCache<>(16);
     private static final Object sVariableCacheLock = new Object();
 
-    /** @hide */
+    @Hide
     @VisibleForTesting
     public static void clearTypefaceCachesForTestingPurpose() {
         synchronized (sWeightCacheLock) {
@@ -179,6 +199,48 @@ public class Typeface {
 
     @GuardedBy("SYSTEM_FONT_MAP_LOCK")
     static Typeface sDefaultTypeface;
+
+    private static final String SANS_SERIF_FAMILY_KEY = "sans-serif";
+
+    /**
+     * Override the default font configuration.
+     *
+     * @param fallbackName a fallback name, e.g. roboto
+     */
+    @Hide
+    public static void overrideDefaultFontForApp(@NonNull String fallbackName) {
+        if (!com.android.text.flags.Flags.defaultFontCustomization()) {
+            return;
+        }
+
+        if (TextUtils.isEmpty(fallbackName)) {
+            Log.e(TAG, "Ignoring empty default font.");
+            return;
+        }
+
+        if (fallbackName.equals(SANS_SERIF_FAMILY_KEY)) {
+            Log.e(TAG, SANS_SERIF_FAMILY_KEY + " cannot be used for the default font fallback");
+            return;
+        }
+
+        synchronized (SYSTEM_FONT_MAP_LOCK) {
+            Typeface newDefault = sSystemFontMap.get(fallbackName);
+            if (newDefault == null) {
+                Log.w(TAG, "android.graphics.text.default_font specifies " + fallbackName + " but "
+                        + "not found in the preloaded system font map");
+                return;
+            }
+
+            sSystemFontMap.put(SANS_SERIF_FAMILY_KEY, newDefault);
+            initializePendingTypefaceLocked(SANS_SERIF, fallbackName, sSystemFontMap);
+
+            if (DEFAULT_FAMILY.equals(SANS_SERIF_FAMILY_KEY)) {
+                setDefault(newDefault);
+            }
+
+            Log.i(TAG, "The default font is overridden to " + fallbackName);
+        }
+    }
 
     /**
      * sSystemFontMap is read only and unmodifiable.
@@ -212,24 +274,21 @@ public class Typeface {
      *
      * @return A SharedMemory used for creating Typeface. Maybe null if the lazy initialization is
      *         disabled or inside SystemServer or Zygote.
-     * @hide
      */
     @TestApi
     public static @Nullable SharedMemory getSystemFontMapSharedMemory() {
-        if (ENABLE_LAZY_TYPEFACE_INITIALIZATION) {
-            Objects.requireNonNull(sSystemFontMapSharedMemory);
-        }
+        Objects.requireNonNull(sSystemFontMapSharedMemory);
         return sSystemFontMapSharedMemory;
     }
 
     /**
      * DO NOT USE THIS FIELD DIRECTLY: This value is now 0 in case of pending Typeface.
-     * @hide
      */
+    @Hide
     @UnsupportedAppUsage
     public final long native_instance;
 
-    /** @hide */
+    @Hide
     public long getNativeInstance() {
         if (mPendingTypeface != null) {
             Typeface pendingTypeface = mPendingTypeface.get();
@@ -266,10 +325,7 @@ public class Typeface {
             throw new IllegalStateException(
                     "Do not call this method other than placeholder Typeface.");
         }
-        if (!mPendingTypeface.compareAndSet(null, initializedTypeface)) {
-            Log.w(TAG, "The initialized pending Typeface (" + mSystemFontFamilyName
-                    + ") is replaced with another Typeface.");
-        }
+        mPendingTypeface.set(initializedTypeface);
     }
 
     // Runtime re-point of an initialized placeholder (e.g. DEFAULT): the static final field
@@ -297,7 +353,8 @@ public class Typeface {
         return true;
     }
 
-    /** @hide */
+
+    @Hide
     @IntDef(value = {NORMAL, BOLD, ITALIC, BOLD_ITALIC})
     @Retention(RetentionPolicy.SOURCE)
     public @interface Style {}
@@ -307,7 +364,8 @@ public class Typeface {
     public static final int BOLD = 1;
     public static final int ITALIC = 2;
     public static final int BOLD_ITALIC = 3;
-    /** @hide */ public static final int STYLE_MASK = 0x03;
+
+    @Hide public static final int STYLE_MASK = 0x03;
 
     @UnsupportedAppUsage
     private @Style final int mStyle;
@@ -316,12 +374,14 @@ public class Typeface {
 
     // Value for weight and italic. Indicates the value is resolved by font metadata.
     // Must be the same as the C++ constant in core/jni/android/graphics/FontFamily.cpp
-    /** @hide */
+
+    @Hide
     public static final int RESOLVE_BY_FONT_TABLE = -1;
+
     /**
      * The key of the default font family.
-     * @hide
      */
+    @Hide
     public static final String DEFAULT_FAMILY = "sans-serif";
 
     private static volatile String sFontName = DEFAULT_FAMILY;
@@ -394,8 +454,8 @@ public class Typeface {
      *
      * Maybe null if this is not derived from other Typeface.
      * TODO(b/357707916): Make this public API.
-     * @hide
      */
+    @Hide
     @VisibleForTesting
     public final @Nullable Typeface getDerivedFrom() {
         return mDerivedFrom;
@@ -425,9 +485,9 @@ public class Typeface {
     }
 
     /**
-     * @hide
      * Used by Resources to load a font resource of type xml.
      */
+    @Hide
     @Nullable
     public static Typeface createFromResources(
             FamilyResourceEntry entry, AssetManager mgr, String path) {
@@ -523,8 +583,8 @@ public class Typeface {
 
     /**
      * Used by resources for cached loading if the font is available.
-     * @hide
      */
+    @Hide
     public static Typeface findFromCache(AssetManager mgr, String path) {
         synchronized (sDynamicCacheLock) {
             final String key = Builder.createAssetUid(mgr, path, 0 /* ttcIndex */, null /* axes */,
@@ -573,9 +633,11 @@ public class Typeface {
      * </p>
      */
     public static final class Builder {
-        /** @hide */
+
+        @Hide
         public static final int NORMAL_WEIGHT = 400;
-        /** @hide */
+
+        @Hide
         public static final int BOLD_WEIGHT = 700;
 
         // Kept for generating asset cache key.
@@ -650,8 +712,8 @@ public class Typeface {
          * @param assetManager The application's asset manager
          * @param path The file name of the font data in the asset directory
          * @param cookie a cookie for the asset
-         * @hide
          */
+        @Hide
         public Builder(@NonNull AssetManager assetManager, @NonNull String path, boolean isAsset,
                 int cookie) {
             mFontBuilder = new Font.Builder(assetManager, path, isAsset, cookie);
@@ -1171,8 +1233,8 @@ public class Typeface {
 
     /**
      * TODO(b/357707916): Make this public API.
-     * @hide
      */
+    @Hide
     public static Typeface createFromTypefaceWithVariation(@Nullable Typeface family,
             @NonNull List<FontVariationAxis> axes) {
         if (Flags.typefaceCacheForVarSettings()) {
@@ -1389,7 +1451,8 @@ public class Typeface {
     }
 
     // Constructor for pending Typeface. Do not use this other than Zygote init.
-    /** @hide */
+
+    @Hide
     @VisibleForTesting
     public Typeface(@Style int style, int weight, @Nullable String systemFontFamilyName) {
         native_instance = 0;
@@ -1406,14 +1469,13 @@ public class Typeface {
      *
      * <p>For testing only. Do not use the instance after this method is called.
      * It is safe to call this method twice or more on the same instance.
-     * @hide
      */
     @TestApi
     public void releaseNativeObjectForTest() {
         mCleaner.run();
     }
 
-    /** @hide */
+    @Hide
     public static Typeface getOverrideTypeface(@NonNull String familyName) {
         Typeface tf = FontController.getOverrideTypeface(familyName);
         return tf == null ? getSystemDefaultTypeface(familyName) : tf;
@@ -1423,15 +1485,14 @@ public class Typeface {
      * Returns the system typeface registered under the given name, or null if there is none.
      * Unlike {@link #getSystemDefaultTypeface(String)} this never substitutes
      * {@link #DEFAULT}, so a caller can tell a missing family from the default font.
-     *
-     * @hide
      */
+    @Hide
     @Nullable
     public static Typeface getSystemTypeface(@NonNull String familyName) {
         return sSystemFontMap.get(familyName);
     }
 
-    /** @hide */
+    @Hide
     public static Typeface getSystemDefaultTypeface(@NonNull String familyName) {
         Typeface tf = sSystemFontMap.get(familyName);
         if (familyName != null && familyName.startsWith(VARIABLE_FAMILY_PREFIX)) {
@@ -1448,9 +1509,8 @@ public class Typeface {
      * selected font, keeping their weights. The display, headline and title families follow
      * {@code headlineFamily}, and the body and label families follow {@code bodyFamily}.
      * Passing null for both uses the {@code variable-*} families as defined.
-     *
-     * @hide
      */
+    @Hide
     public static void setVariableFontFamilies(@Nullable String headlineFamily,
             @Nullable String bodyFamily) {
         sVariableHeadlineFamily = headlineFamily;
@@ -1474,7 +1534,8 @@ public class Typeface {
         return create(selected, weight, false);
     }
 
-    /** @hide */
+
+    @Hide
     @VisibleForTesting
     public static void initSystemDefaultTypefaces(Map<String, FontFamily[]> fallbacks,
             List<FontConfig.Alias> aliases,
@@ -1511,12 +1572,21 @@ public class Typeface {
 
     /**
      * Create a serialized system font mappings.
-     *
-     * @hide
      */
     @TestApi
     public static @NonNull SharedMemory serializeFontMap(@NonNull Map<String, Typeface> fontMap)
             throws IOException, ErrnoException {
+        return serializeFontMap(fontMap, Collections.emptyList());
+    }
+
+    /**
+     * Create a serialized system font mappings with generic family map.
+     */
+    @Hide
+    public static @NonNull SharedMemory serializeFontMap(
+            @NonNull Map<String, Typeface> fontMap,
+            List<String> genericFamilyMap
+    ) throws IOException, ErrnoException {
         long[] nativePtrs = new long[fontMap.size()];
         // The name table will not be large, so let's create a byte array in memory.
         ByteArrayOutputStream namesBytes = new ByteArrayOutputStream();
@@ -1525,6 +1595,13 @@ public class Typeface {
             nativePtrs[i++] = entry.getValue().getNativeInstance();
             writeString(namesBytes, entry.getKey());
         }
+
+        namesBytes.write(genericFamilyMap.size());
+        for (int j = 0; j < genericFamilyMap.size(); ++j) {
+            writeString(namesBytes, genericFamilyMap.get(j));
+        }
+
+
         // int (typefacesBytesCount), typefaces, namesBytes
         final int typefaceBytesCountSize = Integer.BYTES;
         int typefacesBytesCount = nativeWriteTypefaces(null, typefaceBytesCountSize, nativePtrs);
@@ -1549,6 +1626,7 @@ public class Typeface {
     }
 
     // buffer's byte order should be BIG_ENDIAN.
+
     /**
      * Deserialize the font mapping from the serialized byte buffer.
      *
@@ -1558,12 +1636,22 @@ public class Typeface {
      * If you call this method in a test, please make sure to destroy the
      * generated Typeface objects by calling
      * {@link #releaseNativeObjectForTest()}.
-     *
-     * @hide
      */
     @TestApi
     public static @NonNull long[] deserializeFontMap(
             @NonNull ByteBuffer buffer, @NonNull Map<String, Typeface> out)
+            throws IOException {
+        final List<String> unusedGenericFamilyMap = new ArrayList<>();
+        return deserializeFontMap(buffer, out, unusedGenericFamilyMap);
+    }
+
+    /**
+     * Deserialize font map with generic family map.
+     */
+    @Hide
+    public static @NonNull long[] deserializeFontMap(
+            @NonNull ByteBuffer buffer, @NonNull Map<String, Typeface> out,
+            List<String> outGenericFamilyMap)
             throws IOException {
         int typefacesBytesCount = buffer.getInt();
         // Note: Do not call buffer.slice(), as nativeReadTypefaces() expects
@@ -1578,6 +1666,12 @@ public class Typeface {
             String name = readString(buffer);
             out.put(name, new Typeface(nativePtr, name));
         }
+        int size = buffer.get();
+        for (int i = 0; i < size; ++i) {
+            String value = readString(buffer);
+            outGenericFamilyMap.add(value);
+        }
+
         return nativePtrs;
     }
 
@@ -1602,7 +1696,7 @@ public class Typeface {
         bos.write(value & 0xFF);
     }
 
-    /** @hide */
+    @Hide
     public static Map<String, Typeface> getSystemFontMap() {
         synchronized (SYSTEM_FONT_MAP_LOCK) {
             return sSystemFontMap;
@@ -1613,7 +1707,8 @@ public class Typeface {
      * Deserialize font map and set it as system font map. This method should be called at most once
      * per process.
      */
-    /** @hide */
+
+    @Hide
     @UiThread
     public static void setSystemFontMap(@Nullable SharedMemory sharedMemory)
             throws IOException, ErrnoException {
@@ -1637,20 +1732,23 @@ public class Typeface {
             }
             sSystemFontMapBuffer = sharedMemory.mapReadOnly().order(ByteOrder.BIG_ENDIAN);
             Map<String, Typeface> systemFontMap = new ArrayMap<>();
-            long[] nativePtrs = deserializeFontMap(sSystemFontMapBuffer, systemFontMap);
+            List<String> genericFamilyMap = new ArrayList<>();
+            long[] nativePtrs = deserializeFontMap(sSystemFontMapBuffer, systemFontMap,
+                    genericFamilyMap);
 
             // Initialize native font APIs. The native font API will read fonts.xml by itself if
             // Typeface is initialized with loadPreinstalledSystemFontMap.
             for (long ptr : nativePtrs) {
                 nativeAddFontCollections(ptr);
             }
-            setSystemFontMap(systemFontMap);
+
+            setSystemFontMap(systemFontMap, genericFamilyMap);
         } finally {
             Trace.traceEnd(Trace.TRACE_TAG_GRAPHICS);
         }
     }
 
-    /** @hide */
+    @Hide
     @GuardedBy("SYSTEM_FONT_MAP_LOCK")
     @VisibleForTesting
     public static void initializePendingTypefaceLocked(Typeface pending, String familyName,
@@ -1673,7 +1771,7 @@ public class Typeface {
         systemFontMap.put(familyName, pending);
     }
 
-    /** @hide */
+    @Hide
     public static void changeFont() {
         synchronized (sDynamicCacheLock) {
             sDynamicTypefaceCache.evictAll();
@@ -1745,17 +1843,38 @@ public class Typeface {
         }
     }
 
-    /** @hide */
+    @Hide
     public static String getFontName() {
         return sFontName;
     }
 
-    /** @hide */
+
+    @Hide
     @VisibleForTesting
-    public static void setSystemFontMap(Map<String, Typeface> systemFontMap) {
+    public static void setSystemFontMap(Map<String, Typeface> systemFontMap,
+            List<String> genericFamilyMap) {
         synchronized (SYSTEM_FONT_MAP_LOCK) {
             sSystemFontMap.clear();
             sSystemFontMap.putAll(systemFontMap);
+
+            // Currently only the single element (0th index, i.e. sans-serif) is supported.
+            if (FrozenTextFlags.defaultFontCustomization()
+                    && !genericFamilyMap.isEmpty()) {
+                String sansSerif = genericFamilyMap.getFirst();
+                Typeface tf = sSystemFontMap.get(sansSerif);
+
+                if (tf == null) {
+                    // If provided sans-serif is not available in the system font map, use "roboto"
+                    // as a fallback.
+                    tf = sSystemFontMap.get("roboto");
+                }
+                if (tf == null) {
+                    // Last resort: for some reason, even roboto is not found, use the first
+                    // Tyepface as a fallback.
+                    tf = sSystemFontMap.values().iterator().next();
+                }
+                sSystemFontMap.put("sans-serif", tf);
+            }
 
             // We can't assume DEFAULT_FAMILY available on Roboletric.
             if (sSystemFontMap.containsKey(DEFAULT_FAMILY)) {
@@ -1816,7 +1935,6 @@ public class Typeface {
      * @param defaults array of [default, default_bold, default_italic, default_bolditalic].
      * @param genericFamilies array of [sans-serif, serif, monospace]
      * @return return the old defaults and genericFamilies
-     * @hide
      */
     @TestApi
     @NonNull
@@ -1863,19 +1981,14 @@ public class Typeface {
         /* no-op */
     }
 
-    /** @hide */
+    @Hide
     public static void init() {
-        // Preload Roboto-Regular.ttf in Zygote for improving app launch performance.
-        preloadFontFile(SystemFonts.SYSTEM_FONT_DIR + "Roboto-Regular.ttf");
-        preloadFontFile(SystemFonts.SYSTEM_FONT_DIR + "RobotoStatic-Regular.ttf");
-
         String locale = SystemProperties.get("persist.sys.locale", "en-US");
         String script = ULocale.addLikelySubtags(ULocale.forLanguageTag(locale)).getScript();
 
         // The feature flag cannot be referred from Zygote. Use legacy fonts.xml for preloading font
         // files.
-        // TODO(nona): Use new XML file once the feature is fully launched.
-        FontConfig config = SystemFonts.getSystemPreinstalledFontConfigFromLegacyXml();
+        FontConfig config = SystemFonts.getSystemPreinstalledFontConfig();
         for (int i = 0; i < config.getFontFamilies().size(); ++i) {
             FontConfig.FontFamily family = config.getFontFamilies().get(i);
             if (!family.getLocaleList().isEmpty()) {
@@ -1896,6 +2009,17 @@ public class Typeface {
                 }
             }
         }
+        for (int i = 0; i < config.getNamedFamilyLists().size(); ++i) {
+            FontConfig.NamedFamilyList named = config.getNamedFamilyLists().get(i);
+            for (int j = 0; j < named.getFamilies().size(); ++j) {
+                FontConfig.FontFamily family = named.getFamilies().get(j);
+                if (family.getPreloadStrategy() == FontConfig.FontFamily.PRELOAD_STRATEGY_ALWAYS) {
+                    for (int k = 0; k < family.getFontList().size(); ++k) {
+                        preloadFontFile(family.getFontList().get(k).getFile().getAbsolutePath());
+                    }
+                }
+            }
+        }
     }
 
     private static void preloadFontFile(String filePath) {
@@ -1906,7 +2030,7 @@ public class Typeface {
         }
     }
 
-    /** @hide */
+    @Hide
     @VisibleForTesting
     public static void destroySystemFontMap() {
         synchronized (SYSTEM_FONT_MAP_LOCK) {
@@ -1938,22 +2062,23 @@ public class Typeface {
         cache.clear();
     }
 
-    /** @hide */
+    @Hide
     public static void loadPreinstalledSystemFontMap() {
         final FontConfig fontConfig = SystemFonts.getSystemPreinstalledFontConfig();
         final Map<String, FontFamily[]> fallback = SystemFonts.buildSystemFallback(fontConfig);
         final Map<String, Typeface> typefaceMap =
                 SystemFonts.buildSystemTypefaces(fontConfig, fallback);
-        setSystemFontMap(typefaceMap);
+
+        String override = System.getProperty("robolectric.graphics.text.generic_family", "");
+        setSystemFontMap(typefaceMap, List.of(TextUtils.split(override, ",")));
     }
 
     /**
      * {@link #loadPreinstalledSystemFontMap()} does not actually initialize the native
      * system font APIs. Add a new method to actually load the font files without going
      * through SharedMemory.
-     *
-     * @hide
      */
+    @Hide
     public static void loadNativeSystemFonts() {
         synchronized (SYSTEM_FONT_MAP_LOCK) {
             for (var type : sSystemFontMap.values()) {
@@ -1962,11 +2087,7 @@ public class Typeface {
         }
     }
 
-    static {
-        if (!ENABLE_LAZY_TYPEFACE_INITIALIZATION) {
-            loadPreinstalledSystemFontMap();
-        }
-    }
+
 
     @Override
     public boolean equals(Object o) {
@@ -1990,7 +2111,7 @@ public class Typeface {
         return result;
     }
 
-    /** @hide */
+    @Hide
     public boolean isSupportedAxes(int axis) {
         synchronized (this) {
             if (mSupportedAxes == null) {
@@ -2004,7 +2125,7 @@ public class Typeface {
     }
 
 
-    /** @hide */
+    @Hide
     public static boolean setFontRenderingBackend(int type) {
         return nativeSetFontRenderingBackend(type);
     }

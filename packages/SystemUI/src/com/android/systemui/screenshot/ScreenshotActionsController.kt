@@ -18,7 +18,7 @@ package com.android.systemui.screenshot
 
 import android.app.assist.AssistContent
 import android.util.Log
-import com.android.systemui.screenshot.ui.viewmodel.ActionButtonAppearance
+import com.android.systemui.screenshot.ui.viewmodel.ActionButton
 import com.android.systemui.screenshot.ui.viewmodel.PreviewAction
 import com.android.systemui.screenshot.ui.viewmodel.ScreenshotViewModel
 import dagger.assisted.Assisted
@@ -70,9 +70,9 @@ constructor(
         }
     }
 
-    fun onScrollChipInvalidated() {
+    fun onScrollChipInvalidated(remove: Boolean = false) {
         for (provider in actionProviders.values) {
-            provider.onScrollChipInvalidated()
+            provider.onScrollChipInvalidated(remove)
         }
     }
 
@@ -97,25 +97,21 @@ constructor(
             }
         }
 
-        fun provideActionButton(
-            appearance: ActionButtonAppearance,
-            showDuringEntrance: Boolean,
-            onClick: () -> Unit,
-        ): Int {
+        fun provideActionButton(action: ActionButton): Int {
             if (screenshotId == currentScreenshotId) {
-                return viewModel.addAction(appearance, showDuringEntrance, onClick)
+                return viewModel.addAction(action)
             }
-            return 0
+            return BUTTON_UNINITIALIZED
         }
 
-        fun updateActionButtonAppearance(buttonId: Int, appearance: ActionButtonAppearance) {
-            if (screenshotId == currentScreenshotId) {
-                viewModel.updateActionAppearance(buttonId, appearance)
+        fun updateActionButtonLabel(buttonId: Int, label: CharSequence) {
+            if (screenshotId == currentScreenshotId && buttonId != BUTTON_UNINITIALIZED) {
+                viewModel.updateActionLabel(buttonId, label)
             }
         }
 
         fun updateActionButtonVisibility(buttonId: Int, visible: Boolean) {
-            if (screenshotId == currentScreenshotId) {
+            if (screenshotId == currentScreenshotId && buttonId != BUTTON_UNINITIALIZED) {
                 viewModel.setActionVisibility(buttonId, visible)
             }
         }
@@ -138,5 +134,6 @@ constructor(
 
     companion object {
         private const val TAG = "ScreenshotActionsCtrl"
+        const val BUTTON_UNINITIALIZED = -1
     }
 }

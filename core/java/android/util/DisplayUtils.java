@@ -16,6 +16,7 @@
 
 package android.util;
 
+import android.annotation.Hide;
 import android.content.Context;
 import android.content.res.Resources;
 import android.view.Display;
@@ -25,9 +26,9 @@ import com.android.internal.R;
 
 /**
  * Utils for loading display related resources and calculations.
- *
- * @hide
  */
+@android.ravenwood.annotation.RavenwoodKeepWholeClass
+@Hide
 public class DisplayUtils {
 
     /**

@@ -18,6 +18,7 @@ package android.window;
 
 import static android.os.Trace.TRACE_TAG_WINDOW_MANAGER;
 
+import android.annotation.Hide;
 import android.annotation.IntDef;
 import android.annotation.NonNull;
 import android.annotation.RequiresPermission;
@@ -44,9 +45,8 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Retrieve or request app snapshots in system.
- *
- * @hide
  */
+@Hide
 public class TaskSnapshotManager {
 
     private static final String TAG = "TaskSnapshotManager";
@@ -68,9 +68,8 @@ public class TaskSnapshotManager {
 
     /**
      * Flags for which kind of resolution snapshot.
-     *
-     * @hide
      */
+    @Hide
     @IntDef(prefix = { "RESOLUTION_" }, value = {
             RESOLUTION_HIGH,
             RESOLUTION_LOW,

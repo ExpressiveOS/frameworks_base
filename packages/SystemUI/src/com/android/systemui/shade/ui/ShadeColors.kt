@@ -22,6 +22,7 @@ import android.graphics.Color
 import android.os.UserHandle
 import android.provider.Settings
 import com.android.internal.graphics.ColorUtils
+import com.android.systemui.common.shared.colors.BlurPanelColors.panelColor
 import com.android.systemui.res.R
 
 object ShadeColors {
@@ -71,14 +72,16 @@ object ShadeColors {
                 shadePanelStandard(context)
             } else if (withScrim) {
                 ColorUtils.compositeColors(
-                    shadePanelStandard(context),
+                    panelColor(context, true),
                     shadePanelScrimBehind(context),
                 )
             } else {
-                shadePanelStandard(context)
+                panelColor(context, true)
             }
-        } else {
+        } else if (isBlackTheme(context)) {
             shadePanelFallback(context)
+        } else {
+            panelColor(context, false)
         }
     }
 
@@ -153,7 +156,6 @@ object ShadeColors {
             context.getColor(R.color.shade_panel_fallback)
         }
     }
-
     @JvmStatic
     private fun notificationScrimStandard(context: Context): Int {
         if (isBlackTheme(context)) {

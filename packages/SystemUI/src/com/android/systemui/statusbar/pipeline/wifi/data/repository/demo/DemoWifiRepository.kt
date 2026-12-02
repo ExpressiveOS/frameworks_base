@@ -48,6 +48,9 @@ constructor(
     private val _isWifiDefault = MutableStateFlow(false)
     override val isWifiDefault: StateFlow<Boolean> = _isWifiDefault
 
+    private val _isWifiRestricted = MutableStateFlow(false)
+    override val isWifiRestricted: StateFlow<Boolean> = _isWifiRestricted
+
     private val _wifiNetwork = MutableStateFlow<WifiNetworkModel>(WifiNetworkModel.Inactive())
     override val wifiNetwork: StateFlow<WifiNetworkModel> = _wifiNetwork
 
@@ -86,10 +89,9 @@ constructor(
     }
 
     fun startProcessingCommands() {
-        demoCommandJob =
-            scope.launch {
-                dataSource.wifiEvents.filterNotNull().collect { event -> processEvent(event) }
-            }
+        demoCommandJob = scope.launch {
+            dataSource.wifiEvents.filterNotNull().collect { event -> processEvent(event) }
+        }
     }
 
     fun stopProcessingCommands() {

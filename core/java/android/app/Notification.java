@@ -21,6 +21,7 @@ import static android.app.Flags.FLAG_BRIDGED_NOTIFICATIONS;
 import static android.app.Flags.FLAG_NM_SUMMARIZATION_ALL;
 import static android.app.Flags.FLAG_NOTIFICATION_IS_ANIMATED_ACTION_API;
 import static android.app.Flags.apiMetricStyle;
+import static android.app.Flags.notificationsReduceImageSizesPutExtras;
 import static android.app.Flags.richOngoingImprovements;
 import static android.app.admin.DevicePolicyResources.Drawables.Source.NOTIFICATION;
 import static android.app.admin.DevicePolicyResources.Drawables.Style.SOLID_COLORED;
@@ -28,6 +29,7 @@ import static android.app.admin.DevicePolicyResources.Drawables.WORK_PROFILE_ICO
 import static android.app.admin.DevicePolicyResources.UNDEFINED;
 import static android.graphics.drawable.Icon.TYPE_URI;
 import static android.graphics.drawable.Icon.TYPE_URI_ADAPTIVE_BITMAP;
+import static android.text.TextDirectionHeuristics.FIRSTSTRONG_LTR;
 import static android.util.TypedValue.COMPLEX_UNIT_PX;
 import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
 import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
@@ -44,11 +46,13 @@ import android.annotation.Dimension;
 import android.annotation.DrawableRes;
 import android.annotation.ElapsedRealtimeLong;
 import android.annotation.FlaggedApi;
+import android.annotation.Hide;
 import android.annotation.IdRes;
 import android.annotation.IntDef;
 import android.annotation.IntRange;
 import android.annotation.NonNull;
 import android.annotation.Nullable;
+import android.annotation.RemovedFromApi;
 import android.annotation.RequiresPermission;
 import android.annotation.SdkConstant;
 import android.annotation.SdkConstant.SdkConstantType;
@@ -74,6 +78,7 @@ import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.content.res.TypedArray;
 import android.graphics.Bitmap;
+import android.graphics.BitmapCache;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.PorterDuff;
@@ -152,7 +157,9 @@ import java.time.YearMonth;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -179,9 +186,7 @@ public class Notification implements Parcelable
 {
     private static final String TAG = "Notification";
 
-    /**
-     * @hide
-     */
+    @Hide
     @Retention(RetentionPolicy.SOURCE)
     @IntDef({
             FOREGROUND_SERVICE_DEFAULT,
@@ -317,8 +322,8 @@ public class Notification implements Parcelable
     /**
      * Maximum number of (generic) action buttons in a notification (contextual action buttons are
      * handled separately).
-     * @hide
      */
+    @Hide
     public static final int MAX_ACTION_BUTTONS = 3;
 
     /**
@@ -375,8 +380,8 @@ public class Notification implements Parcelable
 
     /**
      * The creation time of the notification
-     * @hide
      */
+    @Hide
     public long creationTime;
 
     /**
@@ -708,15 +713,11 @@ public class Notification implements Parcelable
     /**
      * Bit to be bitwise-ORed into the {@link #flags} field that should be
      * set if this notification is the group summary for an auto-group of notifications.
-     *
-     * @hide
      */
     @SystemApi
     public static final int FLAG_AUTOGROUP_SUMMARY  = 0x00000400;
 
-    /**
-     * @hide
-     */
+    @Hide
     public static final int FLAG_CAN_COLORIZE = 0x00000800;
 
     /**
@@ -735,8 +736,8 @@ public class Notification implements Parcelable
      * set by the system if this notification is not dismissible.
      *
      * <p>This flag is for internal use only; applications cannot set it directly.
-     * @hide
      */
+    @Hide
     public static final int FLAG_NO_DISMISS = 0x00002000;
 
     /**
@@ -745,8 +746,8 @@ public class Notification implements Parcelable
      * full screen intents.
      *
      * <p>This flag is for internal use only; applications cannot set this flag directly.
-     * @hide
      */
+    @Hide
     public static final int FLAG_FSI_REQUESTED_BUT_DENIED = 0x00004000;
 
     /**
@@ -754,19 +755,14 @@ public class Notification implements Parcelable
      * set if this notification represents a currently running user-initiated job.
      *
      * <p>This flag is for internal use only; applications cannot set this flag directly.
-     * @hide
      */
     @TestApi
     public static final int FLAG_USER_INITIATED_JOB = 0x00008000;
 
-    /**
-     * @hide
-     */
+    @Hide
     public static final int FLAG_ALWAYS_SHOW_TICKER = 0x01000000;
 
-    /**
-     * @hide
-     */
+    @Hide
     public static final int FLAG_ONLY_UPDATE_TICKER = 0x02000000;
 
     /**
@@ -774,8 +770,8 @@ public class Notification implements Parcelable
      * set if this notification has been lifetime extended due to a direct reply.
      *
      * <p>This flag is for internal use only; applications cannot set this flag directly.
-     * @hide
      */
+    @Hide
     public static final int FLAG_LIFETIME_EXTENDED_BY_DIRECT_REPLY = 0x00010000;
 
     /**
@@ -783,8 +779,8 @@ public class Notification implements Parcelable
      * set by the system if this notification is silent.
      *
      * <p>This flag is for internal use only; applications cannot set this flag directly.
-     * @hide
      */
+    @Hide
     @FlaggedApi(android.service.notification.Flags.FLAG_NOTIFICATION_SILENT_FLAG)
     public static final int FLAG_SILENT = 1 << 17;  //0x00020000
 
@@ -804,9 +800,47 @@ public class Notification implements Parcelable
      * set by the system if this notification is associated with a ComputerControlSession.
      *
      * <p>This flag is for internal use only; applications cannot set this flag directly.
-     * @hide
      */
+    @Hide
     public static final int FLAG_COMPUTER_CONTROL = 0x00080000;
+
+    /**
+     * If the requesting app is capable of setting agent tasks, this notification's icon will not
+     * show in the status bar.
+     *
+     * @see StatusBarManager#canSetAgentTask
+     */
+    @FlaggedApi(Flags.FLAG_STATUS_BAR_AGENT_ICON)
+    public static final int FLAG_AGENT_TASK_INTERACTION_HIDE_STATUS_BAR_ICON = 1 << 0;
+
+    /**
+     * If the requesting app is capable of setting agent tasks, this notification should be hide its
+     * visual alerts.
+     *
+     * @see StatusBarManager#canSetAgentTask
+     */
+    @FlaggedApi(Flags.FLAG_STATUS_BAR_AGENT_ICON)
+    public static final int FLAG_AGENT_TASK_INTERACTION_HIDE_VISUAL_ALERTS = 1 << 1;
+
+    @Hide
+    @Retention(RetentionPolicy.SOURCE)
+    @IntDef(flag = true, prefix = { "FLAG_AGENT_TASK_INTERACTION_" }, value = {
+            FLAG_AGENT_TASK_INTERACTION_HIDE_STATUS_BAR_ICON,
+            FLAG_AGENT_TASK_INTERACTION_HIDE_VISUAL_ALERTS,
+    })
+    public @interface AgentTaskInteractionFlag {}
+
+    private int mAgentInteractionFlags = 0;
+
+    /**
+     * Gets the agent interaction flags for this notification.
+     */
+    @FlaggedApi(Flags.FLAG_STATUS_BAR_AGENT_ICON)
+    @AgentTaskInteractionFlag
+    @UnsupportedAppUsage
+    public int getAgentInteractionFlags() {
+        return mAgentInteractionFlags;
+    }
 
     private static final Set<Class<? extends Style>> PLATFORM_STYLE_CLASSES = Set.of(
             BigTextStyle.class,
@@ -838,33 +872,33 @@ public class Notification implements Parcelable
 
     private static boolean isStandardLayout(int layoutId) {
         return switch (layoutId) {
-            case R.layout.notification_2025_template_collapsed_base,
-                 R.layout.notification_2025_template_expanded_base,
-                 R.layout.notification_2025_template_heads_up_base,
-                 R.layout.notification_2025_template_header,
-                 R.layout.notification_2025_template_collapsed_conversation,
-                 R.layout.notification_2025_template_expanded_conversation,
-                 R.layout.notification_2025_template_collapsed_call,
-                 R.layout.notification_2025_template_expanded_call,
-                 R.layout.notification_2025_template_collapsed_messaging,
-                 R.layout.notification_2025_template_expanded_messaging,
-                 R.layout.notification_2025_template_collapsed_media,
-                 R.layout.notification_2025_template_expanded_media,
-                 R.layout.notification_2025_template_expanded_big_picture,
-                 R.layout.notification_2025_template_expanded_big_text,
-                 R.layout.notification_2025_template_expanded_progress,
-                 R.layout.notification_2025_template_expanded_inbox -> true;
-            case R.layout.notification_2025_template_collapsed_metric
+            case R.layout.notification_template_collapsed_base,
+                 R.layout.notification_template_expanded_base,
+                 R.layout.notification_template_heads_up_base,
+                 R.layout.notification_template_header,
+                 R.layout.notification_template_collapsed_conversation,
+                 R.layout.notification_template_expanded_conversation,
+                 R.layout.notification_template_collapsed_call,
+                 R.layout.notification_template_expanded_call,
+                 R.layout.notification_template_collapsed_messaging,
+                 R.layout.notification_template_expanded_messaging,
+                 R.layout.notification_template_collapsed_media,
+                 R.layout.notification_template_expanded_media,
+                 R.layout.notification_template_expanded_big_picture,
+                 R.layout.notification_template_expanded_big_text,
+                 R.layout.notification_template_expanded_progress,
+                 R.layout.notification_template_expanded_inbox -> true;
+            case R.layout.notification_template_collapsed_metric
                     -> Flags.apiMetricStyle();
-            case R.layout.notification_2025_template_expanded_metric
+            case R.layout.notification_template_expanded_metric
                     -> Flags.apiMetricStyle();
-            case R.layout.notification_2025_template_expanded_single_metric
+            case R.layout.notification_template_expanded_single_metric
                     -> Flags.apiMetricStyle();
             default -> false;
         };
     }
 
-    /** @hide */
+    @Hide
     @IntDef(flag = true, prefix = {"FLAG_"}, value = {
             FLAG_SHOW_LIGHTS,
             FLAG_ONGOING_EVENT,
@@ -891,7 +925,7 @@ public class Notification implements Parcelable
 
     public int flags;
 
-    /** @hide */
+    @Hide
     @IntDef(prefix = { "PRIORITY_" }, value = {
             PRIORITY_DEFAULT,
             PRIORITY_LOW,
@@ -1018,7 +1052,7 @@ public class Notification implements Parcelable
     @FlaggedApi(Flags.FLAG_API_NOTIFICATION_SEMANTIC_STYLE)
     public static final int SEMANTIC_STYLE_DANGER = 4;
 
-    /** @hide */
+    @Hide
     @IntDef(prefix = { "SEMANTIC_STYLE_" }, value = {
             SEMANTIC_STYLE_UNSPECIFIED,
             SEMANTIC_STYLE_INFO,
@@ -1053,8 +1087,8 @@ public class Notification implements Parcelable
     /**
      * Returns the color resource corresponding to a {@link SemanticStyle}, or {@code null} if the
      * value is either {@link #SEMANTIC_STYLE_UNSPECIFIED} or out of the range of known values.
-     * @hide
      */
+    @Hide
     @FlaggedApi(Flags.FLAG_API_NOTIFICATION_SEMANTIC_STYLE)
     @Nullable
     @ColorRes
@@ -1088,8 +1122,8 @@ public class Notification implements Parcelable
 
     /**
      * Special value of {@link #color} used as a place holder for an invalid color.
-     * @hide
      */
+    @Hide
     @ColorInt
     public static final int COLOR_INVALID = 1;
 
@@ -1114,7 +1148,7 @@ public class Notification implements Parcelable
      */
     public @Visibility int visibility;
 
-    /** @hide */
+    @Hide
     @IntDef(prefix = { "VISIBILITY_" }, value = {
             VISIBILITY_PUBLIC,
             VISIBILITY_PRIVATE,
@@ -1145,9 +1179,7 @@ public class Notification implements Parcelable
      */
     public static final int VISIBILITY_SECRET = -1;
 
-    /**
-     * @hide
-     */
+    @Hide
     @IntDef(prefix = "VISIBILITY_", value = {
             VISIBILITY_PUBLIC,
             VISIBILITY_PRIVATE,
@@ -1241,21 +1273,18 @@ public class Notification implements Parcelable
 
     /**
      * Notification category: extreme car emergencies.
-     * @hide
      */
     @SystemApi
     public static final String CATEGORY_CAR_EMERGENCY = "car_emergency";
 
     /**
      * Notification category: car warnings.
-     * @hide
      */
     @SystemApi
     public static final String CATEGORY_CAR_WARNING = "car_warning";
 
     /**
      * Notification category: general car system information.
-     * @hide
      */
     @SystemApi
     public static final String CATEGORY_CAR_INFORMATION = "car_information";
@@ -1335,37 +1364,30 @@ public class Notification implements Parcelable
      * All pending intents in the notification as the system needs to be able to access them but
      * touching the extras bundle in the system process is not safe because the bundle may contain
      * custom parcelable objects.
-     *
-     * @hide
      */
+    @Hide
     @UnsupportedAppUsage
     public ArraySet<PendingIntent> allPendingIntents;
 
     /**
      * Token identifying the notification that is applying doze/bgcheck allowlisting to the
      * pending intents inside of it, so only those will get the behavior.
-     *
-     * @hide
      */
+    @Hide
     private IBinder mAllowlistToken;
 
     /**
      * Must be set by a process to start associating tokens with Notification objects
      * coming in to it.  This is set by NotificationManagerService.
-     *
-     * @hide
      */
+    @Hide
     static public IBinder processAllowlistToken;
 
-    /**
-     * @hide
-     */
+    @Hide
     public static final String EXTRA_CONTAINS_SUMMARIZATION
             = "android.app.extra.contains_summarization";
 
-    /**
-     * @hide
-     */
+    @Hide
     public static final String EXTRA_APP_SUMMARIZATION
             = "android.app.extra.app_summarization";
 
@@ -1386,6 +1408,15 @@ public class Notification implements Parcelable
      * {@link Builder#setContentText(CharSequence)}.
      */
     public static final String EXTRA_TEXT = "android.text";
+
+    /**
+     * {@link #extras} key: this is the accessibility live region mode for the notification text,
+     * as one of {@link android.view.View#ACCESSIBILITY_LIVE_REGION_NONE},
+     * {@link android.view.View#ACCESSIBILITY_LIVE_REGION_POLITE}, or
+     * {@link android.view.View#ACCESSIBILITY_LIVE_REGION_ASSERTIVE}.
+     */
+    @Hide
+    public static final String EXTRA_TEXT_LIVE_REGION = "android.textLiveRegion";
 
     /**
      * {@link #extras} key: this is a third line of text, as supplied to
@@ -1430,8 +1461,8 @@ public class Notification implements Parcelable
      * recent entry at the 0 index, the second most recent at the 1 index, etc.
      *
      * @see Builder#setRemoteInputHistory(RemoteInputHistoryItem[])
-     * @hide
      */
+    @Hide
     public static final String EXTRA_REMOTE_INPUT_HISTORY_ITEMS = "android.remoteInputHistoryItems";
 
     /**
@@ -1440,9 +1471,8 @@ public class Notification implements Parcelable
      *
      * <p>If set to {@code true}, then the view displaying the remote input history from
      * {@link Builder#setRemoteInputHistory(CharSequence[])} will have a progress spinner.
-     *
-     * @hide
      */
+    @Hide
     public static final String EXTRA_SHOW_REMOTE_INPUT_SPINNER = "android.remoteInputSpinner";
 
     /**
@@ -1450,9 +1480,8 @@ public class Notification implements Parcelable
      * {@link Builder#setHideSmartReplies(boolean)}.
      *
      * <p>If set to {@code true}, then any smart reply buttons will be hidden.
-     *
-     * @hide
      */
+    @Hide
     public static final String EXTRA_HIDE_SMART_REPLIES = "android.hideSmartReplies";
 
     /**
@@ -1478,9 +1507,8 @@ public class Notification implements Parcelable
     /**
      * {@link #extras} key: very short text summarizing the most critical information contained in
      * the notification.
-     *
-     * @hide
      */
+    @Hide
     public static final String EXTRA_SHORT_CRITICAL_TEXT = "android.shortCriticalText";
 
     /**
@@ -1607,7 +1635,6 @@ public class Notification implements Parcelable
     /**
      * Allow certain system-generated notifications to appear before the device is provisioned.
      * Only available to notifications coming from the android package.
-     * @hide
      */
     @SystemApi
     @RequiresPermission(android.Manifest.permission.NOTIFICATION_DURING_SETUP)
@@ -1634,7 +1661,6 @@ public class Notification implements Parcelable
      * {@link #extras} key: A {@code CharSequence} name of a remote device used for a media session
      * associated with a {@link Notification.MediaStyle} notification. This will show in the media
      * controls output switcher instead of the local device name.
-     * @hide
      */
     @TestApi
     public static final String EXTRA_MEDIA_REMOTE_DEVICE = "android.mediaRemoteDevice";
@@ -1642,7 +1668,6 @@ public class Notification implements Parcelable
     /**
      * {@link #extras} key: A {@code int} resource ID for an icon that should show in the output
      * switcher of the media controls for a {@link Notification.MediaStyle} notification.
-     * @hide
      */
     @TestApi
     public static final String EXTRA_MEDIA_REMOTE_ICON = "android.mediaRemoteIcon";
@@ -1651,7 +1676,6 @@ public class Notification implements Parcelable
      * {@link #extras} key: A {@code PendingIntent} that will replace the default action for the
      * media controls output switcher chip, associated with a {@link Notification.MediaStyle}
      * notification. This should launch an activity.
-     * @hide
      */
     @TestApi
     public static final String EXTRA_MEDIA_REMOTE_INTENT = "android.mediaRemoteIntent";
@@ -1686,10 +1710,10 @@ public class Notification implements Parcelable
      */
     public static final String EXTRA_CONVERSATION_TITLE = "android.conversationTitle";
 
-    /** @hide */
+    @Hide
     public static final String EXTRA_CONVERSATION_ICON = "android.conversationIcon";
 
-    /** @hide */
+    @Hide
     public static final String EXTRA_CONVERSATION_UNREAD_MESSAGE_COUNT =
             "android.conversationUnreadMessageCount";
 
@@ -1793,8 +1817,8 @@ public class Notification implements Parcelable
      * {@link ProgressStyle#setProgressSegments}
      * or {@link ProgressStyle#addProgressSegment(ProgressStyle.Segment)}.
      * This extra is a parcelable array list of bundles.
-     * @hide
      */
+    @Hide
     public static final String EXTRA_PROGRESS_SEGMENTS = "android.progressSegments";
 
     /**
@@ -1804,40 +1828,40 @@ public class Notification implements Parcelable
      * {@link ProgressStyle#setProgressPoints}
      * or {@link ProgressStyle#addProgressPoint(ProgressStyle.Point)}.
      * This extra is a parcelable array list of bundles.
-     * @hide
      */
+    @Hide
     public static final String EXTRA_PROGRESS_POINTS = "android.progressPoints";
 
     /**
      * {@link #extras} key: whether the progress bar should be styled by its progress as
      * supplied to {@link ProgressStyle#setStyledByProgress}.
      * This extra is a boolean.
-     * @hide
      */
+    @Hide
     public static final String EXTRA_STYLED_BY_PROGRESS = "android.styledByProgress";
 
     /**
      * {@link #extras} key: this is an {@link Icon} of an image to be
      * shown as progress bar progress tracker icon in {@link ProgressStyle}, supplied to
      * {@link ProgressStyle#setProgressTrackerIcon(Icon)}.
-     * @hide
      */
+    @Hide
     public static final String EXTRA_PROGRESS_TRACKER_ICON = "android.progressTrackerIcon";
 
     /**
      * {@link #extras} key: this is an {@link Icon} of an image to be
      * shown at the beginning of the progress bar in {@link ProgressStyle}, supplied to
      * {@link ProgressStyle#setProgressStartIcon(Icon)}.
-     * @hide
      */
+    @Hide
     public static final String EXTRA_PROGRESS_START_ICON = "android.progressStartIcon";
 
     /**
      * {@link #extras} key: this is an {@link Icon} of an image to be
      * shown at the end of the progress bar in {@link ProgressStyle}, supplied to
      * {@link ProgressStyle#setProgressEndIcon(Icon)}.
-     * @hide
      */
+    @Hide
     public static final String EXTRA_PROGRESS_END_ICON = "android.progressEndIcon";
 
     /**
@@ -1847,19 +1871,13 @@ public class Notification implements Parcelable
     @FlaggedApi(Flags.FLAG_OPT_IN_RICH_ONGOING)
     public static final String EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing";
 
-    /**
-     * @hide
-     */
+    @Hide
     public static final String EXTRA_BUILDER_APPLICATION_INFO = "android.appInfo";
 
-    /**
-     * @hide
-     */
+    @Hide
     public static final String EXTRA_CONTAINS_CUSTOM_VIEW = "android.contains.customView";
 
-    /**
-     * @hide
-     */
+    @Hide
     public static final String EXTRA_REDUCED_IMAGES = "android.reduced.images";
 
     /**
@@ -1888,7 +1906,6 @@ public class Notification implements Parcelable
      */
     public static final String EXTRA_AUDIO_CONTENTS_URI = "android.audioContents";
 
-    /** @hide */
     @SystemApi
     @RequiresPermission(android.Manifest.permission.SUBSTITUTE_NOTIFICATION_APP_NAME)
     public static final String EXTRA_SUBSTITUTE_APP_NAME = "android.substName";
@@ -1899,23 +1916,19 @@ public class Notification implements Parcelable
      * only if any of the given apps do not already have a properly tagged
      * {@link #FLAG_FOREGROUND_SERVICE} notification currently visible to the user.
      * This is a string array of all package names of the apps.
-     * @hide
      */
+    @Hide
     public static final String EXTRA_FOREGROUND_APPS = "android.foregroundApps";
 
     /**
      * Extra provided to indicate that the notification icon shouldn't be shown in the status bar.
-     *
-     * @hide
      */
     @SystemApi
     @RequiresPermission(android.Manifest.permission.HIDE_STATUS_BAR_NOTIFICATION)
     public static final String EXTRA_HIDE_STATUS_BAR_NOTIFICATION =
             "android.hideStatusBarNotification";
 
-    /**
-     * @hide
-     */
+    @Hide
     public static final String EXTRA_SUMMARIZED_CONTENT = "android.summarization";
 
     /**
@@ -1939,9 +1952,8 @@ public class Notification implements Parcelable
     /**
      * {@link InstantSource} used for obtaining "now". Normally {@link InstantSource#system()},
      * but overridable for testing.
-     *
-     * @hide
      */
+    @Hide
     @Nullable
     @VisibleForTesting
     public static InstantSource sSystemClock = InstantSource.system();
@@ -1949,9 +1961,8 @@ public class Notification implements Parcelable
     /**
      * Provider of "elapsedRealTime" (milliseconds since boot, not affected by moving the system
      * clock). Normally {@link SystemClock#elapsedRealtime()}, but overridable for testing.
-     *
-     * @hide
      */
+    @Hide
     @Nullable
     @VisibleForTesting
     public static LongSupplier sElapsedRealtimeClock = () -> SystemClock.elapsedRealtime();
@@ -1972,7 +1983,7 @@ public class Notification implements Parcelable
     private BubbleMetadata mBubbleMetadata;
     private BridgedNotificationMetadata mBridgedNotificationMetadata;
 
-    /** @hide */
+    @Hide
     @IntDef(prefix = { "GROUP_ALERT_" }, value = {
             GROUP_ALERT_ALL, GROUP_ALERT_CHILDREN, GROUP_ALERT_SUMMARY
     })
@@ -2014,9 +2025,8 @@ public class Notification implements Parcelable
     /**
      * Constant for the {@link Builder#setGroup(String) group key} that is added to notifications
      * that are not already grouped when {@link Builder#setSilent(boolean)} is used.
-     *
-     * @hide
      */
+    @Hide
     @Deprecated
     public static final String GROUP_KEY_SILENT = "silent";
 
@@ -2139,7 +2149,6 @@ public class Notification implements Parcelable
          * {@code SemanticAction}: Mark the conversation associated with the notification as a
          * priority. Note that this is only for use by the notification assistant services. The
          * type will be ignored for actions an app adds to its own notifications.
-         * @hide
          */
         @SystemApi
         public static final int SEMANTIC_ACTION_MARK_CONVERSATION_AS_PRIORITY = 11;
@@ -2148,7 +2157,6 @@ public class Notification implements Parcelable
          * {@code SemanticAction}: Mark content as a potential phishing attempt.
          * Note that this is only for use by the notification assistant services. The type will
          * be ignored for actions an app adds to its own notifications.
-         * @hide
          */
         @SystemApi
         public static final int SEMANTIC_ACTION_CONVERSATION_IS_PHISHING = 12;
@@ -2179,7 +2187,6 @@ public class Notification implements Parcelable
         /**
          * {@link #extras} key to a boolean defining if this action requires special visual
          * treatment.
-         * @hide
          */
         @SystemApi
         @FlaggedApi(FLAG_NOTIFICATION_IS_ANIMATED_ACTION_API)
@@ -2205,7 +2212,7 @@ public class Notification implements Parcelable
         @FlaggedApi(Flags.FLAG_API_NOTIFICATION_ACTION_CUSTOM)
         public static final int EMPHASIS_SECONDARY = 2;
 
-        /** @hide */
+        @Hide
         @IntDef(prefix = { "EMPHASIS_" }, value = {
                 EMPHASIS_AUTO,
                 EMPHASIS_PRIMARY,
@@ -2233,7 +2240,7 @@ public class Notification implements Parcelable
         @FlaggedApi(Flags.FLAG_API_NOTIFICATION_ACTION_CUSTOM)
         public static final int STYLE_ICON_ONLY = 3;
 
-        /** @hide */
+        @Hide
         @IntDef(prefix = { "STYLE_" }, value = {
                 STYLE_AUTO,
                 STYLE_TEXT_ONLY,
@@ -2246,8 +2253,8 @@ public class Notification implements Parcelable
 
         /**
          * {@link #extras} key to a String defining this action's content description.
-         * @hide
          */
+        @Hide
         public static final String EXTRA_CONTENT_DESCRIPTION = "android.extra.CONTENT_DESCRIPTION";
 
         private final Bundle mExtras;
@@ -3043,9 +3050,8 @@ public class Notification implements Parcelable
          * {@link PendingIntent} will do. For example, an {@link Action} with a
          * {@link PendingIntent} that replies to a text message notification may have the
          * {@link #SEMANTIC_ACTION_REPLY} {@code SemanticAction} set within it.
-         *
-         * @hide
          */
+        @Hide
         @IntDef(prefix = { "SEMANTIC_ACTION_" }, value = {
                 SEMANTIC_ACTION_NONE,
                 SEMANTIC_ACTION_REPLY,
@@ -3096,9 +3102,7 @@ public class Notification implements Parcelable
         this.priority = PRIORITY_DEFAULT;
     }
 
-    /**
-     * @hide
-     */
+    @Hide
     @UnsupportedAppUsage
     public Notification(Context context, int icon, CharSequence tickerText, long when,
             CharSequence contentTitle, CharSequence contentText, Intent contentIntent)
@@ -3273,6 +3277,7 @@ public class Notification implements Parcelable
         mAllowSystemGeneratedContextualActions = parcel.readBoolean();
 
         mFgsDeferBehavior = parcel.readInt();
+        mAgentInteractionFlags = parcel.readInt();
     }
 
     @Override
@@ -3285,8 +3290,8 @@ public class Notification implements Parcelable
     /**
      * Copy all (or if {@code heavy} is {@code false}, all except Bitmaps and RemoteViews) members
      * of {@code this} into {@code that}.
-     * @hide
      */
+    @Hide
     public void cloneInto(Notification that, boolean heavy) {
         that.mAllowlistToken = this.mAllowlistToken;
         that.when = this.when;
@@ -3392,6 +3397,7 @@ public class Notification implements Parcelable
         that.mBubbleMetadata = this.mBubbleMetadata;
         that.mBridgedNotificationMetadata = this.mBridgedNotificationMetadata;
         that.mAllowSystemGeneratedContextualActions = this.mAllowSystemGeneratedContextualActions;
+        that.mAgentInteractionFlags = this.mAgentInteractionFlags;
 
         if (!heavy) {
             that.lightenPayload(); // will clean out extras
@@ -3416,6 +3422,23 @@ public class Notification implements Parcelable
                 .toLocalDate();
     }
 
+    /**
+     * Offloads bitmaps in all RemoteViews associated with this notification.
+     */
+    @Hide
+    public void offloadRemoteViewBitmaps(Function<Bitmap, Uri> offloader) {
+        final IdentityHashMap<Bitmap, Uri> cache = new IdentityHashMap<>();
+        Function<Bitmap, Uri> cachedOffloader = b ->
+                cache.computeIfAbsent(b, offloader);
+
+        if (contentView != null) contentView.offloadBitmaps(cachedOffloader);
+        if (bigContentView != null) bigContentView.offloadBitmaps(cachedOffloader);
+        if (headsUpContentView != null) headsUpContentView.offloadBitmaps(cachedOffloader);
+        if (publicVersion != null) {
+            publicVersion.offloadRemoteViewBitmaps(cachedOffloader);
+        }
+    }
+
     private static void visitIconUri(@NonNull Consumer<Uri> visitor, @Nullable Icon icon) {
         if (icon == null) return;
         final int iconType = icon.getType();
@@ -3430,9 +3453,8 @@ public class Notification implements Parcelable
     * contents.
     * See b/281044385 for more context and examples about what happens when this isn't done
     * correctly.
-    *
-    * @hide
     */
+    @Hide
     public void visitUris(@NonNull Consumer<Uri> visitor) {
         if (publicVersion != null) {
             publicVersion.visitUris(visitor);
@@ -3548,9 +3570,7 @@ public class Notification implements Parcelable
         }
     }
 
-    /**
-     * @hide
-     */
+    @Hide
     public String loadHeaderAppName(Context context) {
         Trace.beginSection("Notification#loadHeaderAppName");
 
@@ -3588,15 +3608,15 @@ public class Notification implements Parcelable
      * Get profile badge to be shown in the header (e.g. the briefcase icon for work profile).
      *
      * @param context the package context used to obtain the badge
-     * @hide
      */
+    @Hide
     public static Bitmap getProfileBadge(Context context) {
         Drawable badge = getProfileBadgeDrawable(context);
         if (badge == null) {
             return null;
         }
         final int size = context.getResources().getDimensionPixelSize(
-                R.dimen.notification_2025_badge_size);
+                R.dimen.notification_badge_size);
         Bitmap bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);
         badge.setBounds(0, 0, size, size);
@@ -3630,8 +3650,8 @@ public class Notification implements Parcelable
 
     /**
      * Returns the title for the Notification History.
-     * @hide
      */
+    @Hide
     public String getHistoryTitle(@NonNull Context context) {
         Preconditions.checkNotNull(context);
         CharSequence title = null;
@@ -3650,8 +3670,8 @@ public class Notification implements Parcelable
     /**
      * Returns the appropriate substring for this notification based on the style of notification.
      * This is going to be shown on the Notification History.
-     * @hide
      */
+    @Hide
     public String getHistoryText(@NonNull Context context) {
         Preconditions.checkNotNull(context);
         CharSequence text = null;
@@ -3674,16 +3694,12 @@ public class Notification implements Parcelable
         return text == null ? null : String.valueOf(text);
     }
 
-    /**
-     * @hide
-     */
+    @Hide
     public boolean hasFlag(final int flag) {
         return (flags & flag) != 0;
     }
 
-    /**
-     * @hide
-     */
+    @Hide
     public boolean containsCustomViews() {
         return contentView != null
                 || bigContentView != null
@@ -3697,8 +3713,8 @@ public class Notification implements Parcelable
     /**
      * Returns whether the notification has a title, or a title-like element that can be used in
      * its place (such as the caller's name for a call notification).
-     * @hide
      */
+    @Hide
     public boolean hasTitle() {
         if (extras == null) {
             return false;
@@ -3725,9 +3741,7 @@ public class Notification implements Parcelable
         }
     }
 
-    /**
-     * @hide
-     */
+    @Hide
     public boolean hasPromotableStyle() {
         final Class<? extends Style> notificationStyle = getNotificationStyle();
 
@@ -3752,7 +3766,8 @@ public class Notification implements Parcelable
                 && hasPromotableStyle()
                 && !isGroupSummary()
                 && !containsCustomViews()
-                && !isColorizedRequested();
+                && !isColorizedRequested()
+                && !isBridged();
     }
 
     /**
@@ -3777,8 +3792,8 @@ public class Notification implements Parcelable
     /**
      * Removes heavyweight parts of the Notification object for archival or for sending to
      * listeners when the full contents are not necessary.
-     * @hide
      */
+    @Hide
     public final void lightenPayload() {
         tickerView = null;
         contentView = null;
@@ -3813,8 +3828,8 @@ public class Notification implements Parcelable
 
     /**
      * Make sure this String is safe to put into a bundle.
-     * @hide
      */
+    @Hide
     public static String safeString(String str) {
         if (str == null) return str;
         if (str.length() > MAX_CHARSEQUENCE_LENGTH) {
@@ -3825,8 +3840,8 @@ public class Notification implements Parcelable
 
     /**
      * Convert the CharSequence to a string and meke it is safe to put into a bundle.
-     * @hide
      */
+    @Hide
     public static String safeCharSequenceToString(CharSequence cs) {
         if (cs == null) return null;
         return safeString(cs.toString());
@@ -3835,8 +3850,8 @@ public class Notification implements Parcelable
     /**
      * Make sure this CharSequence is safe to put into a bundle, which basically
      * means it had better not be some custom Parcelable implementation.
-     * @hide
      */
+    @Hide
     public static CharSequence safeCharSequence(CharSequence cs) {
         if (cs == null) return cs;
         if (cs.length() > MAX_CHARSEQUENCE_LENGTH) {
@@ -4204,6 +4219,7 @@ public class Notification implements Parcelable
         parcel.writeBoolean(mAllowSystemGeneratedContextualActions);
 
         parcel.writeInt(mFgsDeferBehavior);
+        parcel.writeInt(mAgentInteractionFlags);
 
         // mUsesStandardHeader is not written because it should be recomputed in listeners
     }
@@ -4225,9 +4241,7 @@ public class Notification implements Parcelable
         }
     };
 
-    /**
-     * @hide
-     */
+    @Hide
     public static boolean areActionsVisiblyDifferent(Notification first, Notification second) {
         Notification.Action[] firstAs = first.actions;
         Notification.Action[] secondAs = second.actions;
@@ -4265,9 +4279,7 @@ public class Notification implements Parcelable
         return false;
     }
 
-    /**
-     * @hide
-     */
+    @Hide
     public static boolean areIconsDifferent(Notification first, Notification second) {
         return areIconsMaybeDifferent(first.getSmallIcon(), second.getSmallIcon())
                 || areIconsMaybeDifferent(first.getLargeIcon(), second.getLargeIcon());
@@ -4302,9 +4314,7 @@ public class Notification implements Parcelable
         return true;
     }
 
-    /**
-     * @hide
-     */
+    @Hide
     public static boolean areStyledNotificationsVisiblyDifferent(Builder first, Builder second) {
         if (first.getStyle() == null) {
             return second.getStyle() != null;
@@ -4315,9 +4325,7 @@ public class Notification implements Parcelable
         return first.getStyle().areNotificationsVisiblyDifferent(second.getStyle());
     }
 
-    /**
-     * @hide
-     */
+    @Hide
     public static boolean areRemoteViewsChanged(Builder first, Builder second) {
         if (!Objects.equals(first.usesStandardHeader(), second.usesStandardHeader())) {
             return true;
@@ -4398,8 +4406,8 @@ public class Notification implements Parcelable
      * Stack</a> document.
      *
      * @deprecated Use {@link Builder} instead.
-     * @removed
      */
+    @RemovedFromApi
     @Deprecated
     public void setLatestEventInfo(Context context,
             CharSequence contentTitle, CharSequence contentText, PendingIntent contentIntent) {
@@ -4433,9 +4441,8 @@ public class Notification implements Parcelable
      *
      * <p>Note: Should <em>only</em> be invoked by NotificationManagerService, since this is
      * normally populated by unparceling (and also used there). Any other usage is suspect.
-     *
-     * @hide
      */
+    @Hide
     public void overrideAllowlistToken(IBinder token) {
         mAllowlistToken = token;
         if (publicVersion != null) {
@@ -4443,14 +4450,12 @@ public class Notification implements Parcelable
         }
     }
 
-    /** @hide */
+    @Hide
     public IBinder getAllowlistToken() {
         return mAllowlistToken;
     }
 
-    /**
-     * @hide
-     */
+    @Hide
     public static void addFieldsFromContext(Context context, Notification notification) {
         addFieldsFromContext(context.getApplicationInfo(), notification);
     }
@@ -4459,8 +4464,6 @@ public class Notification implements Parcelable
      * Associates an {@link ApplicationInfo} object to this notification, which should point to the
      * package that posted it. This is normally done by {@code NotificationManagerService} before
      * forwarding the Notification to NLSes, but can be used in tests to fake that mechanism.
-     *
-     * @hide
      */
     @TestApi
     @FlaggedApi(Flags.FLAG_API_NOTIFICATION_CHIP)
@@ -4469,9 +4472,7 @@ public class Notification implements Parcelable
         notification.extras.putParcelable(EXTRA_BUILDER_APPLICATION_INFO, ai);
     }
 
-    /**
-     * @hide
-     */
+    @Hide
     public void dumpDebug(ProtoOutputStream proto, long fieldId) {
         long token = proto.start(fieldId);
         proto.write(NotificationProto.CHANNEL_ID, getChannelId());
@@ -4567,13 +4568,17 @@ public class Notification implements Parcelable
             sb.append(" locusId=");
             sb.append(this.mLocusId); // LocusId.toString() is PII safe.
         }
+        sb.append(" template=");
+        sb.append(extras.getString(Notification.EXTRA_TEMPLATE));
+        if (isStyle(CallStyle.class)) {
+            sb.append(" callType=");
+            sb.append(extras.getInt(EXTRA_CALL_TYPE));
+        }
         sb.append(")");
         return sb.toString();
     }
 
-    /**
-     * @hide
-     */
+    @Hide
     public static String visibilityToString(int vis) {
         switch (vis) {
             case VISIBILITY_PRIVATE:
@@ -4587,9 +4592,7 @@ public class Notification implements Parcelable
         }
     }
 
-    /**
-     * @hide
-     */
+    @Hide
     public static String priorityToString(@Priority int pri) {
         switch (pri) {
             case PRIORITY_MIN:
@@ -4607,9 +4610,7 @@ public class Notification implements Parcelable
         }
     }
 
-    /**
-     * @hide
-     */
+    @Hide
     public static String flagsToString(@NotificationFlags int flags) {
         final List<String> flagStrings = new ArrayList<String>();
         if ((flags & FLAG_SHOW_LIGHTS) != 0) {
@@ -4707,7 +4708,7 @@ public class Notification implements Parcelable
         return String.join("|", flagStrings);
     }
 
-    /** @hide */
+    @Hide
     public static String defaultsToString(int defaults) {
         final List<String> defaultStrings = new ArrayList<String>();
         if ((defaults & DEFAULT_ALL) == DEFAULT_ALL) {
@@ -4748,21 +4749,21 @@ public class Notification implements Parcelable
         return extras.getString(EXTRA_SHORT_CRITICAL_TEXT);
     }
 
-    /**
-     * @hide
-     */
+    @Hide
     public boolean isOngoingEvent() {
         return (flags & FLAG_ONGOING_EVENT) != 0;
     }
 
-    /** @hide */
+    @Hide
     public static final int PROGRESS_STATE_NONE = 0;
-    /** @hide */
+
+    @Hide
     public static final int PROGRESS_STATE_ONGOING = 1;
-    /** @hide */
+
+    @Hide
     public static final int PROGRESS_STATE_COMPLETE = 2;
 
-    /** @hide */
+    @Hide
     public int getProgressState() {
         final int progress = extras.getInt(EXTRA_PROGRESS, 0);
         final int max = extras.getInt(EXTRA_PROGRESS_MAX, 0);
@@ -4778,7 +4779,7 @@ public class Notification implements Parcelable
         }
     }
 
-    /** @removed */
+    @RemovedFromApi
     @Deprecated
     public String getChannel() {
         return mChannelId;
@@ -4791,7 +4792,7 @@ public class Notification implements Parcelable
         return mChannelId;
     }
 
-    /** @removed */
+    @RemovedFromApi
     @Deprecated
     public long getTimeout() {
         return mTimeout;
@@ -4805,9 +4806,7 @@ public class Notification implements Parcelable
         return mTimeout;
     }
 
-    /**
-     * @hide
-     */
+    @Hide
     public void setTimeoutAfter(long timeout) {
         mTimeout = timeout;
     }
@@ -4852,8 +4851,8 @@ public class Notification implements Parcelable
     /**
      * Returns the {@link RemoteInputHistoryItem}s provided to
      * {@link Builder#setRemoteInputHistoryItems(RemoteInputHistoryItem[])}.
-     * @hide
      */
+    @Hide
     public RemoteInputHistoryItem[] getRemoteInputHistoryItems() {
         return getParcelableArrayFromBundle(extras, EXTRA_REMOTE_INPUT_HISTORY_ITEMS,
                 RemoteInputHistoryItem.class);
@@ -4870,8 +4869,8 @@ public class Notification implements Parcelable
     /**
      * Sets which type of notifications in a group are responsible for audibly alerting the
      * user.
-     * @hide
      */
+    @Hide
     public void setGroupAlertBehavior(@GroupAlertBehavior int groupAlertBehavior) {
         mGroupAlertBehavior = groupAlertBehavior;
     }
@@ -4887,8 +4886,8 @@ public class Notification implements Parcelable
 
     /**
      * Sets the {@link BubbleMetadata} for this notification.
-     * @hide
      */
+    @Hide
     public void setBubbleMetadata(BubbleMetadata data) {
         mBubbleMetadata = data;
     }
@@ -4910,10 +4909,18 @@ public class Notification implements Parcelable
      * Removes BridgedNotificationMetadata from a notification. BridgedNotificationMetadata can
      * only be set by the builder, but in situations where the metadata needs to be stripped (such
      * as if the caller did not have the correct permissions), this function is required.
-     * @hide
      */
+    @Hide
     public void removeBridgedNotificationMetadata() {
         mBridgedNotificationMetadata = null;
+    }
+
+    /**
+     * Returns whether this is a bridged notification.
+     */
+    @Hide
+    public boolean isBridged() {
+        return Flags.bridgedNotifications() && mBridgedNotificationMetadata != null;
     }
 
     /**
@@ -4938,8 +4945,8 @@ public class Notification implements Parcelable
 
     /**
      * Used when notifying to clean up legacy small icons.
-     * @hide
      */
+    @Hide
     @UnsupportedAppUsage
     public void setSmallIcon(Icon icon) {
         mSmallIcon = icon;
@@ -4954,32 +4961,24 @@ public class Notification implements Parcelable
         return mLargeIcon;
     }
 
-    /**
-     * @hide
-     */
+    @Hide
     public boolean hasAppProvidedWhen() {
         return when != 0 && when != creationTime;
     }
 
-    /**
-     * @hide
-     */
+    @Hide
     @UnsupportedAppUsage
     public boolean isGroupSummary() {
         return mGroupKey != null && (flags & FLAG_GROUP_SUMMARY) != 0;
     }
 
-    /**
-     * @hide
-     */
+    @Hide
     @UnsupportedAppUsage
     public boolean isGroupChild() {
         return mGroupKey != null && (flags & FLAG_GROUP_SUMMARY) == 0;
     }
 
-    /**
-     * @hide
-     */
+    @Hide
     public boolean suppressAlertingDueToGrouping() {
         if (isGroupSummary()
                 && getGroupAlertBehavior() == Notification.GROUP_ALERT_CHILDREN) {
@@ -5040,8 +5039,8 @@ public class Notification implements Parcelable
 
     /**
      * Sets the FLAG_SILENT flag to mark the notification as silent and clears the group key.
-     * @hide
      */
+    @Hide
     public void fixSilentGroup() {
         if (android.service.notification.Flags.notificationSilentFlag()) {
             if (GROUP_KEY_SILENT.equals(mGroupKey)) {
@@ -5053,8 +5052,8 @@ public class Notification implements Parcelable
 
     /**
      * @return whether this notification is silent. See {@link Builder#setSilent(boolean)}
-     * @hide
      */
+    @Hide
     public boolean isSilent() {
         if (android.service.notification.Flags.notificationSilentFlag()) {
             return (flags & Notification.FLAG_SILENT) != 0;
@@ -5085,19 +5084,16 @@ public class Notification implements Parcelable
      * </pre>
      */
     public static class Builder {
-        /**
-         * @hide
-         */
+
+        @Hide
         public static final String EXTRA_REBUILD_CONTENT_VIEW_ACTION_COUNT =
                 "android.rebuild.contentViewActionCount";
-        /**
-         * @hide
-         */
+
+        @Hide
         public static final String EXTRA_REBUILD_BIG_CONTENT_VIEW_ACTION_COUNT
                 = "android.rebuild.bigViewActionCount";
-        /**
-         * @hide
-         */
+
+        @Hide
         public static final String EXTRA_REBUILD_HEADS_UP_CONTENT_VIEW_ACTION_COUNT
                 = "android.rebuild.hudViewActionCount";
 
@@ -5152,9 +5148,7 @@ public class Notification implements Parcelable
             this(context, (Notification) null);
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         public Builder(Context context, Notification toAdopt) {
             mContext = context;
             Resources res = mContext.getResources();
@@ -5204,8 +5198,8 @@ public class Notification implements Parcelable
 
         /**
          * Recover Style from the given notification.
-         * @hide
          */
+        @Hide
         public static Style recoverStyle(Notification n) {
             String templateClass = n.extras.getString(EXTRA_TEMPLATE);
             if (!TextUtils.isEmpty(templateClass)) {
@@ -5371,10 +5365,20 @@ public class Notification implements Parcelable
         }
 
         /**
+         * Sets the agent interaction flags for this notification.
+         */
+        @FlaggedApi(Flags.FLAG_STATUS_BAR_AGENT_ICON)
+        @NonNull
+        @UnsupportedAppUsage
+        public Builder setAgentInteractionFlags(@AgentTaskInteractionFlag int flags) {
+            mN.mAgentInteractionFlags = flags;
+            return this;
+        }
+
+        /**
          * Sets the metadata for notifications which originate from another device. This metadata
          * is used to display the notifications in a distinct way from local notifications, to
          * reflect their source.
-         * @hide
          */
         @NonNull
         @SystemApi
@@ -5385,7 +5389,7 @@ public class Notification implements Parcelable
             return this;
         }
 
-        /** @removed */
+        @RemovedFromApi
         @Deprecated
         public Builder setChannel(String channelId) {
             mN.mChannelId = channelId;
@@ -5401,7 +5405,7 @@ public class Notification implements Parcelable
             return this;
         }
 
-        /** @removed */
+        @RemovedFromApi
         @Deprecated
         public Builder setTimeout(long durationMs) {
             mN.mTimeout = durationMs;
@@ -5533,9 +5537,8 @@ public class Notification implements Parcelable
          * If {@code true}, silences this instance of the notification, regardless of the sounds or
          * vibrations set on the notification or notification channel. If {@code false}, then the
          * normal sound and vibration logic applies.
-         *
-         * @hide
          */
+        @Hide
         public @NonNull Builder setSilent(boolean silent) {
             if (!silent) {
                 return this;
@@ -5657,8 +5660,8 @@ public class Notification implements Parcelable
         /**
          * Set the remote input history, with support for embedding URIs and mime types for
          * images and other media.
-         * @hide
          */
+        @Hide
         @NonNull
         public Builder setRemoteInputHistory(RemoteInputHistoryItem[] items) {
             if (items == null) {
@@ -5676,8 +5679,8 @@ public class Notification implements Parcelable
 
         /**
          * Sets whether remote history entries view should have a spinner.
-         * @hide
          */
+        @Hide
         @NonNull
         public Builder setShowRemoteInputSpinner(boolean showSpinner) {
             mN.extras.putBoolean(EXTRA_SHOW_REMOTE_INPUT_SPINNER, showSpinner);
@@ -5686,8 +5689,8 @@ public class Notification implements Parcelable
 
         /**
          * Sets whether smart reply buttons should be hidden.
-         * @hide
          */
+        @Hide
         @NonNull
         public Builder setHideSmartReplies(boolean hideSmartReplies) {
             mN.extras.putBoolean(EXTRA_HIDE_SMART_REPLIES, hideSmartReplies);
@@ -5778,6 +5781,8 @@ public class Notification implements Parcelable
          *
          * <p>This will override the layout that would otherwise be constructed by this Builder
          * object.
+         *
+         * <p>Note: The maximum memory use of view hierarchy is limited to 5MB.
          */
         @NonNull
         public Builder setCustomContentView(RemoteViews contentView) {
@@ -5790,6 +5795,8 @@ public class Notification implements Parcelable
          *
          * <p>This will override the expanded layout that would otherwise be constructed by this
          * Builder object.
+         *
+         * <p>Note: The maximum memory use of view hierarchy is limited to 5MB.
          */
         @NonNull
         public Builder setCustomBigContentView(RemoteViews contentView) {
@@ -5802,6 +5809,8 @@ public class Notification implements Parcelable
          *
          * <p>This will override the heads-up layout that would otherwise be constructed by this
          * Builder object.
+         *
+         * <p>Note: The maximum memory use of view hierarchy is limited to 5MB.
          */
         @NonNull
         public Builder setCustomHeadsUpContentView(RemoteViews contentView) {
@@ -6528,8 +6537,8 @@ public class Notification implements Parcelable
          *
          * @param provider the profile badge provider for this notification.
          * @return the same Builder
-         * @hide
          */
+        @Hide
         @VisibleForTesting
         public Builder setUserProfileBadgeProvider(@Nullable UserProfileBadgeProvider provider) {
             mUserProfileBadgeProvider = provider;
@@ -6546,9 +6555,8 @@ public class Notification implements Parcelable
 
         /**
          * Returns the profile badge for this notification.
-         *
-         * @hide
          */
+        @Hide
         public Bitmap getProfileBadge() {
             if (mUserProfileBadgeProvider != null) {
                 return mUserProfileBadgeProvider.getProfileBadge(mContext);
@@ -6592,9 +6600,7 @@ public class Notification implements Parcelable
                     PorterDuff.Mode.SRC_IN);
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         public boolean usesStandardHeader() {
             if (mN.mUsesStandardHeader) {
                 return true;
@@ -6616,8 +6622,8 @@ public class Notification implements Parcelable
          * the legacy info field used before Android N.
          *
          * @see #bindHeaderText
-         * @hide
          */
+        @Hide
         final boolean hasHeaderText(StandardTemplateParams p) {
             if (p.mHideSubText) {
                 return false;
@@ -6744,13 +6750,13 @@ public class Notification implements Parcelable
                 // that have content that will be displayed under the small icon also use a
                 // different margin.
                 int margin = getContentMarginTop(mContext,
-                        R.dimen.notification_2025_content_margin_top);
+                        R.dimen.notification_content_margin_top);
                 contentView.setViewLayoutMargin(R.id.notification_main_column,
                         RemoteViews.MARGIN_TOP, margin, COMPLEX_UNIT_PX);
 
                 // Use a slightly larger text margin for expanded text
                 int textMarginForLargeIcon = mContext.getResources().getDimensionPixelSize(
-                        R.dimen.notification_2025_text_margin_top);
+                        R.dimen.notification_text_margin_top);
                 contentView.setViewLayoutMargin(p.mTextViewId, RemoteViews.MARGIN_TOP,
                         textMarginForLargeIcon, COMPLEX_UNIT_PX);
             }
@@ -6789,8 +6795,8 @@ public class Notification implements Parcelable
         /**
          * @param p the template params to inflate this with
          * @return the text color
-         * @hide
          */
+        @Hide
         @VisibleForTesting
         public @ColorInt int getTextColor(StandardTemplateParams p) {
             return getColors(p).getTextColor();
@@ -6804,8 +6810,8 @@ public class Notification implements Parcelable
         /**
          * @param isHeader If the notification is a notification header
          * @return An instance of mColors after resolving the palette
-         * @hide
          */
+        @Hide
         public Colors getColors(boolean isHeader) {
             mColors.resolvePalette(mContext, mN.color, !isHeader && mN.isColorized(), mInNightMode);
             return mColors;
@@ -6900,9 +6906,9 @@ public class Notification implements Parcelable
 
         private void adjustExpandButtonPadding(RemoteViews contentView, boolean rightIconVisible) {
             final Resources res = mContext.getResources();
-            int normalPadding = res.getDimensionPixelSize(R.dimen.notification_2025_margin);
+            int normalPadding = res.getDimensionPixelSize(R.dimen.notification_margin);
             int iconSpacing = res.getDimensionPixelSize(
-                    R.dimen.notification_2025_expand_button_right_icon_spacing);
+                    R.dimen.notification_expand_button_right_icon_spacing);
             contentView.setInt(R.id.expand_button, "setStartPadding",
                     rightIconVisible ? iconSpacing : normalPadding);
         }
@@ -6916,12 +6922,12 @@ public class Notification implements Parcelable
                 @NonNull TemplateBindResult result) {
             final Resources resources = mContext.getResources();
             final float density = resources.getDisplayMetrics().density;
-            int notifMarginId = R.dimen.notification_2025_margin;
+            int notifMarginId = R.dimen.notification_margin;
             final float notificationMarginDp = resources.getDimension(notifMarginId) / density;
-            int iconMarginId = R.dimen.notification_2025_right_icon_content_margin;
+            int iconMarginId = R.dimen.notification_right_icon_content_margin;
             final float iconMarginDp = resources.getDimension(iconMarginId) / density;
             final float contentMarginDp = resources.getDimension(
-                    R.dimen.notification_2025_margin) / density;
+                    R.dimen.notification_margin) / density;
             float spaceForExpanderDp;
             if (mN.isPromotedOngoing() && !mParams.mHeaderless) {
                 // No expander is shown in promoted notifications
@@ -7012,13 +7018,13 @@ public class Notification implements Parcelable
 
             if (mN.isPromotedOngoing() && !p.mHeaderless) {
                 // Promoted notifications don't need space for the expand button
-                return res.getDimensionPixelSize(R.dimen.notification_2025_margin);
+                return res.getDimensionPixelSize(R.dimen.notification_margin);
             }
 
             int rightIconMarginPx = res.getDimensionPixelSize(
-                    R.dimen.notification_2025_right_icon_margin_end);
+                    R.dimen.notification_right_icon_margin_end);
             int extraSpaceForExpanderPx = res.getDimensionPixelSize(
-                    R.dimen.notification_2025_extra_space_for_expander);
+                    R.dimen.notification_extra_space_for_expander);
             return rightIconMarginPx + extraSpaceForExpanderPx;
         }
 
@@ -7102,8 +7108,8 @@ public class Notification implements Parcelable
                 // notifications, meaning the icon of the app that the notification originates from.
                 // We still want to show the icon of the app that actually posted the notification
                 // in the top line though.
-                contentView.setInt(R.id.bridging_app_icon,
-                        "setIconTypeOverride", NotificationRowIconView.ICON_TYPE_LAUNCHER_ICON);
+                contentView.setInt(R.id.bridging_app_icon, "setIconTypeOverride",
+                        NotificationRowIconView.ICON_TYPE_TRANSPARENT_LAUNCHER_ICON);
             }
         }
 
@@ -7147,9 +7153,9 @@ public class Notification implements Parcelable
                 contentView.setViewVisibility(R.id.chronometer, View.VISIBLE);
                 contentView.setLong(R.id.chronometer, "setBase", mN.getWhen()
                         + (SystemClock.elapsedRealtime() - System.currentTimeMillis()));
-                contentView.setBoolean(R.id.chronometer, "setStarted", true);
                 boolean countsDown = mN.extras.getBoolean(EXTRA_CHRONOMETER_COUNT_DOWN);
                 contentView.setChronometerCountDown(R.id.chronometer, countsDown);
+                contentView.setBoolean(R.id.chronometer, "setStarted", true);
                 setTextColor(contentView, R.id.chronometer, p);
             } else if (showsTime) {
                 contentView.setViewVisibility(R.id.time, View.VISIBLE);
@@ -7248,9 +7254,7 @@ public class Notification implements Parcelable
             return false;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @UnsupportedAppUsage(maxTargetSdk = Build.VERSION_CODES.R, trackingBug = 170729553)
         public String loadHeaderAppName() {
             return mN.loadHeaderAppName(mContext);
@@ -7721,29 +7725,28 @@ public class Notification implements Parcelable
                 // margins.
                 contentView.setViewLayoutMarginDimen(R.id.actions_container,
                         RemoteViews.MARGIN_TOP,
-                        R.dimen.notification_2025_smart_reply_container_margin);
+                        R.dimen.notification_smart_reply_container_margin);
                 contentView.setViewLayoutMarginDimen(R.id.actions_container,
                         RemoteViews.MARGIN_BOTTOM,
-                        R.dimen.notification_2025_smart_reply_container_margin);
+                        R.dimen.notification_smart_reply_container_margin);
             } else {
                 contentView.setViewLayoutMarginDimen(R.id.actions_container,
                         RemoteViews.MARGIN_TOP, 0);
                 contentView.setViewLayoutMarginDimen(R.id.actions_container,
                         RemoteViews.MARGIN_BOTTOM,
-                        R.dimen.notification_2025_action_list_margin_bottom);
+                        R.dimen.notification_action_list_margin_bottom);
             }
         }
 
         /**
          * Calculate the top margin for the content in px, to allow enough space for the top line
          * above, using the given resource ID for the desired spacing.
-         *
-         * @hide
          */
+        @Hide
         public static int getContentMarginTop(Context context, @DimenRes int spacingRes) {
             final Resources resources = context.getResources();
             // The margin above the text, at the top of the notification (originally in dp)
-            int notifMargin = resources.getDimensionPixelSize(R.dimen.notification_2025_margin);
+            int notifMargin = resources.getDimensionPixelSize(R.dimen.notification_margin);
             // Spacing between the text lines, scaling with the font size (originally in sp)
             int spacing = resources.getDimensionPixelSize(spacingRes);
             // Size of the text in the notification top line (originally in sp)
@@ -7962,9 +7965,8 @@ public class Notification implements Parcelable
         /**
          * Construct a RemoteViews for the final notification header only. This will not be
          * colorized.
-         *
-         * @hide
          */
+        @Hide
         public RemoteViews makeNotificationGroupHeader() {
             return makeNotificationHeader(mParams.reset().disallowColorization()
                     .viewType(StandardTemplateParams.VIEW_TYPE_GROUP_HEADER)
@@ -7997,9 +7999,8 @@ public class Notification implements Parcelable
 
         /**
          * Adapt the Notification header if this view is used as an expanded view.
-         *
-         * @hide
          */
+        @Hide
         public static void makeHeaderExpanded(RemoteViews result) {
             if (result != null) {
                 result.setBoolean(R.id.expand_button, "setExpanded", true);
@@ -8008,8 +8009,8 @@ public class Notification implements Parcelable
 
         /**
          * Construct a RemoteViews for the final compact heads-up notification layout.
-         * @hide
          */
+        @Hide
         public RemoteViews createCompactHeadsUpContentView() {
             // Don't show compact heads up for FSI notifications.
             if (mN.fullScreenIntent != null) {
@@ -8087,8 +8088,8 @@ public class Notification implements Parcelable
          * Construct a RemoteViews for the display in public contexts like on the lockscreen.
          *
          * @param isLowPriority is this notification low priority
-         * @hide
          */
+        @Hide
         @UnsupportedAppUsage
         public RemoteViews makePublicContentView(boolean isLowPriority) {
             if (mN.publicVersion != null) {
@@ -8146,8 +8147,8 @@ public class Notification implements Parcelable
          * @param useRegularSubtext uses the normal subtext set if there is one available. Otherwise
          *                          a new subtext is created consisting of the content of the
          *                          notification.
-         * @hide
          */
+        @Hide
         public RemoteViews makeLowPriorityContentView(boolean useRegularSubtext) {
             StandardTemplateParams p = mParams.reset().disallowColorization()
                     .viewType(StandardTemplateParams.VIEW_TYPE_MINIMIZED)
@@ -8205,8 +8206,8 @@ public class Notification implements Parcelable
          *                       then its corresponding actual color will be returned
          * @return the raw color of the text's last full-length span containing a color, or
          * {@code null} if no full-length span sets the text color.
-         * @hide
          */
+        @Hide
         @VisibleForTesting
         @Nullable
         public static Integer getFullLengthSpanColor(CharSequence charSequence,
@@ -8273,9 +8274,8 @@ public class Notification implements Parcelable
          * Finds a button fill color with sufficient contrast over bg (1.3:1) that has the same hue
          * as the original color, but is lightened or darkened depending on whether the background
          * is dark or light.
-         *
-         * @hide
          */
+        @Hide
         @VisibleForTesting
         public static int ensureButtonFillContrast(int color, int bg) {
             return ContrastColorUtil.ensureContrast(color, bg, 1.3);
@@ -8358,16 +8358,16 @@ public class Notification implements Parcelable
         /**
          * Gets the foreground color of the small icon.  If the notification is colorized, this
          * is the primary text color, otherwise it's the contrast-adjusted app-provided color.
-         * @hide
          */
+        @Hide
         public @ColorInt int getSmallIconColor(boolean isHeader) {
             return getColors(/* isHeader = */ isHeader).getContrastColor();
         }
 
         /**
          * Gets the background color of the notification.
-         * @hide
          */
+        @Hide
         public @ColorInt int getBackgroundColor(boolean isHeader) {
             return getColors(/* isHeader = */ isHeader).getBackgroundColor();
         }
@@ -8379,8 +8379,8 @@ public class Notification implements Parcelable
 
         /**
          * Apply the unstyled operations and return a new {@link Notification} object.
-         * @hide
          */
+        @Hide
         @NonNull
         public Notification buildUnstyled() {
             if (mActions.size() > 0) {
@@ -8485,7 +8485,6 @@ public class Notification implements Parcelable
 
             if (mStyle != null) {
                 mStyle.reduceImageSizes(mContext);
-                mStyle.purgeResources();
                 mStyle.validate(mContext);
                 mStyle.buildStyled(mN);
             }
@@ -8538,9 +8537,8 @@ public class Notification implements Parcelable
 
         /**
          * Apply this Builder to an existing {@link Notification} object.
-         *
-         * @hide
          */
+        @Hide
         @NonNull
         public Notification buildInto(@NonNull Notification n) {
             build().cloneInto(n, true);
@@ -8552,9 +8550,8 @@ public class Notification implements Parcelable
          * change.
          *
          * @return {@code n}, if no stripping is needed, otherwise a stripped clone of {@code n}
-         *
-         * @hide
          */
+        @Hide
         public static Notification maybeCloneStrippedForDelivery(Notification n) {
             String templateClass = n.extras.getString(EXTRA_TEMPLATE);
 
@@ -8598,103 +8595,103 @@ public class Notification implements Parcelable
         }
 
         private int getHeaderLayoutResource() {
-            return R.layout.notification_2025_template_header;
+            return R.layout.notification_template_header;
         }
 
         @UnsupportedAppUsage
         private int getCollapsedBaseLayoutResource() {
-            return R.layout.notification_2025_template_collapsed_base;
+            return R.layout.notification_template_collapsed_base;
         }
 
         private int getHeadsUpBaseLayoutResource() {
-            return R.layout.notification_2025_template_heads_up_base;
+            return R.layout.notification_template_heads_up_base;
         }
 
         private int getCompactHeadsUpBaseLayoutResource() {
-            return R.layout.notification_2025_template_compact_heads_up_base;
+            return R.layout.notification_template_compact_heads_up_base;
         }
 
         private int getMessagingCompactHeadsUpLayoutResource() {
-            return R.layout.notification_2025_template_compact_heads_up_messaging;
+            return R.layout.notification_template_compact_heads_up_messaging;
         }
 
         private int getExpandedBaseLayoutResource() {
-            return R.layout.notification_2025_template_expanded_base;
+            return R.layout.notification_template_expanded_base;
         }
 
         private int getBigPictureLayoutResource() {
-            return R.layout.notification_2025_template_expanded_big_picture;
+            return R.layout.notification_template_expanded_big_picture;
         }
 
         private int getBigTextLayoutResource() {
-            return R.layout.notification_2025_template_expanded_big_text;
+            return R.layout.notification_template_expanded_big_text;
         }
 
         private int getInboxLayoutResource() {
-            return R.layout.notification_2025_template_expanded_inbox;
+            return R.layout.notification_template_expanded_inbox;
         }
 
         private int getCollapsedMessagingLayoutResource() {
-            return R.layout.notification_2025_template_collapsed_messaging;
+            return R.layout.notification_template_collapsed_messaging;
         }
 
         private int getExpandedMessagingLayoutResource() {
-            return R.layout.notification_2025_template_expanded_messaging;
+            return R.layout.notification_template_expanded_messaging;
         }
 
         private int getCompactHeadsUpMetricLayoutResource() {
-            return R.layout.notification_2025_template_compact_heads_up_metric;
+            return R.layout.notification_template_compact_heads_up_metric;
         }
 
         private int getCollapsedMetricLayoutResource() {
-            return R.layout.notification_2025_template_collapsed_metric;
+            return R.layout.notification_template_collapsed_metric;
         }
 
         private int getHeadsUpMetricLayoutResource() {
-            return R.layout.notification_2025_template_heads_up_metric;
+            return R.layout.notification_template_heads_up_metric;
         }
 
         private int getExpandedMetricLayoutResource() {
-            return R.layout.notification_2025_template_expanded_metric;
+            return R.layout.notification_template_expanded_metric;
         }
 
         private int getExpandedSingleMetricLayoutResource() {
-            return R.layout.notification_2025_template_expanded_single_metric;
+            return R.layout.notification_template_expanded_single_metric;
         }
         private int getPromotedSingleMetricLayoutResource() {
-            return R.layout.notification_2025_template_promoted_single_metric;
+            return R.layout.notification_template_promoted_single_metric;
         }
 
         private int getCollapsedMediaLayoutResource() {
-            return R.layout.notification_2025_template_collapsed_media;
+            return R.layout.notification_template_collapsed_media;
         }
 
         private int getExpandedMediaLayoutResource() {
-            return R.layout.notification_2025_template_expanded_media;
+            return R.layout.notification_template_expanded_media;
         }
 
         private int getCollapsedConversationLayoutResource() {
-            return R.layout.notification_2025_template_collapsed_conversation;
+            return R.layout.notification_template_collapsed_conversation;
         }
 
         private int getExpandedConversationLayoutResource() {
-            return R.layout.notification_2025_template_expanded_conversation;
+            return R.layout.notification_template_expanded_conversation;
         }
 
         private int getCollapsedCallLayoutResource() {
-            return R.layout.notification_2025_template_collapsed_call;
+            return R.layout.notification_template_collapsed_call;
         }
 
         private int getExpandedCallLayoutResource() {
-            return R.layout.notification_2025_template_expanded_call;
+            return R.layout.notification_template_expanded_call;
         }
 
         private int getProgressLayoutResource() {
-            return R.layout.notification_2025_template_expanded_progress;
+            return R.layout.notification_template_expanded_progress;
         }
 
         private int getPromotedProgressLayoutResource() {
-            return R.layout.notification_2025_template_promoted_progress;
+            return R.layout.notification_template_promoted_progress;
         }
 
         private int getActionLayoutResource() {
@@ -8731,9 +8728,8 @@ public class Notification implements Parcelable
          * usually just the app name, but may be different depending on the style.
          *
          * @param publicMode if {@code true}, return a text that is safe to display in public
-         *
-         * @hide
          */
+        @Hide
         public CharSequence getHeadsUpStatusBarText(boolean publicMode) {
             if (mStyle != null && !publicMode) {
                 CharSequence text = mStyle.getHeadsUpStatusBarText();
@@ -8746,9 +8742,8 @@ public class Notification implements Parcelable
 
         /**
          * @return if this builder uses a template
-         *
-         * @hide
          */
+        @Hide
         public boolean usesTemplate() {
             return (mN.contentView == null && mN.headsUpContentView == null
                     && mN.bigContentView == null)
@@ -8759,10 +8754,9 @@ public class Notification implements Parcelable
     /**
      * Reduces the image sizes to conform to a maximum allowed size. This also processes all custom
      * remote views.
-     *
-     * @hide
      */
-    void reduceImageSizes(Context context) {
+    @Hide
+    public void reduceImageSizes(Context context) {
         if (extras.getBoolean(EXTRA_REDUCED_IMAGES)) {
             return;
         }
@@ -8770,21 +8764,33 @@ public class Notification implements Parcelable
 
         if (mSmallIcon != null) {
             int maxSize = resources.getDimensionPixelSize(R.dimen.notification_small_icon_size);
-            mSmallIcon.scaleDownIfNecessary(maxSize, maxSize);
+            if (mSmallIcon.scaleDownToAshmem(maxSize, maxSize)
+                    && notificationsReduceImageSizesPutExtras()) {
+                extras.putParcelable(EXTRA_SMALL_ICON, mSmallIcon);
+            }
         }
 
         if (mBridgedNotificationMetadata != null) {
             int maxSize = resources.getDimensionPixelSize(R.dimen.notification_small_icon_size);
-            mBridgedNotificationMetadata.getAppIcon().scaleDownIfNecessary(maxSize, maxSize);
+            mBridgedNotificationMetadata.getAppIcon().scaleDownToAshmem(maxSize, maxSize);
         }
 
         if (mLargeIcon != null || largeIcon != null) {
             int maxSize = resources.getDimensionPixelSize(R.dimen.notification_right_icon_size);
             if (mLargeIcon != null) {
-                mLargeIcon.scaleDownIfNecessary(maxSize, maxSize);
+                if (mLargeIcon.scaleDownToAshmem(maxSize, maxSize)
+                        && notificationsReduceImageSizesPutExtras()) {
+                    extras.putParcelable(EXTRA_LARGE_ICON, mLargeIcon);
+                }
             }
             if (largeIcon != null) {
-                largeIcon = Icon.scaleDownIfNecessary(largeIcon, maxSize, maxSize);
+                Bitmap scaled = BitmapCache.getShared(largeIcon, maxSize, maxSize);
+                if (scaled != largeIcon) {
+                    largeIcon = scaled;
+                    if (notificationsReduceImageSizesPutExtras()) {
+                        extras.putParcelable(EXTRA_LARGE_ICON, largeIcon);
+                    }
+                }
             }
         }
         if (contentView != null) {
@@ -8812,7 +8818,7 @@ public class Notification implements Parcelable
             int bubbleSize = resources.getDimensionPixelSize(
                     R.dimen.notification_bubble_size);
             if (mBubbleMetadata.mIcon != null) {
-                mBubbleMetadata.mIcon.scaleDownIfNecessary(bubbleSize, bubbleSize);
+                mBubbleMetadata.mIcon.scaleDownToAshmem(bubbleSize, bubbleSize);
             }
         }
         int smallIconSize = resources.getDimensionPixelSize(
@@ -8820,7 +8826,7 @@ public class Notification implements Parcelable
         if (actions != null) {
             for (Action action : actions) {
                 if (action.mIcon != null) {
-                    action.mIcon.scaleDownIfNecessary(smallIconSize, smallIconSize);
+                    action.mIcon.scaleDownToAshmem(smallIconSize, smallIconSize);
                 }
             }
         }
@@ -8833,15 +8839,14 @@ public class Notification implements Parcelable
 
     /**
      * @return whether this notification is a foreground service notification
-     * @hide
      */
+    @Hide
     public boolean isForegroundService() {
         return (flags & Notification.FLAG_FOREGROUND_SERVICE) != 0;
     }
 
     /**
      * @return whether this notification is associated with a user initiated job
-     * @hide
      */
     @TestApi
     public boolean isUserInitiatedJob() {
@@ -8851,16 +8856,16 @@ public class Notification implements Parcelable
     /**
      * @return whether this notification is associated with either a foreground service or
      * a user initiated job
-     * @hide
      */
+    @Hide
     public boolean isFgsOrUij() {
         return isForegroundService() || isUserInitiatedJob();
     }
 
     /**
      * @return whether this notification is associated with a computer control session.
-     * @hide
      */
+    @Hide
     public boolean isComputerControl() {
         return (flags & FLAG_COMPUTER_CONTROL) != 0;
     }
@@ -8888,7 +8893,6 @@ public class Notification implements Parcelable
      *
      * @return whether this notification should be displayed immediately when
      * its associated service transitions to the foreground state
-     * @hide
      */
     @TestApi
     public boolean shouldShowForegroundImmediately() {
@@ -8917,16 +8921,16 @@ public class Notification implements Parcelable
 
     /**
      * Has forced deferral for FGS purposes been specified?
-     * @hide
      */
+    @Hide
     public boolean isForegroundDisplayForceDeferred() {
         return FOREGROUND_SERVICE_DEFERRED == mFgsDeferBehavior;
     }
 
     /**
      * @return the style class of this notification
-     * @hide
      */
+    @Hide
     public Class<? extends Notification.Style> getNotificationStyle() {
         String templateClass = extras.getString(Notification.EXTRA_TEMPLATE);
 
@@ -8938,8 +8942,8 @@ public class Notification implements Parcelable
 
     /**
      * @return whether the style of this notification is the one provided
-     * @hide
      */
+    @Hide
     public boolean isStyle(@NonNull Class<? extends Style> styleClass) {
         String templateClass = extras.getString(Notification.EXTRA_TEMPLATE);
         return Objects.equals(templateClass, styleClass.getName());
@@ -8947,8 +8951,8 @@ public class Notification implements Parcelable
 
     /**
      * returns whether the style supports showing summarized content
-     * @hide
      */
+    @Hide
     public boolean supportsSummarization() {
         return getNotificationStyle() == null
                 || isStyle(MessagingStyle.class)
@@ -8960,9 +8964,8 @@ public class Notification implements Parcelable
      * @return {@code true} if this notification is colorized *for the purposes of ranking*. If the
      * {@link #color} is {@link #COLOR_DEFAULT} this will be true, even though the actual
      * appearance of the notification may not be "colorized".
-     *
-     * @hide
      */
+    @Hide
     public boolean isColorized() {
         return isColorizedRequested() && (hasColorizedPermission() || isFgsOrUij());
     }
@@ -8970,8 +8973,8 @@ public class Notification implements Parcelable
     /**
      * @return {@code true} if this notification has requested to be colorized, regardless of
      * whether it meets the requirements to be displayed that way.
-     * @hide
      */
+    @Hide
     public boolean isColorizedRequested() {
         return extras.getBoolean(EXTRA_COLORIZED);
     }
@@ -8979,9 +8982,8 @@ public class Notification implements Parcelable
     /**
      * Returns whether an app can colorize due to the android.permission.USE_COLORIZED_NOTIFICATIONS
      * permission. The permission is checked when a notification is enqueued.
-     *
-     * @hide
      */
+    @Hide
     public boolean hasColorizedPermission() {
         return (flags & Notification.FLAG_CAN_COLORIZE) != 0;
     }
@@ -8990,9 +8992,8 @@ public class Notification implements Parcelable
      * Returns whether this notification is a promoted ongoing notification.
      *
      * <p>This requires the Notification.FLAG_PROMOTED_ONGOING flag to be set.
-     *
-     * @hide
      */
+    @Hide
     public boolean isPromotedOngoing() {
         return (flags & Notification.FLAG_PROMOTED_ONGOING) != 0;
     }
@@ -9010,9 +9011,8 @@ public class Notification implements Parcelable
 
     /**
      * @return {@code true} if this is a media style notification with a media session
-     *
-     * @hide
      */
+    @Hide
     public boolean isMediaNotification() {
         Class<? extends Style> style = getNotificationStyle();
         boolean isMediaStyle = (MediaStyle.class.equals(style)
@@ -9028,9 +9028,8 @@ public class Notification implements Parcelable
      * @return {@code true} for custom notifications, including notifications
      * with DecoratedCustomViewStyle or DecoratedMediaCustomViewStyle,
      * and other notifications with user-provided custom views.
-     *
-     * @hide
      */
+    @Hide
     public Boolean isCustomNotification() {
         if (contentView == null
                 && bigContentView == null
@@ -9042,9 +9041,8 @@ public class Notification implements Parcelable
 
     /**
      * @return {@code true} if this notification is showing as a bubble
-     *
-     * @hide
      */
+    @Hide
     public boolean isBubbleNotification() {
         return (flags & Notification.FLAG_BUBBLE) != 0;
     }
@@ -9076,9 +9074,8 @@ public class Notification implements Parcelable
      * Returns #when, unless it's set to 0, which should be shown as/treated as a 'current'
      * notification. 0 is treated as a special value because it was special in an old version of
      * android, and some apps are still (incorrectly) using it.
-     *
-     * @hide
      */
+    @Hide
     public long getWhen() {
         if (when == 0) {
             return creationTime;
@@ -9088,16 +9085,16 @@ public class Notification implements Parcelable
 
     /**
      * @return {@code true} if the notification will show the time; false otherwise
-     * @hide
      */
+    @Hide
     public boolean showsTime() {
         return extras.getBoolean(EXTRA_SHOW_WHEN);
     }
 
     /**
      * @return {@code true} if the notification will show a chronometer; false otherwise
-     * @hide
      */
+    @Hide
     public boolean showsChronometer() {
         return extras.getBoolean(EXTRA_SHOW_CHRONOMETER);
     }
@@ -9128,10 +9125,7 @@ public class Notification implements Parcelable
     }
 
 
-    /**
-     * @removed
-     */
-    @SystemApi
+    @RemovedFromApi
     public static Class<? extends Style> getNotificationStyleClass(String templateClass) {
         for (Class<? extends Style> innerClass : PLATFORM_STYLE_CLASSES) {
             if (templateClass.equals(innerClass.getName())) {
@@ -9165,7 +9159,7 @@ public class Notification implements Parcelable
             } else {
                 Resources resources = context.getResources();
                 result.mTitleMarginSet.applyToView(template, R.id.notification_main_column,
-                        resources.getDimension(R.dimen.notification_2025_margin)
+                        resources.getDimension(R.dimen.notification_margin)
                                 / resources.getDisplayMetrics().density);
             }
             template.removeAllViewsExceptId(R.id.notification_main_column, R.id.progress);
@@ -9195,19 +9189,15 @@ public class Notification implements Parcelable
 
         /**
          * The number of items allowed simultaneously in the remote input history.
-         * @hide
          */
+        @Hide
         static final int MAX_REMOTE_INPUT_HISTORY_LINES = 3;
         private CharSequence mBigContentTitle;
 
-        /**
-         * @hide
-         */
+        @Hide
         protected CharSequence mSummaryText = null;
 
-        /**
-         * @hide
-         */
+        @Hide
         protected boolean mSummaryTextSet = false;
 
         protected Builder mBuilder;
@@ -9259,8 +9249,8 @@ public class Notification implements Parcelable
          * @param p the params for this inflation
          * @param result the result where template bind information is saved
          * @return a remoteView for this style
-         * @hide
          */
+        @Hide
         protected RemoteViews getStandardView(int layoutId, StandardTemplateParams p,
                 TemplateBindResult result) {
             checkBuilder();
@@ -9275,26 +9265,24 @@ public class Notification implements Parcelable
         /**
          * Construct a Style-specific RemoteViews for the collapsed notification layout.
          * The default implementation has nothing additional to add.
-         *
-         * @hide
          */
+        @Hide
         public RemoteViews makeContentView() {
             return null;
         }
 
         /**
          * Construct a Style-specific RemoteViews for the final expanded notification layout.
-         * @hide
          */
+        @Hide
         public RemoteViews makeExpandedContentView() {
             return null;
         }
 
         /**
          * Construct a Style-specific RemoteViews for the final HUN layout.
-         *
-         * @hide
          */
+        @Hide
         public RemoteViews makeHeadsUpContentView() {
             return null;
         }
@@ -9302,8 +9290,8 @@ public class Notification implements Parcelable
         /**
          * Construct a Style-specific RemoteViews for the final compact HUN layout.
          * return null to use the standard compact heads up view.
-         * @hide
          */
+        @Hide
         @Nullable
         public RemoteViews makeCompactHeadsUpContentView() {
             return null;
@@ -9311,8 +9299,8 @@ public class Notification implements Parcelable
 
         /**
          * Apply any style-specific extras to this notification before shipping it out.
-         * @hide
          */
+        @Hide
         public void addExtras(Bundle extras) {
             if (mSummaryTextSet) {
                 extras.putCharSequence(EXTRA_SUMMARY_TEXT, mSummaryText);
@@ -9325,8 +9313,8 @@ public class Notification implements Parcelable
 
         /**
          * Reconstruct the internal state of this Style object from extras.
-         * @hide
          */
+        @Hide
         protected void restoreFromExtras(Bundle extras) {
             if (extras.containsKey(EXTRA_SUMMARY_TEXT)) {
                 mSummaryText = extras.getCharSequence(EXTRA_SUMMARY_TEXT);
@@ -9338,18 +9326,11 @@ public class Notification implements Parcelable
         }
 
 
-        /**
-         * @hide
-         */
+        @Hide
         public Notification buildStyled(Notification wip) {
             addExtras(wip.extras);
             return wip;
         }
-
-        /**
-         * @hide
-         */
-        public void purgeResources() {}
 
         /**
          * Calls {@link android.app.Notification.Builder#build()} on the Builder this Style is
@@ -9366,47 +9347,43 @@ public class Notification implements Parcelable
         }
 
         /**
-         * @hide
          * @return Whether we should put the summary be put into the notification header
          */
+        @Hide
         public boolean hasSummaryInHeader() {
             return true;
         }
 
         /**
-         * @hide
          * @return Whether custom content views are displayed inline in the style
          */
+        @Hide
         public boolean displayCustomViewInline() {
             return false;
         }
 
         /**
          * Reduces the image sizes contained in this style.
-         *
-         * @hide
          */
+        @Hide
         protected void reduceImageSizes(Context context) {}
 
         /**
          * Validate that this style was properly composed. This is called at build time.
-         * @hide
          */
+        @Hide
         public void validate(Context context) {
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @SuppressWarnings("HiddenAbstractMethod")
         public abstract boolean areNotificationsVisiblyDifferent(Style other);
 
         /**
          * @return the text that should be displayed in the statusBar when heads-upped.
          * If {@code null} is returned, the default implementation will be used.
-         *
-         * @hide
          */
+        @Hide
         public CharSequence getHeadsUpStatusBarText() {
             return null;
         }
@@ -9414,8 +9391,8 @@ public class Notification implements Parcelable
         /**
          * @return the text that should be displayed in the notification history.
          * If {@code null} is returned, the default implementation will be used.
-         * @hide
          */
+        @Hide
         public CharSequence getHistoryText(@NonNull Context context) {
             return null;
         }
@@ -9486,9 +9463,7 @@ public class Notification implements Parcelable
             return this;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Nullable
         public Icon getBigPicture() {
             if (mPictureIcon != null) {
@@ -9544,26 +9519,10 @@ public class Notification implements Parcelable
             return this;
         }
 
-        /** @hide */
+        @Hide
         public static final int MIN_ASHMEM_BITMAP_SIZE = 128 * (1 << 10);
 
-        /**
-         * @hide
-         */
-        @Override
-        public void purgeResources() {
-            super.purgeResources();
-            if (mPictureIcon != null) {
-                mPictureIcon.convertToAshmem();
-            }
-            if (mBigLargeIcon != null) {
-                mBigLargeIcon.convertToAshmem();
-            }
-        }
-
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public void reduceImageSizes(Context context) {
             Resources resources = context.getResources();
@@ -9572,18 +9531,28 @@ public class Notification implements Parcelable
                         R.dimen.notification_big_picture_max_height);
                 int maxPictureWidth = resources.getDimensionPixelSize(
                         R.dimen.notification_big_picture_max_width);
-                mPictureIcon.scaleDownIfNecessary(maxPictureWidth, maxPictureHeight);
+                if (mPictureIcon.scaleDownToAshmem(maxPictureWidth, maxPictureHeight)
+                        && notificationsReduceImageSizesPutExtras()) {
+                    if (mPictureIcon.getType() == Icon.TYPE_BITMAP) {
+                        mBuilder.mN.extras.putParcelable(EXTRA_PICTURE, mPictureIcon.getBitmap());
+                        mBuilder.mN.extras.putParcelable(EXTRA_PICTURE_ICON, null);
+                    } else {
+                        mBuilder.mN.extras.putParcelable(EXTRA_PICTURE_ICON, mPictureIcon);
+                        mBuilder.mN.extras.putParcelable(EXTRA_PICTURE, null);
+                    }
+                }
             }
             if (mBigLargeIcon != null) {
                 int rightIconSize = resources.getDimensionPixelSize(
                         R.dimen.notification_right_icon_size);
-                mBigLargeIcon.scaleDownIfNecessary(rightIconSize, rightIconSize);
+                if (mBigLargeIcon.scaleDownToAshmem(rightIconSize, rightIconSize)
+                        && notificationsReduceImageSizesPutExtras()) {
+                    mBuilder.mN.extras.putParcelable(EXTRA_LARGE_ICON_BIG, mBigLargeIcon);
+                }
             }
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public RemoteViews makeContentView() {
             if (mPictureIcon == null || !mShowBigPictureWhenCollapsed) {
@@ -9597,9 +9566,7 @@ public class Notification implements Parcelable
             return getStandardView(mBuilder.getCollapsedBaseLayoutResource(), p, null /* result */);
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public RemoteViews makeHeadsUpContentView() {
             if (mPictureIcon == null || !mShowBigPictureWhenCollapsed) {
@@ -9613,9 +9580,7 @@ public class Notification implements Parcelable
             return getStandardView(mBuilder.getHeadsUpBaseLayoutResource(), p, null /* result */);
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         public RemoteViews makeExpandedContentView() {
             // Replace mN.mLargeIcon with mBigLargeIcon if mBigLargeIconSet
             // This covers the following cases:
@@ -9659,9 +9624,7 @@ public class Notification implements Parcelable
             return contentView;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         public void addExtras(Bundle extras) {
             super.addExtras(extras);
 
@@ -9690,9 +9653,7 @@ public class Notification implements Parcelable
             }
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         protected void restoreFromExtras(Bundle extras) {
             super.restoreFromExtras(extras);
@@ -9712,7 +9673,7 @@ public class Notification implements Parcelable
             mPictureIcon = getPictureIcon(extras);
         }
 
-        /** @hide */
+        @Hide
         @Nullable
         public static Icon getPictureIcon(@Nullable Bundle extras) {
             if (extras == null) return null;
@@ -9727,17 +9688,13 @@ public class Notification implements Parcelable
             }
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public boolean hasSummaryInHeader() {
             return false;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public boolean areNotificationsVisiblyDifferent(Style other) {
             if (other == null || getClass() != other.getClass()) {
@@ -9806,25 +9763,19 @@ public class Notification implements Parcelable
             return this;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         public CharSequence getBigText() {
             return mBigText;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         public void addExtras(Bundle extras) {
             super.addExtras(extras);
 
             extras.putCharSequence(EXTRA_BIG_TEXT, mBigText);
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         protected void restoreFromExtras(Bundle extras) {
             super.restoreFromExtras(extras);
@@ -9832,17 +9783,13 @@ public class Notification implements Parcelable
             mBigText = extras.getCharSequence(EXTRA_BIG_TEXT);
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public void reduceImageSizes(Context context) {
             // no images
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         public RemoteViews makeExpandedContentView() {
             StandardTemplateParams p = mBuilder.mParams.reset()
                     .viewType(StandardTemplateParams.VIEW_TYPE_EXPANDED)
@@ -9865,9 +9812,9 @@ public class Notification implements Parcelable
         }
 
         /**
-         * @hide
          * Spans are ignored when comparing text for visual difference.
          */
+        @Hide
         @Override
         public boolean areNotificationsVisiblyDifferent(Style other) {
             if (other == null || getClass() != other.getClass()) {
@@ -9877,9 +9824,7 @@ public class Notification implements Parcelable
             return !Objects.equals(String.valueOf(getBigText()), String.valueOf(newS.getBigText()));
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public CharSequence getHistoryText(@NonNull Context unused) {
             return mBigText;
@@ -9940,14 +9885,16 @@ public class Notification implements Parcelable
         public static final int MAXIMUM_RETAINED_MESSAGES = 25;
 
 
-        /** @hide */
+        @Hide
         public static final int CONVERSATION_TYPE_LEGACY = 0;
-        /** @hide */
+
+        @Hide
         public static final int CONVERSATION_TYPE_NORMAL = 1;
-        /** @hide */
+
+        @Hide
         public static final int CONVERSATION_TYPE_IMPORTANT = 2;
 
-        /** @hide */
+        @Hide
         @IntDef(prefix = {"CONVERSATION_TYPE_"}, value = {
                 CONVERSATION_TYPE_LEGACY, CONVERSATION_TYPE_NORMAL, CONVERSATION_TYPE_IMPORTANT
         })
@@ -9991,8 +9938,8 @@ public class Notification implements Parcelable
 
         /**
          * Validate that this style was properly composed. This is called at build time.
-         * @hide
          */
+        @Hide
         @Override
         public void validate(Context context) {
             super.validate(context);
@@ -10005,9 +9952,8 @@ public class Notification implements Parcelable
         /**
          * @return the text that should be displayed in the statusBar when heads upped.
          * If {@code null} is returned, the default implementation will be used.
-         *
-         * @hide
          */
+        @Hide
         @Override
         public CharSequence getHeadsUpStatusBarText() {
             CharSequence conversationTitle = !TextUtils.isEmpty(super.mBigContentTitle)
@@ -10071,9 +10017,8 @@ public class Notification implements Parcelable
 
         /**
          * Sets the icon to be displayed on the conversation, derived from the shortcutId.
-         *
-         * @hide
          */
+        @Hide
         public MessagingStyle setShortcutIcon(@Nullable Icon conversationIcon) {
             mShortcutIcon = conversationIcon;
             return this;
@@ -10082,9 +10027,8 @@ public class Notification implements Parcelable
         /**
          * Return the icon to be displayed on this conversation, derived from the shortcutId. May
          * return {@code null}.
-         *
-         * @hide
          */
+        @Hide
         @Nullable
         public Icon getShortcutIcon() {
             return mShortcutIcon;
@@ -10095,26 +10039,25 @@ public class Notification implements Parcelable
          * {@link #CONVERSATION_TYPE_LEGACY} will use the "older" layout from pre-R,
          * {@link #CONVERSATION_TYPE_NORMAL} will use the new "conversation" layout, and
          * {@link #CONVERSATION_TYPE_IMPORTANT} will add additional "important" treatments.
-         *
-         * @hide
          */
+        @Hide
         public MessagingStyle setConversationType(@ConversationType int conversationType) {
             mConversationType = conversationType;
             return this;
         }
 
-        /** @hide */
+        @Hide
         @ConversationType
         public int getConversationType() {
             return mConversationType;
         }
 
-        /** @hide */
+        @Hide
         public int getUnreadMessageCount() {
             return mUnreadMessageCount;
         }
 
-        /** @hide */
+        @Hide
         public MessagingStyle setUnreadMessageCount(int unreadMessageCount) {
             mUnreadMessageCount = unreadMessageCount;
             return this;
@@ -10257,18 +10200,14 @@ public class Notification implements Parcelable
             return mIsGroupConversation;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public void addExtras(Bundle extras) {
             super.addExtras(extras);
             addExtras(extras, /* processSpans= */ false);
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         public void addExtras(Bundle extras, boolean processSpans) {
             if (mUser != null) {
                 // For legacy usages
@@ -10391,9 +10330,7 @@ public class Notification implements Parcelable
                     false);
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         protected void restoreFromExtras(Bundle extras) {
             super.restoreFromExtras(extras);
@@ -10416,9 +10353,7 @@ public class Notification implements Parcelable
             mShortcutIcon = extras.getParcelable(EXTRA_CONVERSATION_ICON, Icon.class);
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public RemoteViews makeContentView() {
             // All messaging templates contain the actions
@@ -10432,9 +10367,9 @@ public class Notification implements Parcelable
         }
 
         /**
-         * @hide
          * Spans are ignored when comparing text for visual difference.
          */
+        @Hide
         @Override
         public boolean areNotificationsVisiblyDifferent(Style other) {
             if (other == null || getClass() != other.getClass()) {
@@ -10489,9 +10424,7 @@ public class Notification implements Parcelable
             return findLatestIncomingMessage(mMessages);
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Nullable
         public static Message findLatestIncomingMessage(
                 List<Message> messages) {
@@ -10509,9 +10442,7 @@ public class Notification implements Parcelable
             return null;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public RemoteViews makeExpandedContentView() {
             return makeMessagingView(StandardTemplateParams.VIEW_TYPE_EXPANDED);
@@ -10610,7 +10541,7 @@ public class Notification implements Parcelable
                 // content since it can contain icons that are displayed below the app icon.
                 Resources res = mBuilder.mContext.getResources();
                 int marginStart = res.getDimensionPixelSize(
-                        R.dimen.notification_2025_content_margin_start);
+                        R.dimen.notification_content_margin_start);
                 contentView.setViewLayoutMargin(R.id.title,
                         RemoteViews.MARGIN_START, marginStart, COMPLEX_UNIT_PX);
             }
@@ -10692,17 +10623,13 @@ public class Notification implements Parcelable
             return true;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public RemoteViews makeHeadsUpContentView() {
             return makeMessagingView(StandardTemplateParams.VIEW_TYPE_HEADS_UP);
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Nullable
         @Override
         public RemoteViews makeCompactHeadsUpContentView() {
@@ -10763,31 +10690,41 @@ public class Notification implements Parcelable
             return contentView;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public void reduceImageSizes(Context context) {
             Resources resources = context.getResources();
             if (mShortcutIcon != null) {
                 int maxSize = resources.getDimensionPixelSize(
                         R.dimen.notification_person_icon_max_size);
-                mShortcutIcon.scaleDownIfNecessary(maxSize, maxSize);
+                if (mShortcutIcon.scaleDownToAshmem(maxSize, maxSize)
+                        && notificationsReduceImageSizesPutExtras()) {
+                    mBuilder.mN.extras.putParcelable(EXTRA_CONVERSATION_ICON, mShortcutIcon);
+                }
             }
 
             int maxAvatarSize = resources.getDimensionPixelSize(
                     R.dimen.notification_person_icon_max_size);
             if (mUser != null && mUser.getIcon() != null) {
-                mUser.getIcon().scaleDownIfNecessary(maxAvatarSize, maxAvatarSize);
+                if (mUser.getIcon().scaleDownToAshmem(maxAvatarSize, maxAvatarSize)
+                        && notificationsReduceImageSizesPutExtras()) {
+                    mBuilder.mN.extras.putParcelable(EXTRA_MESSAGING_PERSON, mUser);
+                }
             }
 
-            reduceMessagesIconSizes(mMessages, maxAvatarSize);
-            reduceMessagesIconSizes(mHistoricMessages, maxAvatarSize);
+            if (reduceMessagesIconSizes(mMessages, maxAvatarSize)
+                    && notificationsReduceImageSizesPutExtras()) {
+                mBuilder.mN.extras.putParcelableArray(EXTRA_MESSAGES,
+                        getBundleArrayForMessages(mMessages, false /* processSpans */));
+            }
+            if (reduceMessagesIconSizes(mHistoricMessages, maxAvatarSize)
+                    && notificationsReduceImageSizesPutExtras()) {
+                mBuilder.mN.extras.putParcelableArray(EXTRA_HISTORIC_MESSAGES,
+                        getBundleArrayForMessages(mHistoricMessages, false /* processSpans */));
+            }
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public CharSequence getHistoryText(@NonNull Context unused) {
             final List<MessagingStyle.Message> messages = getMessages();
@@ -10798,23 +10735,22 @@ public class Notification implements Parcelable
             return null;
         }
 
-        /**
-         * @hide
-         */
-        private static void reduceMessagesIconSizes(@Nullable List<Message> messages, int maxSize) {
+        @Hide
+        private static boolean reduceMessagesIconSizes(@Nullable List<Message> messages, int maxSize) {
             if (messages == null) {
-                return;
+                return false;
             }
-
+            boolean modified = false;
             for (Message message : messages) {
                 Person sender = message.mSender;
                 if (sender != null) {
                     Icon icon = sender.getIcon();
                     if (icon != null) {
-                        icon.scaleDownIfNecessary(maxSize, maxSize);
+                        modified |= icon.scaleDownToAshmem(maxSize, maxSize);
                     }
                 }
             }
+            return modified;
         }
 
         /**
@@ -10827,7 +10763,8 @@ public class Notification implements Parcelable
          * timestamp.
          */
         public static final class Message {
-            /** @hide */
+
+            @Hide
             public static final String KEY_TEXT = "text";
             static final String KEY_TIMESTAMP = "time";
             static final String KEY_SENDER = "sender";
@@ -10902,8 +10839,8 @@ public class Notification implements Parcelable
              * name, consider providing a key with {@link Person.Builder#setKey(String)} in order
              * to differentiate between the different users.
              * </p>
-             * @hide
              */
+            @Hide
             public Message(@NonNull CharSequence text, long timestamp, @Nullable Person sender,
                     boolean remoteInputHistory) {
                 mText = safeCharSequence(text);
@@ -11014,8 +10951,8 @@ public class Notification implements Parcelable
             /**
              * @return {@code true} if the message was generated from
              * {@link Notification#EXTRA_REMOTE_INPUT_HISTORY_ITEMS}.
-             * @hide
              */
+            @Hide
             public boolean isRemoteInputHistory() {
                 return mRemoteInputHistory;
             }
@@ -11023,8 +10960,8 @@ public class Notification implements Parcelable
             /**
              * Converts the message into a {@link Bundle}. To extract the message back,
              * check {@link #getMessageFromBundle(Bundle)}
-             * @hide
              */
+            @Hide
             @NonNull
             public Bundle toBundle() {
                 Bundle bundle = new Bundle();
@@ -11054,9 +10991,8 @@ public class Notification implements Parcelable
 
             /**
              * See {@link Notification#visitUris(Consumer)}.
-             *
-             * @hide
              */
+            @Hide
             public void visitUris(@NonNull Consumer<Uri> visitor) {
                 visitor.accept(getDataUri());
                 if (mSender != null) {
@@ -11089,8 +11025,8 @@ public class Notification implements Parcelable
              * Returns the message that is stored in the bundle (e.g. one of the values in the lists
              * in {@link #EXTRA_MESSAGES} or {@link #EXTRA_HISTORIC_MESSAGES}) or {@code null} if
              * the message couldn't be resolved.
-             * @hide
              */
+            @Hide
             @Nullable
             public static Message getMessageFromBundle(@NonNull Bundle bundle) {
                 try {
@@ -11195,23 +11131,19 @@ public class Notification implements Parcelable
 
         /**
          * Clears the current lines.
-         * @hide
          */
+        @Hide
         public InboxStyle clearLines() {
             mTexts.clear();
             return this;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         public ArrayList<CharSequence> getLines() {
             return mTexts;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         public void addExtras(Bundle extras) {
             super.addExtras(extras);
 
@@ -11219,9 +11151,7 @@ public class Notification implements Parcelable
             extras.putCharSequenceArray(EXTRA_TEXT_LINES, mTexts.toArray(a));
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         protected void restoreFromExtras(Bundle extras) {
             super.restoreFromExtras(extras);
@@ -11232,17 +11162,13 @@ public class Notification implements Parcelable
             }
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public void reduceImageSizes(Context context) {
             // no images
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         public RemoteViews makeExpandedContentView() {
             StandardTemplateParams p = mBuilder.mParams.reset()
                     .viewType(StandardTemplateParams.VIEW_TYPE_EXPANDED)
@@ -11315,9 +11241,7 @@ public class Notification implements Parcelable
             return contentView;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public boolean areNotificationsVisiblyDifferent(Style other) {
             if (other == null || getClass() != other.getClass()) {
@@ -11472,9 +11396,7 @@ public class Notification implements Parcelable
             return this;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         @UnsupportedAppUsage
         public Notification buildStyled(Notification wip) {
@@ -11485,31 +11407,25 @@ public class Notification implements Parcelable
             return wip;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public RemoteViews makeContentView() {
             return makeMediaContentView(null /* customContent */);
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public RemoteViews makeExpandedContentView() {
             return makeMediaExpandedContentView(null /* customContent */);
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public RemoteViews makeHeadsUpContentView() {
             return makeMediaContentView(null /* customContent */);
         }
 
-        /** @hide */
+        @Hide
         @Override
         public void addExtras(Bundle extras) {
             super.addExtras(extras);
@@ -11531,17 +11447,13 @@ public class Notification implements Parcelable
             }
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public void reduceImageSizes(Context context) {
             // no images
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         protected void restoreFromExtras(Bundle extras) {
             super.restoreFromExtras(extras);
@@ -11564,9 +11476,7 @@ public class Notification implements Parcelable
             }
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public boolean areNotificationsVisiblyDifferent(Style other) {
             if (other == null || getClass() != other.getClass()) {
@@ -11600,7 +11510,7 @@ public class Notification implements Parcelable
             container.setContentDescription(buttonId, action.title);
         }
 
-        /** @hide */
+        @Hide
         protected RemoteViews makeMediaContentView(@Nullable RemoteViews customContent) {
             final int numActions = mBuilder.mActions.size();
             final int numActionsToShow = Math.min(mActionsToShowInCompact == null
@@ -11644,7 +11554,7 @@ public class Notification implements Parcelable
             return template;
         }
 
-        /** @hide */
+        @Hide
         protected RemoteViews makeMediaExpandedContentView(@Nullable RemoteViews customContent) {
             final int actionCount = Math.min(mBuilder.mActions.size(), MAX_MEDIA_BUTTONS);
             StandardTemplateParams p = mBuilder.mParams.reset()
@@ -11684,14 +11594,11 @@ public class Notification implements Parcelable
      * {@link Builder#setLargeIcon(Icon)}.
      */
     public static class CallStyle extends Style {
-        /**
-         * @hide
-         */
+
+        @Hide
         public static final boolean DEBUG_NEW_ACTION_LAYOUT = true;
 
-        /**
-         * @hide
-         */
+        @Hide
         @Retention(RetentionPolicy.SOURCE)
         @IntDef({
                 CALL_TYPE_UNKNOWN,
@@ -11879,7 +11786,7 @@ public class Notification implements Parcelable
             return this;
         }
 
-        /** @hide */
+        @Hide
         @Override
         public Notification buildStyled(Notification wip) {
             wip = super.buildStyled(wip);
@@ -11890,62 +11797,47 @@ public class Notification implements Parcelable
             return wip;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         public boolean displayCustomViewInline() {
             // This is a lie; True is returned to make sure that the custom view is not used
             // instead of the template, but it will not actually be included.
             return true;
         }
 
-        /**
-         * @hide
-         */
-        @Override
-        public void purgeResources() {
-            super.purgeResources();
-            if (mVerificationIcon != null) {
-                mVerificationIcon.convertToAshmem();
-            }
-        }
-
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public void reduceImageSizes(Context context) {
             if (mVerificationIcon != null) {
                 int rightIconSize = context.getResources().getDimensionPixelSize(
                         R.dimen.notification_right_icon_size);
-                mVerificationIcon.scaleDownIfNecessary(rightIconSize, rightIconSize);
+                if (mVerificationIcon.scaleDownToAshmem(rightIconSize, rightIconSize)
+                        && notificationsReduceImageSizesPutExtras()) {
+                    mBuilder.mN.extras.putParcelable(EXTRA_VERIFICATION_ICON, mVerificationIcon);
+                }
             }
             if (mPerson.getIcon() != null) {
                 int leftIconSize = context.getResources().getDimensionPixelSize(
                         R.dimen.notification_person_icon_max_size);
-                mPerson.getIcon().scaleDownIfNecessary(leftIconSize, leftIconSize);
+                if (mPerson.getIcon().scaleDownToAshmem(leftIconSize, leftIconSize)
+                        && notificationsReduceImageSizesPutExtras()) {
+                    mBuilder.mN.extras.putParcelable(EXTRA_CALL_PERSON, mPerson);
+                }
             }
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public RemoteViews makeContentView() {
             return makeCallLayout(StandardTemplateParams.VIEW_TYPE_NORMAL);
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public RemoteViews makeHeadsUpContentView() {
             return makeCallLayout(StandardTemplateParams.VIEW_TYPE_HEADS_UP);
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Nullable
         @Override
         public RemoteViews makeCompactHeadsUpContentView() {
@@ -11953,9 +11845,7 @@ public class Notification implements Parcelable
             return makeHeadsUpContentView();
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         public RemoteViews makeExpandedContentView() {
             return makeCallLayout(StandardTemplateParams.VIEW_TYPE_EXPANDED);
         }
@@ -12010,8 +11900,8 @@ public class Notification implements Parcelable
          * Gets the actions list for the call with the answer/decline/hangUp actions inserted in
          * the correct place.  This returns the correct result even if the system actions have
          * already been added, and even if more actions were added since then.
-         * @hide
          */
+        @Hide
         @NonNull
         public ArrayList<Action> getActionsListWithSystemActions() {
             // Define the system actions we expect to see
@@ -12148,9 +12038,7 @@ public class Notification implements Parcelable
             return null;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         public void addExtras(Bundle extras) {
             super.addExtras(extras);
             extras.putInt(EXTRA_CALL_TYPE, mCallType);
@@ -12190,9 +12078,7 @@ public class Notification implements Parcelable
             }
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         protected void restoreFromExtras(Bundle extras) {
             super.restoreFromExtras(extras);
@@ -12210,17 +12096,13 @@ public class Notification implements Parcelable
                     ? extras.getInt(EXTRA_DECLINE_COLOR) : null;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public boolean hasSummaryInHeader() {
             return false;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public boolean areNotificationsVisiblyDifferent(Style other) {
             if (other == null || getClass() != other.getClass()) {
@@ -12359,7 +12241,7 @@ public class Notification implements Parcelable
             }
         }
 
-        /** @hide */
+        @Hide
         @Override
         public boolean areNotificationsVisiblyDifferent(Style other) {
             if (other == null || getClass() != other.getClass()) {
@@ -12382,7 +12264,7 @@ public class Notification implements Parcelable
             return false;
         }
 
-        /** @hide */
+        @Hide
         @Override
         public void addExtras(Bundle extras) {
             super.addExtras(extras);
@@ -12395,7 +12277,7 @@ public class Notification implements Parcelable
             extras.putInt(EXTRA_METRICS_CRITICAL_INDEX, mCriticalMetric);
         }
 
-        /** @hide */
+        @Hide
         @Override
         @VisibleForTesting(visibility = VisibleForTesting.Visibility.PROTECTED)
         public void restoreFromExtras(Bundle extras) {
@@ -12418,15 +12300,13 @@ public class Notification implements Parcelable
             mCriticalMetric = extras.getInt(EXTRA_METRICS_CRITICAL_INDEX, CRITICAL_METRIC_DEFAULT);
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public void reduceImageSizes(Context context) {
             // no images
         }
 
-        /** @hide */
+        @Hide
         @Override
         public void validate(@NonNull Context context) {
             super.validate(context);
@@ -12435,7 +12315,7 @@ public class Notification implements Parcelable
             }
         }
 
-        /** @hide */
+        @Hide
         @Override
         public boolean displayCustomViewInline() {
             // This is a lie; True is returned for metric notifications to make sure
@@ -12444,9 +12324,7 @@ public class Notification implements Parcelable
             return true;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public CharSequence getHistoryText(@NonNull Context context) {
             final StringBuilder buffer = new StringBuilder();
@@ -12478,7 +12356,7 @@ public class Notification implements Parcelable
             return buffer.toString();
         }
 
-        /** @hide */
+        @Hide
         @Override
         public RemoteViews makeContentView() {
             final StandardTemplateParams p = mBuilder.mParams.reset()
@@ -12493,7 +12371,7 @@ public class Notification implements Parcelable
                     mMetrics);
         }
 
-        /** @hide */
+        @Hide
         @Override
         public RemoteViews makeCompactHeadsUpContentView() {
             final StandardTemplateParams p = mBuilder.mParams.reset()
@@ -12520,7 +12398,7 @@ public class Notification implements Parcelable
             return mMetrics.size() > 0 ? mMetrics.subList(0, 1) : List.of();
         }
 
-        /** @hide */
+        @Hide
         @Override
         public RemoteViews makeHeadsUpContentView() {
             final StandardTemplateParams p = mBuilder.mParams.reset()
@@ -12535,7 +12413,7 @@ public class Notification implements Parcelable
                     mMetrics);
         }
 
-        /** @hide */
+        @Hide
         @Override
         public RemoteViews makeExpandedContentView() {
             final StandardTemplateParams p = mBuilder.mParams.reset()
@@ -12588,15 +12466,6 @@ public class Notification implements Parcelable
 
             final TemplateBindResult result = new TemplateBindResult();
             final RemoteViews contentView = getStandardView(layoutRes, p, result);
-
-            if (p.mViewType == StandardTemplateParams.VIEW_TYPE_HEADS_UP
-                    && layoutRes == mBuilder.getHeadsUpMetricLayoutResource()) {
-                // notification_main_column needs to have expander space.
-                // Otherwise,metric content and expander will overlap
-                result.mHeadingFullMarginSet.applyToView(contentView,
-                        R.id.notification_main_column);
-            }
-
             bindMetricStyleMetrics(contentView, p, metricsToBind, isExpandedView);
 
             if (useLabelAsTitle) {
@@ -12606,6 +12475,21 @@ public class Notification implements Parcelable
             return contentView;
         }
 
+        /**
+         * Adjusts the layout direction of the collapsed metric container to match the text
+         * direction of the metric label.
+         */
+        private void adjustCollapsedMetricsLayoutDirection(
+                RemoteViews contentView, MetricView metricView, Metric metric,
+                boolean isExpandedView) {
+            if (!isExpandedView) {
+                final BidiFormatter bidi = BidiFormatter.getInstance();
+                boolean isMetricRtl = bidi.isRtl(metric.getLabel().toString());
+                contentView.setInt(metricView.containerId(), "setLayoutDirection",
+                        isMetricRtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+            }
+        }
+
         private RemoteViews bindMetricStyleMetrics(
                 RemoteViews contentView, StandardTemplateParams p,
                 List<Metric> metrics, boolean isExpandedView) {
@@ -12613,7 +12497,12 @@ public class Notification implements Parcelable
                 final MetricView metricView = MetricView.VIEWS.get(i);
                 if (i < metrics.size()) {
                     contentView.setViewVisibility(metricView.containerId(), View.VISIBLE);
+                    if (metricView.dividerId() != 0) {
+                        contentView.setViewVisibility(metricView.dividerId(), View.VISIBLE);
+                    }
                     final Metric metric = metrics.get(i);
+                    adjustCollapsedMetricsLayoutDirection(contentView, metricView, metric,
+                            isExpandedView);
                     final Metric.MetricValue metricValue = metric.getValue();
                     final Metric.MetricValue.ValueString valueString = metricValue.toValueString(
                             mBuilder.mContext);
@@ -12674,6 +12563,9 @@ public class Notification implements Parcelable
                     }
                 } else {
                     contentView.setViewVisibility(metricView.containerId(), View.GONE);
+                    if (metricView.dividerId() != 0) {
+                        contentView.setViewVisibility(metricView.dividerId(), View.GONE);
+                    }
                 }
             }
             return contentView;
@@ -12694,42 +12586,71 @@ public class Notification implements Parcelable
             final CharSequence metricLabel;
             if (isExpandedView || isForSingleMetric) {
                 if (!TextUtils.isEmpty(valueString.subtext())) {
-                    metricLabel = mBuilder.mContext.getString(
-                            R.string.notification_metric_label_unit,
-                            metric.getLabel(), valueString.subtext());
+                    metricLabel = formatBidiMetricLabel(
+                            mBuilder.mContext,
+                            metric.getLabel(),
+                            valueString.subtext()
+                    );
                 } else {
                     metricLabel = metric.getLabel();
                 }
             } else {
                 // No unit shown in collapsed view.
-                metricLabel = mBuilder.mContext.getString(
-                        R.string.notification_metric_label_separator,
-                        metric.getLabel());
+                metricLabel = formatBidiMetricLabel(mBuilder.mContext, metric.getLabel());
             }
             return metricLabel;
+        }
+
+        private CharSequence formatBidiMetricLabel(
+                @NonNull Context context,
+                @NonNull CharSequence label) {
+            final BidiFormatter bidi = BidiFormatter.getInstance();
+
+            return bidi.unicodeWrap(context.getString(
+                            R.string.notification_metric_label_separator,
+                            label), FIRSTSTRONG_LTR);
+        }
+
+        // Individually wrap parameters to isolate their directionality from the template's
+        // neutral punctuation (e.g. parentheses), then wrap the composite result to enforce
+        // a consistent base direction within RTL parent layouts.
+        private CharSequence formatBidiMetricLabel(
+                @NonNull Context context,
+                @NonNull CharSequence label,
+                @NonNull CharSequence unit) {
+            final BidiFormatter bidi = BidiFormatter.getInstance();
+            return bidi.unicodeWrap(context.getString(
+                            R.string.notification_metric_label_unit,
+                            label,
+                            bidi.unicodeWrap(unit, FIRSTSTRONG_LTR)),
+                    FIRSTSTRONG_LTR);
         }
 
         private record MetricView(int containerId,
                            int labelId,
                            int textValueId,
-                           int chronometerId
+                           int chronometerId,
+                           int dividerId
         ) {
             private static final List<MetricView> VIEWS = List.of(
                     new MetricView(
                             /* containerId = */R.id.metric_view_0,
                             /* labelId = */R.id.metric_label_0,
                             /* textValueId = */R.id.metric_value_0,
-                            /* chronometerId = */R.id.metric_chronometer_0),
+                            /* chronometerId = */R.id.metric_chronometer_0,
+                            /* dividerId = */0),
                     new MetricView(
                             /* containerId = */R.id.metric_view_1,
                             /* labelId = */R.id.metric_label_1,
                             /* textValueId = */R.id.metric_value_1,
-                            /* chronometerId = */R.id.metric_chronometer_1),
+                            /* chronometerId = */R.id.metric_chronometer_1,
+                            /* dividerId = */R.id.metric_divider_1),
                     new MetricView(
                             /* containerId = */R.id.metric_view_2,
                             /* labelId = */R.id.metric_label_2,
                             /* textValueId = */R.id.metric_value_2,
-                            /* chronometerId = */R.id.metric_chronometer_2)
+                            /* chronometerId = */R.id.metric_chronometer_2,
+                            /* dividerId = */R.id.metric_divider_2)
             );
         }
     }
@@ -12910,7 +12831,7 @@ public class Notification implements Parcelable
                 return bundle;
             }
 
-            /** @hide */
+            @Hide
             protected abstract void toBundle(Bundle bundle);
 
             /**
@@ -12921,9 +12842,8 @@ public class Notification implements Parcelable
              *     representation. Any further items in the collection are alternative (presumably
              *     shorter and less precise) versions of the same value.
              * @param subtext optional subtext. Usually the "unit" of the associated value.
-
-             * @hide
              */
+            @Hide
             public record ValueString(List<String> textVariants, @Nullable String subtext) {
                 public ValueString {
                     checkArgument(!textVariants.isEmpty());
@@ -12946,9 +12866,8 @@ public class Notification implements Parcelable
              * of text / nullable subtext. Note that for some kinds of values, notably
              * {@link TimeDifference}, this string representation may change over subsequent calls,
              * even though the object itself is immutable.
-             *
-             * @hide
              */
+            @Hide
             @NonNull
             public abstract ValueString toValueString(Context context);
         }
@@ -12982,7 +12901,7 @@ public class Notification implements Parcelable
             /** Formatting option: chronometer-style, (e.g. two hours = "2:00:00"). */
             public static final int FORMAT_CHRONOMETER = 2;
 
-            /** @hide */
+            @Hide
             @IntDef(prefix = { "FORMAT_" }, value = {
                     FORMAT_ADAPTIVE,
                     FORMAT_CHRONOMETER
@@ -13110,7 +13029,7 @@ public class Notification implements Parcelable
                 }
             }
 
-            /** @hide */
+            @Hide
             @Override
             protected void toBundle(Bundle bundle) {
                 if (mZeroTime != null) {
@@ -13229,7 +13148,7 @@ public class Notification implements Parcelable
                 return mFormat;
             }
 
-            /** @hide */
+            @Hide
             @Override
             @NonNull
             public ValueString toValueString(Context context) {
@@ -13284,7 +13203,7 @@ public class Notification implements Parcelable
              */
             public static final int FORMAT_SHORT_DATE = 2;
 
-            /** @hide */
+            @Hide
             @IntDef(prefix = { "FORMAT_" }, value = {
                     FORMAT_AUTOMATIC,
                     FORMAT_LONG_DATE,
@@ -13332,7 +13251,7 @@ public class Notification implements Parcelable
                 }
             }
 
-            /** @hide */
+            @Hide
             @Override
             protected void toBundle(Bundle bundle) {
                 bundle.putLong(KEY_VALUE, mValue.toEpochDay());
@@ -13370,7 +13289,7 @@ public class Notification implements Parcelable
                 return mFormat;
             }
 
-            /** @hide */
+            @Hide
             @Override
             @NonNull
             public ValueString toValueString(Context context) {
@@ -13482,7 +13401,7 @@ public class Notification implements Parcelable
                 }
             }
 
-            /** @hide */
+            @Hide
             @Override
             protected void toBundle(Bundle bundle) {
                 bundle.putLong(KEY_VALUE, mValue.toSecondOfDay());
@@ -13512,7 +13431,7 @@ public class Notification implements Parcelable
                 return mValue;
             }
 
-            /** @hide */
+            @Hide
             @Override
             @NonNull
             public ValueString toValueString(Context context) {
@@ -13567,7 +13486,7 @@ public class Notification implements Parcelable
                 return new FixedInt(bundle.getInt(KEY_VALUE), bundle.getString(KEY_UNIT));
             }
 
-            /** @hide */
+            @Hide
             @Override
             protected void toBundle(Bundle bundle) {
                 bundle.putInt(KEY_VALUE, mValue);
@@ -13613,7 +13532,7 @@ public class Notification implements Parcelable
                 return mUnit;
             }
 
-            /** @hide */
+            @Hide
             @Override
             @NonNull
             public ValueString toValueString(Context context) {
@@ -13643,8 +13562,8 @@ public class Notification implements Parcelable
 
             private static final int LOWER_BOUND_FRACTION_DIGITS = 0;
             private static final int UPPER_BOUND_FRACTION_DIGITS = 6;
-            /** @hide */ @TestApi public static final int DEFAULT_MIN_FRACTION_DIGITS = 0;
-            /** @hide */ @TestApi public static final int DEFAULT_MAX_FRACTION_DIGITS = 2;
+            @TestApi public static final int DEFAULT_MIN_FRACTION_DIGITS = 0;
+            @TestApi public static final int DEFAULT_MAX_FRACTION_DIGITS = 2;
 
             private static final String KEY_VALUE = "value";
             private static final String KEY_UNIT = "unit";
@@ -13714,7 +13633,7 @@ public class Notification implements Parcelable
                         bundle.getInt(KEY_MAX_FRACTION_DIGITS, DEFAULT_MAX_FRACTION_DIGITS));
             }
 
-            /** @hide */
+            @Hide
             @Override
             protected void toBundle(Bundle bundle) {
                 bundle.putFloat(KEY_VALUE, mValue);
@@ -13778,7 +13697,7 @@ public class Notification implements Parcelable
                 return mMaxFractionDigits;
             }
 
-            /** @hide */
+            @Hide
             @Override
             @NonNull
             public ValueString toValueString(Context context) {
@@ -13842,7 +13761,7 @@ public class Notification implements Parcelable
                         bundle.getString(KEY_UNIT));
             }
 
-            /** @hide */
+            @Hide
             @Override
             protected void toBundle(Bundle bundle) {
                 bundle.putString(KEY_VALUE, mValue);
@@ -13889,7 +13808,7 @@ public class Notification implements Parcelable
                 return mUnit;
             }
 
-            /** @hide */
+            @Hide
             @Override
             @NonNull
             public ValueString toValueString(Context context) {
@@ -13970,9 +13889,7 @@ public class Notification implements Parcelable
         @Nullable
         private Icon mEndIcon;
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public boolean areNotificationsVisiblyDifferent(Style other) {
             if (other == null || getClass() != other.getClass()) {
@@ -14275,26 +14192,7 @@ public class Notification implements Parcelable
             return this;
         }
 
-        /**
-         * @hide
-         */
-        @Override
-        public void purgeResources() {
-            super.purgeResources();
-            if (mTrackerIcon != null) {
-                mTrackerIcon.convertToAshmem();
-            }
-            if (mStartIcon != null) {
-                mStartIcon.convertToAshmem();
-            }
-            if (mEndIcon != null) {
-                mEndIcon.convertToAshmem();
-            }
-        }
-
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public void reduceImageSizes(Context context) {
             final Resources resources = context.getResources();
@@ -14302,23 +14200,30 @@ public class Notification implements Parcelable
             int progressIconSize =
                     resources.getDimensionPixelSize(R.dimen.notification_progress_icon_size);
             if (mStartIcon != null) {
-                mStartIcon.scaleDownIfNecessary(progressIconSize, progressIconSize);
+                if (mStartIcon.scaleDownToAshmem(progressIconSize, progressIconSize)
+                        && notificationsReduceImageSizesPutExtras()) {
+                    mBuilder.mN.extras.putParcelable(EXTRA_PROGRESS_START_ICON, mStartIcon);
+                }
             }
             if (mEndIcon != null) {
-                mEndIcon.scaleDownIfNecessary(progressIconSize, progressIconSize);
+                if (mEndIcon.scaleDownToAshmem(progressIconSize, progressIconSize)
+                        && notificationsReduceImageSizesPutExtras()) {
+                    mBuilder.mN.extras.putParcelable(EXTRA_PROGRESS_END_ICON, mEndIcon);
+                }
             }
             if (mTrackerIcon != null) {
                 int progressTrackerWidth = resources.getDimensionPixelSize(
                         R.dimen.notification_progress_tracker_width);
                 int progressTrackerHeight = resources.getDimensionPixelSize(
                         R.dimen.notification_progress_tracker_height);
-                mTrackerIcon.scaleDownIfNecessary(progressTrackerWidth, progressTrackerHeight);
+                if (mTrackerIcon.scaleDownToAshmem(progressTrackerWidth, progressTrackerHeight)
+                        && notificationsReduceImageSizesPutExtras()) {
+                    mBuilder.mN.extras.putParcelable(EXTRA_PROGRESS_TRACKER_ICON, mTrackerIcon);
+                }
             }
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public void addExtras(Bundle extras) {
             super.addExtras(extras);
@@ -14351,9 +14256,7 @@ public class Notification implements Parcelable
             }
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         protected void restoreFromExtras(Bundle extras) {
             super.restoreFromExtras(extras);
@@ -14369,9 +14272,7 @@ public class Notification implements Parcelable
                     extras.getParcelableArrayList(EXTRA_PROGRESS_POINTS, Bundle.class));
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public boolean displayCustomViewInline() {
             // This is a lie; True is returned for progress notifications to make sure
@@ -14379,9 +14280,8 @@ public class Notification implements Parcelable
             // actually be included.
             return true;
         }
-        /**
-         * @hide
-         */
+
+        @Hide
         @Override
         public RemoteViews makeContentView() {
             final StandardTemplateParams p = mBuilder.mParams.reset()
@@ -14391,9 +14291,8 @@ public class Notification implements Parcelable
 
             return getStandardView(mBuilder.getCollapsedBaseLayoutResource(), p, null /* result */);
         }
-        /**
-         * @hide
-         */
+
+        @Hide
         @Override
         public RemoteViews makeHeadsUpContentView() {
             final StandardTemplateParams p = mBuilder.mParams.reset()
@@ -14403,9 +14302,8 @@ public class Notification implements Parcelable
 
             return getStandardView(mBuilder.getHeadsUpBaseLayoutResource(), p, null /* result */);
         }
-        /**
-         * @hide
-         */
+
+        @Hide
         @Override
         public RemoteViews makeExpandedContentView() {
             StandardTemplateParams p = mBuilder.mParams.reset()
@@ -14454,9 +14352,7 @@ public class Notification implements Parcelable
             return contentView;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         public static @NonNull ArrayList<Bundle> getProgressSegmentsAsBundleList(
                 @Nullable List<Segment> progressSegments) {
             final ArrayList<Bundle> segments = new ArrayList<>();
@@ -14482,9 +14378,7 @@ public class Notification implements Parcelable
             return segments;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         public  static @NonNull List<Segment> getProgressSegmentsFromBundleList(
                 @Nullable List<Bundle> segmentBundleList) {
             final ArrayList<Segment> segments = new ArrayList<>();
@@ -14514,9 +14408,7 @@ public class Notification implements Parcelable
             return segments;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         public static @NonNull ArrayList<Bundle> getProgressPointsAsBundleList(
                 @Nullable List<Point> progressPoints) {
             final ArrayList<Bundle> points = new ArrayList<>();
@@ -14542,9 +14434,7 @@ public class Notification implements Parcelable
             return points;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         public static @NonNull List<Point> getProgressPointsFromBundleList(
                 @Nullable List<Bundle> pointBundleList) {
             final ArrayList<Point> points = new ArrayList<>();
@@ -14572,9 +14462,7 @@ public class Notification implements Parcelable
             return points;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         public @NonNull NotificationProgressModel createProgressModel(int defaultProgressColor,
                 int backgroundColor, SemanticColors semanticColors) {
             final NotificationProgressModel model;
@@ -14720,9 +14608,8 @@ public class Notification implements Parcelable
          * Finds steps and points fill color with sufficient contrast over bg (3:1) that
          * has the same hue as the original color, but is lightened or darkened depending on
          * whether the background is dark or light.
-         *
-         * @hide
          */
+        @Hide
         @VisibleForTesting
         public static int sanitizeProgressColor(@ColorInt int color,
                 @ColorInt int bg,
@@ -14979,40 +14866,30 @@ public class Notification implements Parcelable
         public DecoratedCustomViewStyle() {
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public void reduceImageSizes(Context context) {
             // no images
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         public boolean displayCustomViewInline() {
             return true;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public RemoteViews makeContentView() {
             return makeStandardTemplateWithCustomContent(mBuilder.mN.contentView);
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public RemoteViews makeExpandedContentView() {
             return makeDecoratedExpandedContentView();
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public RemoteViews makeHeadsUpContentView() {
             return makeDecoratedHeadsUpContentView();
@@ -15075,9 +14952,7 @@ public class Notification implements Parcelable
             return remoteViews;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public boolean areNotificationsVisiblyDifferent(Style other) {
             if (other == null || getClass() != other.getClass()) {
@@ -15123,32 +14998,24 @@ public class Notification implements Parcelable
         public DecoratedMediaCustomViewStyle() {
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public void reduceImageSizes(Context context) {
             // no images
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         public boolean displayCustomViewInline() {
             return true;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public RemoteViews makeContentView() {
             return makeMediaContentView(mBuilder.mN.contentView);
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public RemoteViews makeExpandedContentView() {
             RemoteViews customContent = mBuilder.mN.bigContentView != null
@@ -15157,9 +15024,7 @@ public class Notification implements Parcelable
             return makeMediaExpandedContentView(customContent);
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public RemoteViews makeHeadsUpContentView() {
             RemoteViews customContent = mBuilder.mN.headsUpContentView != null
@@ -15168,9 +15033,7 @@ public class Notification implements Parcelable
             return makeMediaExpandedContentView(customContent);
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         @Override
         public boolean areNotificationsVisiblyDifferent(Style other) {
             if (other == null || getClass() != other.getClass()) {
@@ -15309,7 +15172,7 @@ public class Notification implements Parcelable
         private static final int ICON_AUTO = 0;
         private static final int ICON_SMALL = 1;
 
-        /** @hide */
+        @Hide
         @IntDef(prefix = { "ICON_" }, value = {
                 ICON_AUTO,
                 ICON_SMALL,
@@ -15372,7 +15235,7 @@ public class Notification implements Parcelable
         private static final int TEXT_STYLE_METRIC = 6;
         private static final int TEXT_CUSTOM_METRIC = 7;
 
-        /** @hide */
+        @Hide
         @IntDef(prefix = { "TEXT_" }, value = {
                 TEXT_NONE,
                 TEXT_SHORT_CRITICAL,
@@ -15470,16 +15333,15 @@ public class Notification implements Parcelable
         public static final @NonNull Creator<CompactText> CREATOR = new Creator<>() {
             @Override
             public CompactText createFromParcel(Parcel source) {
-                CompactText res = null;
                 int which = source.readInt();
                 if (Flags.apiMetricStyle()) {
+                    int styleMetricIndex = source.readInt();
                     if (source.readBoolean()) {
-                        int styleMetricIndex = source.readInt();
                         Metric customMetric = Metric.fromBundle(
                                 source.readBundle(getClass().getClassLoader()));
                         return new CompactText(which, styleMetricIndex, customMetric.getValue());
                     } else {
-                        return new CompactText(which, 0, null);
+                        return new CompactText(which, styleMetricIndex, null);
                     }
                 } else {
                     return new CompactText(which, 0, null);
@@ -15523,8 +15385,7 @@ public class Notification implements Parcelable
         private final @Nullable Metric.MetricValue mText;
         private final @SemanticStyle int mSemanticStyle;
 
-        /** @hide */
-        @VisibleForTesting
+        @Hide
         public ResolvedBasicCompactContent(@NonNull ResolvedCompactIcon icon,
                 @Nullable Metric.MetricValue text, @SemanticStyle int semanticStyle) {
             mIcon = icon;
@@ -15601,7 +15462,7 @@ public class Notification implements Parcelable
          */
         public static final int SOURCE_PACKAGE_APP_ICON = 2;
 
-        /** @hide */
+        @Hide
         @IntDef(prefix = { "SOURCE_" }, value = {
                 SOURCE_UNKNOWN,
                 SOURCE_SMALL_ICON,
@@ -15613,7 +15474,7 @@ public class Notification implements Parcelable
         private final int mSource;
         private final @Nullable Icon mIcon;
 
-        /** @hide */
+        @Hide
         @VisibleForTesting
         public ResolvedCompactIcon(@ResolvedCompactIconSource int source, @Nullable Icon icon) {
             mSource = source;
@@ -15682,9 +15543,7 @@ public class Notification implements Parcelable
      * <p>If the Notification does not have a {@link CompactContent}, then this method will
      * return a {@link ResolvedBasicCompactContent}.
      * <ul>
-     *     <li>The icon will be as if the app provided {@link CompactIcon#auto()}, unless the app
-     *     does not target {@link Build.VERSION_CODES#CINNAMON_BUN}, in which case it will be
-     *     the value of {@link #getSmallIcon()}.
+     *     <li>The icon will be as if the app provided {@link CompactIcon#auto()}.
      *     <li>The text will be a {@link Metric.MetricValue} populated based on the data in the
      *     Notification, using the following ordered list of checks:
      *     <ol>
@@ -15729,7 +15588,7 @@ public class Notification implements Parcelable
             }
         }
 
-        CompactContent defaultContent = getDefaultCompactContent(context, builder);
+        CompactContent defaultContent = getDefaultCompactContent(builder);
         return CompactContentResolver.resolveCompactContent(context, this, builder, defaultContent);
     }
 
@@ -15738,14 +15597,7 @@ public class Notification implements Parcelable
      * have a CompactContent...").
      */
     @FlaggedApi(Flags.FLAG_API_NOTIFICATION_CHIP)
-    @SuppressWarnings("AndroidFrameworkCompatChange") // Cannot use CompatChange -- client side
-    // code, plus the SDK check is on a different package than the caller.
-    private BasicCompactContent getDefaultCompactContent(Context context, Builder builder) {
-        ApplicationInfo appInfo = requireNonNull(getApplicationInfo(context));
-        CompactIcon compactIcon = appInfo.targetSdkVersion >= Build.VERSION_CODES.CINNAMON_BUN
-                ? CompactIcon.auto()
-                : CompactIcon.useSmallIcon();
-
+    private BasicCompactContent getDefaultCompactContent(Builder builder) {
         CompactText compactText;
         if (getShortCriticalText() != null) {
             compactText = CompactText.useShortCriticalText();
@@ -15763,7 +15615,7 @@ public class Notification implements Parcelable
             compactText = CompactText.none();
         }
 
-        return new BasicCompactContent(compactIcon, compactText);
+        return new BasicCompactContent(CompactIcon.auto(), compactText);
     }
 
     @FlaggedApi(Flags.FLAG_API_NOTIFICATION_CHIP)
@@ -15806,17 +15658,50 @@ public class Notification implements Parcelable
             }
         }
 
-        private static ResolvedCompactIcon resolveCompactIcon(Context context,
+        private static boolean appIconAllowedInCompactContent() {
+            return Flags.statusBarHeadline() && Flags.appIconInHeadlineAllowed();
+        }
+
+        private static boolean preferSmallIconDefaultForCompactContent(
+                Resources resources, ApplicationInfo appInfo) {
+            if (!appIconAllowedInCompactContent()) {
+                return true;
+            }
+            if (!Flags.appIconInHeadlinePreferred()) {
+                return true;
+            }
+            String[] preferSmallIconApps =
+                    resources.getStringArray(
+                            R.array.config_testOnly_smallIconPreferredForPromotedNotificationApps);
+            return Arrays.asList(preferSmallIconApps).contains(appInfo.packageName);
+        }
+
+        private static boolean useAppIconInCompactContent(Context context,
                 Notification notification, CompactIcon icon) {
-            ApplicationInfo appInfo = requireNonNull(notification.getApplicationInfo(context));
-            if (icon.mWhich == CompactIcon.ICON_AUTO) {
-                return new ResolvedCompactIcon(ResolvedCompactIcon.SOURCE_PACKAGE_APP_ICON,
-                        Icon.createWithResource(appInfo.packageName, appInfo.icon));
-            } else if (icon.mWhich == CompactIcon.ICON_SMALL) {
-                return new ResolvedCompactIcon(ResolvedCompactIcon.SOURCE_SMALL_ICON,
-                        notification.getSmallIcon());
+            if (icon.mWhich == CompactIcon.ICON_SMALL) {
+                return false;
+            } else if (icon.mWhich == CompactIcon.ICON_AUTO) {
+                if (!appIconAllowedInCompactContent()) {
+                    return false;
+                }
+                ApplicationInfo appInfo = requireNonNull(notification.getApplicationInfo(context));
+                final boolean preferSmallDefault =
+                        preferSmallIconDefaultForCompactContent(context.getResources(), appInfo);
+                return !notification.extras.getBoolean(EXTRA_PREFER_SMALL_ICON, preferSmallDefault);
             } else {
                 throw new IllegalArgumentException("Unexpected CompactIcon: " + icon.mWhich);
+            }
+        }
+
+        private static ResolvedCompactIcon resolveCompactIcon(Context context,
+                Notification notification, CompactIcon icon) {
+            if (useAppIconInCompactContent(context, notification, icon)) {
+                ApplicationInfo appInfo = requireNonNull(notification.getApplicationInfo(context));
+                return new ResolvedCompactIcon(ResolvedCompactIcon.SOURCE_PACKAGE_APP_ICON,
+                        Icon.createWithResource(appInfo.packageName, appInfo.icon));
+            } else {
+                return new ResolvedCompactIcon(ResolvedCompactIcon.SOURCE_SMALL_ICON,
+                        notification.getSmallIcon());
             }
         }
 
@@ -15896,9 +15781,8 @@ public class Notification implements Parcelable
          *
          * <p>Generally this flag should only be set if the user has performed an action to request
          * or create a bubble.</p>
-         *
-         * @hide
          */
+        @Hide
         public static final int FLAG_AUTO_EXPAND_BUBBLE = 0x00000001;
 
         /**
@@ -15915,25 +15799,22 @@ public class Notification implements Parcelable
          *
          * <p>The system will also update this flag with <code>true</code> to hide the notification
          * from the user once the bubble has been expanded. </p>
-         *
-         * @hide
          */
+        @Hide
         public static final int FLAG_SUPPRESS_NOTIFICATION = 0x00000002;
 
         /**
          * Indicates whether the bubble should be visually suppressed from the bubble stack if the
          * user is viewing the same content outside of the bubble. For example, the user has a
          * bubble with Alice and then opens up the main app and navigates to Alice's page.
-         *
-         * @hide
          */
+        @Hide
         public static final int FLAG_SUPPRESSABLE_BUBBLE = 0x00000004;
 
         /**
          * Indicates whether the bubble is visually suppressed from the bubble stack.
-         *
-         * @hide
          */
+        @Hide
         public static final int FLAG_SUPPRESS_BUBBLE = 0x00000008;
 
         private BubbleMetadata(PendingIntent expandIntent, PendingIntent deleteIntent,
@@ -16084,9 +15965,8 @@ public class Notification implements Parcelable
          * Sets whether the notification associated with the bubble is being visually
          * suppressed from the notification shade. When <code>true</code> the notification is
          * hidden, when <code>false</code> the notification shows as normal.
-         *
-         * @hide
          */
+        @Hide
         public void setSuppressNotification(boolean suppressed) {
             if (suppressed) {
                 mFlags |= Notification.BubbleMetadata.FLAG_SUPPRESS_NOTIFICATION;
@@ -16099,9 +15979,8 @@ public class Notification implements Parcelable
          * Sets whether the bubble should be visually suppressed from the bubble stack if the
          * user is viewing the same content outside of the bubble. For example, the user has a
          * bubble with Alice and then opens up the main app and navigates to Alice's page.
-         *
-         * @hide
          */
+        @Hide
         public void setSuppressBubble(boolean suppressed) {
             if (suppressed) {
                 mFlags |= Notification.BubbleMetadata.FLAG_SUPPRESS_BUBBLE;
@@ -16110,16 +15989,12 @@ public class Notification implements Parcelable
             }
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         public void setFlags(int flags) {
             mFlags = flags;
         }
 
-        /**
-         * @hide
-         */
+        @Hide
         public int getFlags() {
             return mFlags;
         }
@@ -16445,9 +16320,7 @@ public class Notification implements Parcelable
                 return data;
             }
 
-            /**
-             * @hide
-             */
+            @Hide
             public BubbleMetadata.Builder setFlag(int mask, boolean value) {
                 if (value) {
                     mFlags |= mask;
@@ -17069,10 +16942,11 @@ public class Notification implements Parcelable
          *
          * @param background the background bitmap
          * @return this object for method chaining
-         * @removed Not functional since {@link Build.VERSION_CODES#VANILLA_ICE_CREAM}.
+         * @deprecated Not functional since {@link Build.VERSION_CODES#VANILLA_ICE_CREAM}.
          *          The wearable background is not used by wearables anymore and uses up
          *          unnecessary memory.
          */
+        @RemovedFromApi
         @Deprecated
         public WearableExtender setBackground(Bitmap background) {
             // Keeping WearableExtender backgrounds in memory despite them being deprecated has
@@ -17093,10 +16967,11 @@ public class Notification implements Parcelable
          * will work with any notification style.
          *
          * @return the background image
-         * @removed Not functional since {@link Build.VERSION_CODES#VANILLA_ICE_CREAM}. The
+         * @deprecated Not functional since {@link Build.VERSION_CODES#VANILLA_ICE_CREAM}. The
          *          wearable background is not used by wearables anymore and uses up
          *          unnecessary memory.
          */
+        @RemovedFromApi
         @Deprecated
         public Bitmap getBackground() {
             Log.w(TAG, "Use of background in WearableExtender has been removed, returning null.");
@@ -17994,8 +17869,6 @@ public class Notification implements Parcelable
          * Specifies the channel the notification should be delivered on when shown on TV.
          * It can be different from the channel that the notification is delivered to when
          * posting on a non-TV device. Prefer to use {@link #setChannelId(String)}.
-         *
-         * @hide
          */
         @SystemApi
         public TvExtender setChannel(String channelId) {
@@ -18016,10 +17889,7 @@ public class Notification implements Parcelable
             return this;
         }
 
-        /**
-         * @removed
-         * @hide
-         */
+        @RemovedFromApi
         @Deprecated
         @SystemApi
         public String getChannel() {
@@ -18100,8 +17970,6 @@ public class Notification implements Parcelable
         /**
          * Returns {@code true} if this notification should not show messages over top of apps
          * outside of the launcher.
-         *
-         * @hide
          */
         @SystemApi
         public boolean getSuppressShowOverApps() {
@@ -18145,11 +18013,10 @@ public class Notification implements Parcelable
      * notificationManager.notify(NOTIFICATION_ID, builder.build());
      * </pre>
      */
-    @FlaggedApi(Flags.FLAG_API_PROJECTED_EXTENDER)
     public static final class ProjectedExtender implements Extender {
-        /** @hide */ @TestApi public static final String EXTRA_PROJECTED_EXTENDER =
+        @TestApi public static final String EXTRA_PROJECTED_EXTENDER =
                 "android.projected.EXTENSIONS";
-        /** @hide */ @TestApi public static final String KEY_CONTENT_INTENT = "content_intent";
+        @TestApi public static final String KEY_CONTENT_INTENT = "content_intent";
 
         private PendingIntent mContentIntent;
 
@@ -18668,8 +18535,8 @@ public class Notification implements Parcelable
 
     /**
      * Helper to map semantic styles to concrete properties (currently, only color).
-     * @hide
      */
+    @Hide
     @FunctionalInterface
     public interface SemanticColors {
         /** Maps semantic style to color value (e.g. SAFE -> green). */
@@ -18680,8 +18547,8 @@ public class Notification implements Parcelable
 
     /**
      * A provider for the profile badge.
-     * @hide
      */
+    @Hide
     public interface UserProfileBadgeProvider {
         /**
          * Returns the profile badge for the user of the given context.
@@ -18705,8 +18572,8 @@ public class Notification implements Parcelable
 
     /**
      * A utility which stores and calculates the palette of colors used to color notifications.
-     * @hide
      */
+    @Hide
     public static class Colors implements SemanticColors {
         /**
          * Minimal contrast that any text should have over its background (e.g. text on notification

@@ -57,6 +57,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,14 +83,13 @@ import com.android.systemui.screencapture.common.ui.viewmodel.DrawableLoaderView
 import com.android.systemui.screencapture.record.smallscreen.player.ui.compose.DefaultVideoPlayerControls
 import com.android.systemui.screencapture.record.smallscreen.player.ui.compose.VideoPlayer
 import com.android.systemui.screencapture.record.smallscreen.player.ui.viewmodel.VideoPlayerControlsViewModel
-import com.android.systemui.screencapture.record.smallscreen.ui.viewmodel.PostRecordingActionsViewModel
-import com.android.systemui.screencapture.record.smallscreen.ui.viewmodel.PostRecordingImmediateVideoViewModel
-import com.android.systemui.screencapture.record.smallscreen.ui.viewmodel.PostRecordingVideoViewModel
-import com.android.systemui.screencapture.record.smallscreen.ui.viewmodel.PostRecordingWaitingVideoViewModel
-import com.android.systemui.screencapture.ui.postRecordingConfirmDeletion
+import com.android.systemui.screencapture.record.ui.viewmodel.PostRecordingActionsViewModel
+import com.android.systemui.screencapture.record.ui.viewmodel.PostRecordingImmediateVideoViewModel
+import com.android.systemui.screencapture.record.ui.viewmodel.PostRecordingVideoViewModel
+import com.android.systemui.screencapture.record.ui.viewmodel.PostRecordingWaitingVideoViewModel
+import com.android.systemui.screencapture.ui.ConfirmDeletionDialogsFactory
 import com.android.systemui.screenrecord.shared.model.ScreenRecording
 import com.android.systemui.settings.UserTracker
-import com.android.systemui.statusbar.phone.SystemUIDialogFactory
 import java.util.concurrent.Executor
 import javax.inject.Inject
 
@@ -102,7 +102,7 @@ constructor(
     private val waitingViewModelFactory: PostRecordingWaitingVideoViewModel.Factory,
     private val immediateViewModelFactory: PostRecordingImmediateVideoViewModel.Factory,
     private val postRecordSnackbarDialogs: PostRecordSnackbarDialogs,
-    private val systemUIDialogFactory: SystemUIDialogFactory,
+    private val confirmDeletionDialogsFactory: ConfirmDeletionDialogsFactory,
     private val userTracker: UserTracker,
 ) : ComponentActivity() {
 
@@ -168,10 +168,8 @@ constructor(
         LaunchedEffect(isShowingDeletionDialog, recording) {
             if (isShowingDeletionDialog && recording is ScreenRecording.Saved) {
                 val shouldDeleteVideo =
-                    postRecordingConfirmDeletion(
-                        systemUIDialogFactory,
-                        this@SmallScreenPostRecordingActivity,
-                        actionsViewModel,
+                    confirmDeletionDialogsFactory.confirmRecordingDelete(
+                        context = this@SmallScreenPostRecordingActivity
                     )
                 if (shouldDeleteVideo) {
                     postRecordSnackbarDialogs.showVideoDeleted(
@@ -223,6 +221,7 @@ constructor(
                                                 onClick = { controlsVisible = !controlsVisible },
                                             ),
                                     videoControls = { viewModel ->
+                                        SideEffect { viewModel.canPlay = !isShowingDeletionDialog }
                                         VideoPlayerControls(
                                             viewModel = viewModel,
                                             visible = controlsVisible,
@@ -250,24 +249,26 @@ constructor(
                         labelRes = R.string.screen_record_take_another,
                         modifier = rowModifier,
                     )
-                    if (actionsViewModel.isEditAvailable) {
+                    if (actionsViewModel.canEdit) {
                         PostRecordButton(
                             onClick = { actionsViewModel.edit() },
                             drawableLoaderViewModel = actionsViewModel,
                             iconRes = R.drawable.ic_edit_square,
                             labelRes = R.string.screen_record_edit,
                             modifier = rowModifier,
+                            enabled = actionsViewModel.canEdit,
                         )
                     }
                     PostRecordButton(
                         onClick = {
                             if (recording !is ScreenRecording.Saved) return@PostRecordButton
+                            actionsViewModel.delete()
                             isShowingDeletionDialog = true
                         },
                         enabled = recording is ScreenRecording.Saved,
                         drawableLoaderViewModel = actionsViewModel,
                         iconRes = R.drawable.ic_screenshot_delete,
-                        labelRes = R.string.screen_record_delete,
+                        labelRes = R.string.delete,
                         modifier = rowModifier,
                     )
                     if (shouldUseFlatBottomBar) {
@@ -275,6 +276,7 @@ constructor(
                             text = stringResource(R.string.screenrecord_share_label),
                             onClick = { actionsViewModel.share() },
                             modifier = rowModifier,
+                            enabled = actionsViewModel.canShare,
                         )
                     }
                 }
@@ -293,6 +295,7 @@ constructor(
                             Modifier.fillMaxWidth()
                                 .padding(horizontal = 24.dp, vertical = 16.dp)
                                 .height(56.dp),
+                        enabled = actionsViewModel.canShare,
                     )
                 }
             }

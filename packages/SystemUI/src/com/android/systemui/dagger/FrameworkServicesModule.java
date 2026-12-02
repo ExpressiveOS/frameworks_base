@@ -32,6 +32,7 @@ import android.app.KeyguardManager;
 import android.app.NotificationManager;
 import android.app.StatsManager;
 import android.app.StatusBarManager;
+import android.app.ThemeManager;
 import android.app.UiModeManager;
 import android.app.WallpaperManager;
 import android.app.admin.DevicePolicyManager;
@@ -99,6 +100,7 @@ import android.safetycenter.SafetyCenterManager;
 import android.security.authenticationpolicy.AuthenticationPolicyManager;
 import android.service.dreams.DreamService;
 import android.service.dreams.IDreamManager;
+import android.service.personalcontext.PersonalContextManager;
 import android.service.vr.IVrManager;
 import android.telecom.TelecomManager;
 import android.telephony.CarrierConfigManager;
@@ -124,6 +126,7 @@ import androidx.asynclayoutinflater.view.AsyncLayoutInflater;
 import androidx.core.app.NotificationManagerCompat;
 
 import com.android.internal.app.IBatteryStats;
+import com.android.internal.app.IVoiceInteractionManagerService;
 import com.android.internal.appwidget.IAppWidgetService;
 import com.android.internal.jank.InteractionJankMonitor;
 import com.android.internal.statusbar.IStatusBarService;
@@ -449,6 +452,13 @@ public class FrameworkServicesModule {
     @Singleton
     static KeyguardManager provideKeyguardManager(Context context) {
         return context.getSystemService(KeyguardManager.class);
+    }
+
+    @Provides
+    @Singleton
+    @Nullable
+    static ThemeManager provideThemeManager(Context context) {
+        return context.getSystemService(ThemeManager.class);
     }
 
     @Provides
@@ -881,8 +891,23 @@ public class FrameworkServicesModule {
 
     @Provides
     @Singleton
+    @Nullable
+    static PersonalContextManager providePersonalContextManager(Context context) {
+        return context.getSystemService(PersonalContextManager.class);
+    }
+
+    @Provides
+    @Singleton
     static ImsManager provideImsManager(Context context) {
         return context.getSystemService(ImsManager.class);
+    }
+
+    @Provides
+    @Singleton
+    @Nullable
+    static IVoiceInteractionManagerService provideIVoiceInteractionManagerService() {
+        return IVoiceInteractionManagerService.Stub.asInterface(
+                ServiceManager.getService(Context.VOICE_INTERACTION_MANAGER_SERVICE));
     }
 
     @Provides
@@ -891,3 +916,4 @@ public class FrameworkServicesModule {
         return context.getSystemService(AxSandboxManager.class);
     }
 }
+

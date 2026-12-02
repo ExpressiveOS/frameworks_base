@@ -51,6 +51,8 @@ import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Background
 import com.android.systemui.dagger.qualifiers.Main
 import com.android.systemui.dump.DumpManager
+import com.android.systemui.dump.util.asIndenting
+import com.android.systemui.dump.util.printCollection
 import com.android.systemui.flags.FeatureFlags
 import com.android.systemui.flags.Flags
 import com.android.systemui.plugins.ActivityStarter
@@ -74,11 +76,10 @@ import com.android.systemui.smartspace.ui.viewmodel.SmartspaceViewModel
 import com.android.systemui.statusbar.phone.KeyguardBypassController
 import com.android.systemui.statusbar.policy.ConfigurationController
 import com.android.systemui.statusbar.policy.DeviceProvisionedController
-import com.android.systemui.util.asIndenting
 import com.android.systemui.util.concurrency.Execution
-import com.android.systemui.util.printCollection
 import com.android.systemui.util.settings.SecureSettings
 import com.android.systemui.util.settings.SystemSettings
+import kotlinx.coroutines.DisposableHandle
 import com.android.systemui.util.time.SystemClock
 import java.io.PrintWriter
 import java.time.Instant
@@ -167,9 +168,20 @@ constructor(
     var stateChangeListener =
         object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {
-                (v as SmartspaceView).setSplitShadeEnabled(mSplitShadeEnabled)
-                (v as SmartspaceView).setMediaTarget(mediaTarget)
-                smartspaceViews.add(v as SmartspaceView)
+                val ssView = v as SmartspaceView
+                val viewModel = v.getTag(R.id.tag_smartspace_view) as? SmartspaceViewModel
+                if (viewModel != null && !viewBindings.containsKey(ssView)) {
+                    val handle = SmartspaceViewBinder.bind(
+                        smartspaceView = ssView,
+                        refreshInvoker = refreshInvoker,
+                        viewModel = viewModel,
+                    )
+                    viewBindings[ssView] = handle
+                }
+
+                ssView.setSplitShadeEnabled(mSplitShadeEnabled)
+                ssView.setMediaTarget(mediaTarget)
+                smartspaceViews.add(ssView)
 
                 connectSession()
 
@@ -189,16 +201,19 @@ constructor(
                             updateTextColorFromRegionSampler()
                         }
                     initializeTextColors(regionSampler)
-                    regionSamplers[v] = regionSampler
+                    regionSamplers[ssView] = regionSampler
                     regionSampler.startRegionSampler()
                 }
             }
 
             override fun onViewDetachedFromWindow(v: View) {
-                smartspaceViews.remove(v as SmartspaceView)
+                val ssView = v as SmartspaceView
+                smartspaceViews.remove(ssView)
 
                 regionSamplers[v]?.stopRegionSampler()
-                regionSamplers.remove(v as SmartspaceView)
+                regionSamplers.remove(ssView)
+
+                viewBindings.remove(ssView)?.dispose()
 
                 if (smartspaceViews.isEmpty()) {
                     disconnect()
@@ -279,6 +294,16 @@ constructor(
                 execution.assertIsMainThread()
                 updateTextColorFromWallpaper()
             }
+
+            override fun onDensityOrFontScaleChanged() {
+                execution.assertIsMainThread()
+                reloadSmartspace()
+            }
+
+            override fun onLayoutDirectionChanged(isLayoutRtl: Boolean) {
+                execution.assertIsMainThread()
+                reloadSmartspace()
+            }
         }
 
     private val statusBarStateListener =
@@ -341,6 +366,8 @@ constructor(
                     1
             return showWeather && !isCustomClockEnabled
         }
+
+    private val viewBindings = mutableMapOf<SmartspaceView, DisposableHandle>()
 
     val isOmniWeatherEnabled: Boolean
         get() {
@@ -479,20 +506,15 @@ constructor(
         ssView.setFalsingManager(falsingManager)
         ssView.setKeyguardBypassEnabled(bypassController.bypassEnabled)
         return (ssView as View).apply {
-            setTag(R.id.tag_smartspace_view, Any())
-            addOnAttachStateChangeListener(stateChangeListener)
-
             val viewModel = smartspaceViewModelFactory.create(surfaceName)
-            SmartspaceViewBinder.bind(
-                smartspaceView = ssView,
-                refreshInvoker = refreshInvoker,
-                viewModel = viewModel,
-            )
+            setTag(R.id.tag_smartspace_view, viewModel)
+            addOnAttachStateChangeListener(stateChangeListener)
         }
     }
 
     private fun connectSession() {
         if (userSmartspaceManager == null) {
+            if (!userTracker.userInfo.isFull()) return
             userSmartspaceManager =
                 userTracker.userContext.getSystemService(SmartspaceManager::class.java)
         }
@@ -617,6 +639,9 @@ constructor(
         }
 
         Log.d(TAG, "Ended smartspace session for lockscreen")
+
+        viewBindings.values.forEach { it.dispose() }
+        viewBindings.clear()
     }
 
     fun addListener(listener: SmartspaceTargetListener) {

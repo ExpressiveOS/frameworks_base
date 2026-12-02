@@ -47,8 +47,10 @@ typealias BlurAppliedListener = Consumer<Int>
 
 /** Repository that maintains state for the window blur effect. */
 interface WindowRootViewBlurRepository {
+    @Deprecated("Will be removed once DepthControllerCleanup flag is launched.")
     val blurRequestedByShade: MutableStateFlow<Float>
 
+    @Deprecated("Will be removed once DepthControllerCleanup flag is launched.")
     val scaleRequestedByShade: MutableStateFlow<Float>
 
     /** Is blur supported based on settings toggle and battery power saver mode. */
@@ -60,10 +62,15 @@ interface WindowRootViewBlurRepository {
     /** Whether lockscreen notification translucency is enabled via user setting. */
     val isLockscreenTranslucentSupported: StateFlow<Boolean>
 
+    @Deprecated("Will be removed once DepthControllerCleanup flag is launched.")
     var blurAppliedListener: BlurAppliedListener?
 
     /** true when tracking shade motion that might lead to a shade expansion. */
+    @Deprecated("Will be removed once DepthControllerCleanup flag is launched.")
     val trackingShadeMotion: MutableStateFlow<Boolean>
+
+    /** Whether there is any active background blur currently. */
+    val hasBlursActive: MutableStateFlow<Boolean>
 
     companion object {
         /**
@@ -87,11 +94,16 @@ constructor(
     @Application private val context: Context,
 ) : WindowRootViewBlurRepository {
 
+    @Deprecated("Will be removed once DepthControllerCleanup flag is launched.")
     override val trackingShadeMotion = MutableStateFlow(false)
 
+    @Deprecated("Will be removed once DepthControllerCleanup flag is launched.")
     override val blurRequestedByShade = MutableStateFlow(0.0f)
 
+    @Deprecated("Will be removed once DepthControllerCleanup flag is launched.")
     override val scaleRequestedByShade = MutableStateFlow(1.0f)
+
+    override val hasBlursActive = MutableStateFlow(false)
 
     override val isBlurSupported: StateFlow<Boolean> =
         conflatedCallbackFlow {

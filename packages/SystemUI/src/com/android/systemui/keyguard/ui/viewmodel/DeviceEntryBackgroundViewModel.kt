@@ -19,16 +19,16 @@ package com.android.systemui.keyguard.ui.viewmodel
 
 import android.content.Context
 import com.android.settingslib.Utils
-import com.android.systemui.Flags.enableLockscreenBlur
 import com.android.systemui.common.shared.colors.SurfaceEffectColors
 import com.android.systemui.common.ui.domain.interactor.ConfigurationInteractor
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.keyguard.domain.interactor.KeyguardTransitionInteractor
 import com.android.systemui.keyguard.shared.model.KeyguardState
-import com.android.systemui.scene.domain.interactor.SceneInteractor
+import com.android.systemui.scene.domain.interactor.LegacySceneInteractor
 import com.android.systemui.scene.shared.flag.SceneContainerFlag
 import com.android.systemui.scene.shared.model.Scenes
 import com.android.systemui.shade.ShadeDisplayAware
+import com.android.systemui.shared.system.BlurUtils.isLockscreenBlurEnabled
 import com.android.systemui.window.domain.interactor.WindowRootViewBlurInteractor
 import dagger.Lazy
 import javax.inject.Inject
@@ -79,12 +79,12 @@ constructor(
     toAodEndStateTransitionViewModel: ToAodEndStateTransitionViewModel,
     toDozingEndStateTransitionViewModel: ToDozingEndStateTransitionViewModel,
     windowRootViewBlurInteractor: WindowRootViewBlurInteractor,
-    private val sceneInteractor: Lazy<SceneInteractor>,
+    private val sceneInteractor: Lazy<LegacySceneInteractor>,
 ) {
     val color: Flow<Int> =
         deviceEntryIconViewModel.useBackgroundProtection.flatMapLatest { useBackground ->
             if (useBackground) {
-                if (!enableLockscreenBlur()) {
+                if (!isLockscreenBlurEnabled()) {
                     configurationInteractor.onAnyConfigurationChange
                         .map {
                             Utils.getColorAttrDefaultColor(
@@ -166,6 +166,11 @@ constructor(
             }
         }
 
+    val blurDrawableAlpha: Flow<Float> =
+        combine(alpha, deviceEntryIconViewModel.currentAlpha) { backgroundAlpha, parentAlpha ->
+            backgroundAlpha * parentAlpha
+        }
+
     private fun calculateDeviceEntryIconBackgroundAlpha(state: KeyguardState): Float {
         return when (state) {
             KeyguardState.GLANCEABLE_HUB,
@@ -176,13 +181,15 @@ constructor(
             KeyguardState.DREAMING,
             KeyguardState.PRIMARY_BOUNCER,
             KeyguardState.AOD -> 0f
+
             KeyguardState.ALTERNATE_BOUNCER,
             KeyguardState.LOCKSCREEN -> 1f
             KeyguardState.UNDEFINED ->
                 if (SceneContainerFlag.isEnabled) {
                     when (sceneInteractor.get().currentScene.value) {
                         Scenes.Shade,
-                        Scenes.QuickSettings -> 1f
+                        Scenes.QuickSettings,
+                        Scenes.Communal -> 1f
                         else -> 0f
                     }
                 } else {

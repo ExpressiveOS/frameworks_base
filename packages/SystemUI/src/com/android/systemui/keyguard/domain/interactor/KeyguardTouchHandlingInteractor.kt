@@ -17,6 +17,8 @@
 
 package com.android.systemui.keyguard.domain.interactor
 
+import com.android.compose.animation.scene.content.state.TransitionState
+import androidx.compose.runtime.snapshotFlow
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -144,9 +146,9 @@ constructor(
         if (!SceneContainerFlag.isEnabled) {
             return flowOf(false)
         }
-        return sceneInteractor.get().transitionStateFlow.map { state ->
-            state is ObservableTransitionState.Transition &&
-                state is ObservableTransitionState.Transition.ShowOrHideOverlay &&
+        return snapshotFlow {
+            val state = sceneInteractor.get().transitionState
+            state is TransitionState.Transition.ShowOrHideOverlay &&
                 state.overlay == Overlays.Bouncer
         }
     }
@@ -229,9 +231,7 @@ constructor(
         }
     }
 
-    /**
-     * Notifies that the user has long-pressed on the lock screen.
-     */
+    /** Notifies that the user has long-pressed on the lock screen. */
     fun onLongPress() {
         if (!isLongPressHandlingEnabled.value) {
             return
@@ -278,10 +278,10 @@ constructor(
         if (!SceneContainerFlag.isEnabled) {
             pulsingGestureListener.onSingleTapUp(x, y)
         }
-        if (faceAuthInteractor.canFaceAuthRun()) {
-            faceAuthInteractor.onNotificationPanelClicked()
-        } else if (_isAnyPointerDeviceConnected.value) {
+        if (_isAnyPointerDeviceConnected.value) {
             attemptDeviceEntry(loggingReason = "Lockscreen clicked")
+        } else if (faceAuthInteractor.canFaceAuthRun()) {
+            faceAuthInteractor.onNotificationPanelClicked()
         }
         if (wallpaperFocalAreaInteractor.hasFocalArea.value) {
             wallpaperFocalAreaInteractor.sendTapPosition(x, y)
@@ -291,11 +291,18 @@ constructor(
         }
     }
 
-    /** Notifies that the lockscreen has been double clicked. */
-    fun onDoubleClick() {
+    /** Notifies that the lockscreen has been double tapped. */
+    fun onDoubleTap(x: Float? = null, y: Float? = null) {
         if (isDoubleTapHandlingEnabled.value) {
+            if (x != null && y != null) {
+                repository.setLastDoubleTapToSleepPosition(Point(x.roundToInt(), y.roundToInt()))
+            }
             Log.d(TAG, "going to sleep due to double tap")
-            powerManager.goToSleep(systemClock.uptimeMillis())
+            powerManager.goToSleep(
+                systemClock.uptimeMillis(),
+                PowerManager.GO_TO_SLEEP_REASON_DOUBLE_TAP,
+                0,
+            )
         } else {
             pulsingGestureListener.onDoubleTapEvent()
         }
@@ -327,11 +334,10 @@ constructor(
 
     private fun scheduleAutomaticMenuHiding() {
         cancelAutomaticMenuHiding()
-        delayedHideMenuJob =
-            scope.launch {
-                delay(timeOutMs())
-                hideMenu()
-            }
+        delayedHideMenuJob = scope.launch {
+            delay(timeOutMs())
+            hideMenu()
+        }
     }
 
     /** Updates application state to ask to hide the menu. */
@@ -359,7 +365,10 @@ constructor(
     private fun attemptDeviceEntry(loggingReason: String) {
         if (isDeviceAwake()) {
             if (SceneContainerFlag.isEnabled) {
-                deviceEntryInteractor.attemptDeviceEntry(loggingReason)
+                deviceEntryInteractor.attemptDeviceEntry(
+                    loggingReason = loggingReason,
+                    skipShowingAlternateBouncer = true,
+                )
             } else {
                 statusBarKeyguardViewManager.showPrimaryBouncer(
                     true,

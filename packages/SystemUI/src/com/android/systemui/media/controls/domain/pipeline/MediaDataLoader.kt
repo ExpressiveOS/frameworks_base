@@ -53,7 +53,6 @@ import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.dagger.qualifiers.Background
 import com.android.systemui.dagger.qualifiers.Main
 import com.android.systemui.graphics.ImageLoader
-import com.android.systemui.media.NotificationMediaManager.isPlayingState
 import com.android.systemui.media.controls.shared.MediaLogger
 import com.android.systemui.media.controls.shared.model.MediaAction
 import com.android.systemui.media.controls.shared.model.MediaButton
@@ -61,8 +60,9 @@ import com.android.systemui.media.controls.shared.model.MediaData
 import com.android.systemui.media.controls.shared.model.MediaDeviceData
 import com.android.systemui.media.controls.shared.model.MediaNotificationAction
 import com.android.systemui.media.controls.util.MediaControllerFactory
-import com.android.systemui.media.controls.util.MediaDataUtils
 import com.android.systemui.media.controls.util.MediaFlags
+import com.android.systemui.media.controls.util.MediaUiUtils
+import com.android.systemui.media.remedia.data.model.MediaDataUtils.isPlayingState
 import com.android.systemui.res.R
 import com.android.systemui.statusbar.notification.row.HybridGroupManager
 import com.android.systemui.util.kotlin.logD
@@ -112,7 +112,7 @@ constructor(
             )
             .defaultColor
 
-    @VisibleForTesting internal var uriGrantsManager: IUriGrantsManager? = null
+    @VisibleForTesting var uriGrantsManager: IUriGrantsManager? = null
 
     /**
      * Loads media data for a given [StatusBarNotification]. It does the loading on the background
@@ -359,7 +359,7 @@ constructor(
                 desc.extras?.getLong(MediaConstants.METADATA_KEY_IS_EXPLICIT) ==
                     MediaConstants.METADATA_VALUE_ATTRIBUTE_PRESENT
 
-            val progress = MediaDataUtils.getDescriptionProgress(desc.extras)
+            val progress = MediaUiUtils.getDescriptionProgress(desc.extras)
             val mediaAction = getResumeMediaAction(resumeAction)
             return MediaDataLoaderResult(
                 appName = appName,

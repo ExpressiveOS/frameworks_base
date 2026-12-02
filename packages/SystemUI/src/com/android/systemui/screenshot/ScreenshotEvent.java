@@ -59,8 +59,6 @@ public enum ScreenshotEvent implements UiEventLogger.UiEventEnum {
     SCREENSHOT_OPEN_TAPPED(2527),
     @UiEvent(doc = "screenshot share button tapped")
     SCREENSHOT_SHARE_TAPPED(309),
-    @UiEvent(doc = "screenshot delete button tapped")
-    SCREENSHOT_DELETE_TAPPED(369),
     @UiEvent(doc = "screenshot lens button tapped")
     SCREENSHOT_LENS_TAPPED(370),
     @UiEvent(doc = "screenshot smart action chip tapped")
@@ -69,6 +67,8 @@ public enum ScreenshotEvent implements UiEventLogger.UiEventEnum {
     SCREENSHOT_SCROLL_TAPPED(373),
     @UiEvent(doc = "screenshot copy tapped")
     SCREENSHOT_COPY_TAPPED(2519),
+    @UiEvent(doc = "screenshot delete tapped")
+    SCREENSHOT_DELETE_TAPPED(2752),
     @UiEvent(doc = "screenshot interaction timed out")
     SCREENSHOT_INTERACTION_TIMEOUT(310),
     @UiEvent(doc = "screenshot explicitly dismissed")

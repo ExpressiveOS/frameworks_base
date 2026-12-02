@@ -19,6 +19,7 @@ package android.media.session;
 import static com.android.media.mediasession.flags.Flags.FLAG_EXPOSE_BITMAP_SIZE_LIMIT_API;
 
 import android.annotation.FlaggedApi;
+import android.annotation.Hide;
 import android.annotation.IntDef;
 import android.annotation.NonNull;
 import android.annotation.Nullable;
@@ -26,7 +27,6 @@ import android.annotation.RequiresPermission;
 import android.annotation.SystemApi;
 import android.app.Activity;
 import android.app.PendingIntent;
-import android.companion.virtualdevice.flags.Flags;
 import android.compat.annotation.UnsupportedAppUsage;
 import android.content.ComponentName;
 import android.content.Context;
@@ -36,6 +36,9 @@ import android.media.MediaDescription;
 import android.media.MediaMetadata;
 import android.media.Rating;
 import android.media.VolumeProvider;
+import android.media.session.ISession;
+import android.media.session.ISessionCallback;
+import android.media.session.ISessionController;
 import android.media.session.MediaSessionManager.RemoteUserInfo;
 import android.net.Uri;
 import android.os.BadParcelableException;
@@ -114,23 +117,17 @@ public final class MediaSession {
      * regardless of the current ordering in the system.
      * If there are two or more sessions with this flag, the last session that sets this flag
      * will be the global priority session.
-     *
-     * @hide
      */
     @SystemApi(client = SystemApi.Client.MODULE_LIBRARIES)
     public static final int FLAG_EXCLUSIVE_GLOBAL_PRIORITY = 1 << 16;
 
-    /**
-     * @hide
-     */
+    @Hide
     public static final int INVALID_UID = -1;
 
-    /**
-     * @hide
-     */
+    @Hide
     public static final int INVALID_PID = -1;
 
-    /** @hide */
+    @Hide
     @Retention(RetentionPolicy.SOURCE)
     @IntDef(flag = true, value = {
             FLAG_HANDLES_MEDIA_BUTTONS,
@@ -607,9 +604,13 @@ public final class MediaSession {
         int fields = 0;
         String description = null;
         if (metadata != null) {
-            metadata = new MediaMetadata.Builder(metadata)
+            // build a new metadata with bitmaps scaled to mMaxBitmapSize only when
+            // the metadata has a bitmap dimension limit larger than mMaxBitmapSize
+            if (metadata.getBitmapDimensionLimit() > mMaxBitmapSize) {
+                metadata = new MediaMetadata.Builder(metadata)
                     .setBitmapDimensionLimit(mMaxBitmapSize)
                     .build();
+            }
             if (metadata.containsKey(MediaMetadata.METADATA_KEY_DURATION)) {
                 duration = metadata.getLong(MediaMetadata.METADATA_KEY_DURATION);
             }
@@ -722,8 +723,8 @@ public final class MediaSession {
      * Notify the system that the remote volume changed.
      *
      * @param provider The provider that is handling volume changes.
-     * @hide
      */
+    @Hide
     public void notifyRemoteVolumeChanged(VolumeProvider provider) {
         synchronized (mLock) {
             if (provider == null || provider != mVolumeProvider) {
@@ -742,9 +743,8 @@ public final class MediaSession {
      * Returns the name of the package that sent the last media button, transport control, or
      * command from controllers and the system. This is only valid while in a request callback, such
      * as {@link Callback#onPlay}.
-     *
-     * @hide
      */
+    @Hide
     @UnsupportedAppUsage
     public String getCallingPackage() {
         if (mCallback != null && mCallback.mCurrentControllerInfo != null) {
@@ -906,9 +906,7 @@ public final class MediaSession {
         private final int mUid;
         private final ISessionController mBinder;
 
-        /**
-         * @hide
-         */
+        @Hide
         public Token(int uid, ISessionController binder) {
             mUid = uid;
             mBinder = binder;
@@ -958,7 +956,6 @@ public final class MediaSession {
 
         /**
          * Gets the UID of the application that created the media session.
-         * @hide
          */
         @SystemApi(client = SystemApi.Client.MODULE_LIBRARIES)
         public int getUid() {
@@ -967,8 +964,8 @@ public final class MediaSession {
 
         /**
          * Gets the controller binder in this token.
-         * @hide
          */
+        @Hide
         public ISessionController getBinder() {
             return mBinder;
         }
@@ -1081,10 +1078,8 @@ public final class MediaSession {
                             mSession.dispatchMediaButtonDelayed(
                                     mSession.getCurrentControllerInfo(),
                                     mediaButtonIntent,
-                                    Flags.viewconfigurationApis()
-                                            ? ViewConfiguration.get(mSession.mContext)
-                                            .getDoubleTapTimeoutMillis()
-                                            : ViewConfiguration.getDoubleTapTimeout());
+                                    ViewConfiguration.get(mSession.mContext)
+                                            .getDoubleTapTimeoutMillis());
                         }
                         eventHandled = true;
                     }
@@ -1334,9 +1329,7 @@ public final class MediaSession {
         }
     }
 
-    /**
-     * @hide
-     */
+    @Hide
     public static class CallbackStub extends ISessionCallback.Stub {
         private WeakReference<MediaSession> mMediaSession;
 

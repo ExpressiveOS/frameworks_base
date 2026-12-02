@@ -138,7 +138,7 @@ class ProgressImageView @JvmOverloads constructor(
             R.id.volume_progress -> progressType = ProgressType.VOLUME
         }
         if (progressType == ProgressType.MEMORY) {
-            repeatWhenAttached(assertOnMainThread = false) {
+            repeatWhenAttached(assertOnUiThread = false) {
                 repeatOnLifecycle(Lifecycle.State.STARTED) {
                     memoryPollingWanted.collectLatest { wanted ->
                         if (!wanted) return@collectLatest

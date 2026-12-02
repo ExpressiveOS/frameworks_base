@@ -32,7 +32,7 @@ class WifiStandardImageView @JvmOverloads constructor(
 ) : ImageView(context, attrs, defStyleAttr) {
 
     init {
-        repeatWhenAttached(assertOnMainThread = false) {
+        repeatWhenAttached(assertOnUiThread = false) {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 WifiStandardController.wifiStandard(context).collect(::updateWifiStatus)
             }

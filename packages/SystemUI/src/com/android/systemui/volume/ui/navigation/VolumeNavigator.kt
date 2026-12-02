@@ -31,6 +31,7 @@ import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.dagger.qualifiers.Main
 import com.android.systemui.plugins.ActivityStarter
+import com.android.systemui.res.R
 import com.android.systemui.statusbar.phone.SystemUIDialogFactory
 import com.android.systemui.statusbar.phone.createBottomSheet
 import com.android.systemui.utils.coroutines.flow.conflatedCallbackFlow
@@ -40,6 +41,8 @@ import com.android.systemui.volume.appvolume.ui.viewmodel.AppVolumePanelViewMode
 import com.android.systemui.volume.dialog.domain.interactor.ExpandedAudioTileDetailsFeatureInteractor
 import com.android.systemui.volume.domain.model.VolumePanelRoute
 import com.android.systemui.volume.panel.domain.interactor.VolumePanelGlobalStateInteractor
+import com.android.systemui.volume.panel.shared.model.VolumePanelGlobalStateChangedSource.DIALOG_DISMISSED
+import com.android.systemui.volume.panel.shared.model.VolumePanelGlobalStateChangedSource.INTENT
 import com.android.systemui.volume.panel.ui.VolumePanelUiEvent
 import com.android.systemui.volume.panel.ui.composable.VolumePanelRoot
 import com.android.systemui.volume.panel.ui.viewmodel.VolumePanelViewModel
@@ -58,8 +61,8 @@ import kotlinx.coroutines.flow.map
 class VolumeNavigator
 @Inject
 constructor(
-    @Application private val applicationScope: CoroutineScope,
-    @Main private val mainContext: CoroutineContext,
+    @param:Application private val applicationScope: CoroutineScope,
+    @param:Main private val mainContext: CoroutineContext,
     private val volumePanelDialogManager: VolumePanelDialogManager,
     private val activityStarter: ActivityStarter,
     private val viewModelFactory: VolumePanelViewModel.Factory,
@@ -141,7 +144,7 @@ constructor(
     }
 
     private fun showNewVolumePanel() {
-        volumePanelGlobalStateInteractor.setVisible(true)
+        volumePanelGlobalStateInteractor.setVisible(true, INTENT)
     }
 
     private fun createNewVolumePanelDialog(): Dialog {
@@ -150,7 +153,7 @@ constructor(
                 LaunchedEffect(dialog) {
                     dialog.setOnDismissListener {
                         uiEventLogger.log(VolumePanelUiEvent.VOLUME_PANEL_GONE)
-                        volumePanelGlobalStateInteractor.setVisible(false)
+                        volumePanelGlobalStateInteractor.setVisible(false, DIALOG_DISMISSED)
                     }
                 }
 
@@ -164,6 +167,7 @@ constructor(
             isDraggable = false,
             // TODO(b/337205027) change maxWidth
             maxWidth = 800.dp,
+            theme = R.style.Theme_SystemUI_BottomSheet_VolumePanel,
             containerColorProvider = { MaterialTheme.colorScheme.surface },
         )
     }

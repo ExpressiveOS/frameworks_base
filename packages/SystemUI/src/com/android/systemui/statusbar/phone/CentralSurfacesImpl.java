@@ -133,8 +133,9 @@ import com.android.systemui.dagger.qualifiers.Main;
 import com.android.systemui.dagger.qualifiers.UiBackground;
 import com.android.systemui.demomode.DemoMode;
 import com.android.systemui.demomode.DemoModeController;
-import com.android.systemui.edgelight.EdgeLightViewController;
 import com.android.systemui.charging.ChargingAnimationViewController;
+import com.android.systemui.dump.util.DumpUtilsKt;
+import com.android.systemui.edgelight.EdgeLightViewController;
 import com.android.systemui.emergency.EmergencyGesture;
 import com.android.systemui.emergency.EmergencyGestureModule.EmergencyGestureIntentFactory;
 import com.android.systemui.fragments.ExtensionFragmentListener;
@@ -165,6 +166,7 @@ import com.android.systemui.pulse.PulseViewController;
 import com.android.systemui.qs.composefragment.QSFragmentCompose;
 import com.android.systemui.res.R;
 import com.android.systemui.scene.domain.interactor.WindowRootViewVisibilityInteractor;
+import com.android.systemui.scene.shared.flag.DepthControllerCleanupFlag;
 import com.android.systemui.scene.shared.flag.SceneContainerFlag;
 import com.android.systemui.scrim.ScrimView;
 import com.android.systemui.settings.UserTracker;
@@ -198,6 +200,7 @@ import com.android.systemui.statusbar.SysuiStatusBarStateController;
 import com.android.systemui.statusbar.notification.NotificationActivityStarter;
 import com.android.systemui.statusbar.notification.NotificationLaunchAnimatorControllerProvider;
 import com.android.systemui.statusbar.notification.NotificationWakeUpCoordinator;
+import com.android.systemui.statusbar.notification.collection.NotificationEntry;
 import com.android.systemui.statusbar.notification.headsup.HeadsUpManager;
 import com.android.systemui.statusbar.notification.init.NotificationsController;
 import com.android.systemui.statusbar.notification.row.ExpandableNotificationRow;
@@ -217,7 +220,6 @@ import com.android.systemui.statusbar.policy.UserInfoControllerImpl;
 import com.android.systemui.surfaceeffects.core.ripple.RippleShader.RippleShape;
 import com.android.systemui.topui.TopUiController;
 import com.android.systemui.tuner.TunerService;
-import com.android.systemui.util.DumpUtilsKt;
 import com.android.systemui.util.ScrimUtils;
 import com.android.systemui.util.WallpaperController;
 import com.android.systemui.util.WallpaperDepthUtils;
@@ -227,6 +229,7 @@ import com.android.systemui.util.kotlin.JavaAdapter;
 import com.android.systemui.utils.windowmanager.WindowManagerProvider;
 import com.android.systemui.volume.VolumeComponent;
 import com.android.systemui.wallet.controller.QuickAccessWalletController;
+import com.android.systemui.window.domain.interactor.WindowRootViewBlurInteractor;
 import com.android.wm.shell.bubbles.Bubbles;
 import com.android.wm.shell.startingsurface.SplashscreenContentDrawer;
 import com.android.wm.shell.startingsurface.StartingSurface;
@@ -378,7 +381,7 @@ public class CentralSurfacesImpl implements CoreStartable, CentralSurfaces,
     private final KeyguardUpdateMonitor mKeyguardUpdateMonitor;
     @VisibleForTesting
     DozeServiceHost mDozeServiceHost;
-    private final LightRevealScrim mLightRevealScrim;
+    private final Optional<LightRevealScrim> mLightRevealScrim;
     private PowerButtonReveal mPowerButtonReveal;
 
     /**
@@ -537,6 +540,7 @@ public class CentralSurfacesImpl implements CoreStartable, CentralSurfaces,
     private final Lazy<NotificationPresenter> mPresenterLazy;
     private final Lazy<NotificationActivityStarter> mNotificationActivityStarterLazy;
     private final Lazy<NotificationShadeDepthController> mNotificationShadeDepthControllerLazy;
+    private final Lazy<WindowRootViewBlurInteractor> mWindowRootViewBlurInteractorLazy;
     private final Optional<Bubbles> mBubblesOptional;
     private final Lazy<NoteTaskController> mNoteTaskControllerLazy;
     private final Optional<StartingSurface> mStartingSurfaceOptional;
@@ -650,6 +654,7 @@ public class CentralSurfacesImpl implements CoreStartable, CentralSurfaces,
             KeyguardIndicationController keyguardIndicationController,
             DemoModeController demoModeController,
             Lazy<NotificationShadeDepthController> notificationShadeDepthControllerLazy,
+            Lazy<WindowRootViewBlurInteractor> windowRootViewBlurInteractorLazy,
             ShadeTouchableRegionManager shadeTouchableRegionManager,
             ScreenOffAnimationController screenOffAnimationController,
             WallpaperController wallpaperController,
@@ -666,7 +671,7 @@ public class CentralSurfacesImpl implements CoreStartable, CentralSurfaces,
             WiredChargingRippleController wiredChargingRippleController,
             IDreamManager dreamManager,
             Lazy<CameraLauncher> cameraLauncherLazy,
-            LightRevealScrim lightRevealScrim,
+            Optional<LightRevealScrim> lightRevealScrim,
             AlternateBouncerInteractor alternateBouncerInteractor,
             UserTracker userTracker,
             TunerService tunerService,
@@ -743,6 +748,7 @@ public class CentralSurfacesImpl implements CoreStartable, CentralSurfaces,
         mDozeScrimController = dozeScrimController;
         mBiometricUnlockControllerLazy = biometricUnlockControllerLazy;
         mNotificationShadeDepthControllerLazy = notificationShadeDepthControllerLazy;
+        mWindowRootViewBlurInteractorLazy = windowRootViewBlurInteractorLazy;
         mVolumeComponent = volumeComponent;
         mCommandQueue = commandQueue;
         mCommandQueueCallbacksLazy = commandQueueCallbacksLazy;
@@ -1180,23 +1186,34 @@ public class CentralSurfacesImpl implements CoreStartable, CentralSurfaces,
             mWallpaperDepthUtils.updateDepthWallpaperVisibility();
         }, 500);
 
-        mLightRevealScrim.setScrimOpaqueChangedListener((opaque) -> {
-            Runnable updateOpaqueness = () -> {
-                mNotificationShadeWindowController.setLightRevealScrimOpaque(
-                        mLightRevealScrim.isScrimOpaque());
-                mScreenOffAnimationController
-                        .onScrimOpaqueChanged(mLightRevealScrim.isScrimOpaque());
-            };
-            if (opaque) {
-                // Delay making the view opaque for a frame, because it needs some time to render
-                // otherwise this can lead to a flicker where the scrim doesn't cover the screen
-                mLightRevealScrim.post(updateOpaqueness);
-            } else {
-                updateOpaqueness.run();
-            }
-        });
 
-        mScreenOffAnimationController.initialize(this, mShadeSurface, mLightRevealScrim);
+        if (mLightRevealScrim.isPresent()) {
+            LightRevealScrim scrim = mLightRevealScrim.get();
+            scrim.setScrimOpaqueChangedListener((opaque) -> {
+                Runnable updateOpaqueness = () -> {
+                    mNotificationShadeWindowController.setLightRevealScrimOpaque(
+                            scrim.isScrimOpaque());
+                    mScreenOffAnimationController
+                            .onScrimOpaqueChanged(scrim.isScrimOpaque());
+                };
+                if (opaque) {
+                    // Delay making the view opaque for a frame, because it needs some time to
+                    // render otherwise this can lead to a flicker where the scrim doesn't cover the
+                    // screen
+                    scrim.post(updateOpaqueness);
+                } else {
+                    updateOpaqueness.run();
+                }
+            });
+
+            mScreenOffAnimationController.initialize(this, mShadeSurface, scrim);
+        } else {
+            // TODO(b/543413412): The light reveal scrim is not present if SceneContainerFlag is
+            // enabled, but DozeParams still relies on ScreenOffAnimationController for logic around
+            // telling PowerManager to control screen off. This logic needs to be migrated to a
+            // standalone interactor.
+            mScreenOffAnimationController.initialize(this, mShadeSurface, null);
+        }
 
         if (!SceneContainerFlag.isEnabled()) {
             mShadeSurface.initDependencies(
@@ -1518,7 +1535,11 @@ public class CentralSurfacesImpl implements CoreStartable, CentralSurfaces,
     }
 
     private void maybeEscalateHeadsUp() {
-        mHeadsUpManager.getAllEntries().forEach(entry -> {
+        mHeadsUpManager.getAllEntries().forEach(adapter -> {
+            final NotificationEntry entry = adapter.getEntry();
+            if (entry == null) {
+                return;
+            }
             final StatusBarNotification sbn = entry.getSbn();
             final Notification notification = sbn.getNotification();
             if (notification.fullScreenIntent != null) {
@@ -3066,8 +3087,15 @@ public class CentralSurfacesImpl implements CoreStartable, CentralSurfaces,
                 public void onTransitionAnimationEnd(
                         @Nullable SurfaceControl.Transaction transaction) {
                     if (Flags.notificationShadeBlur()) {
-                        mNotificationShadeDepthControllerLazy.get()
-                                .onTransitionAnimationEnd(transaction);
+                        if (DepthControllerCleanupFlag.isEnabled()) {
+                            if (transaction != null) {
+                                mWindowRootViewBlurInteractorLazy.get()
+                                        .onActivityTransitionAnimationEnd(transaction);
+                            }
+                        } else {
+                            mNotificationShadeDepthControllerLazy.get()
+                                    .onTransitionAnimationEnd(transaction);
+                        }
                     } else {
                         mKeyguardViewMediator.setBlursDisabledForAppLaunch(false);
                     }

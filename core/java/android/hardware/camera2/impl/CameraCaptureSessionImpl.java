@@ -16,6 +16,7 @@
 package android.hardware.camera2.impl;
 
 import android.annotation.FlaggedApi;
+import android.annotation.Hide;
 import android.annotation.NonNull;
 import android.app.ActivityThread;
 import android.hardware.camera2.CameraAccessException;
@@ -378,9 +379,8 @@ public class CameraCaptureSessionImpl extends CameraCaptureSession
     /**
      * Shared Camera capture session API which can be used by the clients
      * to start streaming.
-     *
-     * @hide
      */
+    @Hide
     public int startStreaming(List<Surface> surfaces, Executor executor,
             CaptureCallback callback) throws CameraAccessException {
 

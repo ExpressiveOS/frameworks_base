@@ -18,6 +18,7 @@ package com.android.systemui.privacy
 
 import android.content.Context
 import android.database.ContentObserver
+import android.location.flags.Flags.locationIndicatorsEnabled
 import android.location.flags.Flags.locationIndicatorsOutline
 import android.os.Handler
 import android.os.UserHandle
@@ -29,12 +30,12 @@ import com.android.systemui.Dumpable
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Main
 import com.android.systemui.dump.DumpManager
+import com.android.systemui.dump.util.asIndenting
+import com.android.systemui.dump.util.withIncreasedIndent
 import com.android.systemui.res.R
 import com.android.systemui.settings.UserTracker
-import com.android.systemui.util.asIndenting
 import com.android.systemui.util.concurrency.DelayableExecutor
 import com.android.systemui.util.settings.SecureSettings
-import com.android.systemui.util.withIncreasedIndent
 import java.io.PrintWriter
 import java.lang.ref.WeakReference
 import javax.inject.Inject
@@ -43,6 +44,7 @@ import javax.inject.Inject
 class PrivacyConfig
 @Inject
 constructor(
+    private val context: Context,
     @Main private val uiExecutor: DelayableExecutor,
     private val secureSettings: SecureSettings,
     @Main handler: Handler,
@@ -54,22 +56,35 @@ constructor(
     companion object {
         const val TAG = "PrivacyConfig"
 
-        fun getPrivacyColor(locationOnly: Boolean): Int {
-            if (locationOnly) {
+        fun isLocationIndicatorEnabled(context: Context): Boolean {
+            return Settings.Secure.getIntForUser(
+                context.contentResolver,
+                Settings.Secure.ENABLE_LOCATION_PRIVACY_INDICATOR,
+                1,
+                UserHandle.USER_CURRENT,
+            ) == 1 && context.resources.getBoolean(R.bool.config_isLocationIndicatorEnabled)
+        }
+
+        fun getPrivacyColor(context: Context, locationOnly: Boolean): Int {
+            if (isLocationIndicatorEnabled(context) && locationOnly) {
                 return R.color.privacy_chip_location_only_background
             }
             return R.color.privacy_chip_background
         }
 
-        fun getPrivacyOutlineColor(locationOnly: Boolean): Int {
-            if (locationIndicatorsOutline() && locationOnly) {
+        fun getPrivacyOutlineColor(context: Context, locationOnly: Boolean): Int {
+            if (
+                isLocationIndicatorEnabled(context) && locationIndicatorsOutline() && locationOnly
+            ) {
                 return R.color.privacy_chip_location_only_outline
             }
             return R.color.transparent
         }
 
-        fun getPrivacyOutlineStroke(locationOnly: Boolean): Int {
-            if (locationIndicatorsOutline() && locationOnly) {
+        fun getPrivacyOutlineStroke(context: Context, locationOnly: Boolean): Int {
+            if (
+                isLocationIndicatorEnabled(context) && locationIndicatorsOutline() && locationOnly
+            ) {
                 return 1
             }
             return 0

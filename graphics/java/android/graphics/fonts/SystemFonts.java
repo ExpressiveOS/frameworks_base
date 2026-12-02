@@ -20,6 +20,7 @@ import static android.text.FontConfig.Customization.LocaleFallback.OPERATION_APP
 import static android.text.FontConfig.Customization.LocaleFallback.OPERATION_PREPEND;
 import static android.text.FontConfig.Customization.LocaleFallback.OPERATION_REPLACE;
 
+import android.annotation.Hide;
 import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.graphics.FontListParser;
@@ -34,7 +35,7 @@ import android.util.SparseIntArray;
 
 import com.android.internal.annotations.GuardedBy;
 import com.android.internal.annotations.VisibleForTesting;
-import com.android.internal.ravenwood.RavenwoodHelperBridge;
+import com.android.modules.utils.ravenwood.RavenwoodHelper;
 
 import org.xmlpull.v1.XmlPullParserException;
 
@@ -58,10 +59,11 @@ public final class SystemFonts {
     private static final String TAG = "SystemFonts";
 
     private static final String FONTS_XML = getFontsXmlDir() + "font_fallback.xml";
-    /** @hide */
+
+    @Hide
     public static final String LEGACY_FONTS_XML = getFontsXmlDir() + "fonts.xml";
 
-    /** @hide */
+    @Hide
     public static final String SYSTEM_FONT_DIR = getSystemFontDir();
     private static final String OEM_XML = "/product/etc/fonts_customization.xml";
     private static final String OEM_EMOJI_XML_IOS = "/product/etc/fonts_customization_emoji_ios.xml";
@@ -77,7 +79,9 @@ public final class SystemFonts {
     private static final String EMOJI_STYLE_SAMSUNG = "samsung";
     private static final String EMOJI_STYLE_SWIFTUI = "swiftui";
     private static final String EMOJI_STYLE_FACEBOOK = "facebook";
-    /** @hide */
+
+
+    @Hide
     public static final String OEM_FONT_DIR = "/product/fonts/";
 
     private static final String DEVICE_FONTS_XML_DIR = "/system/etc/";
@@ -94,7 +98,7 @@ public final class SystemFonts {
     }
 
     private static String getFontsXmlDir$ravenwood() {
-        return RavenwoodHelperBridge.getInstance().getRavenwoodRuntimePath() + "fonts/";
+        return RavenwoodHelper.getRavenwoodRuntimePath() + "fonts/";
     }
 
     @RavenwoodReplace
@@ -103,7 +107,7 @@ public final class SystemFonts {
     }
 
     private static String getSystemFontDir$ravenwood() {
-        return RavenwoodHelperBridge.getInstance().getRavenwoodRuntimePath() + "fonts/";
+        return RavenwoodHelper.getRavenwoodRuntimePath() + "fonts/";
     }
 
     /**
@@ -120,9 +124,7 @@ public final class SystemFonts {
         }
     }
 
-    /**
-     * @hide
-     */
+    @Hide
     public static void resetAvailableFonts() {
         synchronized (LOCK) {
             sAvailableFonts = null;
@@ -139,7 +141,7 @@ public final class SystemFonts {
         }
     }
 
-    /** @hide */
+    @Hide
     @VisibleForTesting
     public static @FontFamily.Builder.VariableFontFamilyType int resolveVarFamilyType(
             @NonNull FontConfig.FontFamily xmlFamily,
@@ -332,7 +334,8 @@ public final class SystemFonts {
 
     private static void appendNamedFamilyList(@NonNull FontConfig.NamedFamilyList namedFamilyList,
             @NonNull ArrayMap<String, ByteBuffer> bufferCache,
-            @NonNull ArrayMap<String, NativeFamilyListSet> fallbackListMap) {
+            @NonNull ArrayMap<String, NativeFamilyListSet> fallbackListMap,
+            @Nullable FontConfig.FontFamily firstXmlFamily) {
         final String familyName = namedFamilyList.getName();
         final NativeFamilyListSet familyListSet = new NativeFamilyListSet();
         final List<FontConfig.FontFamily> xmlFamilies = namedFamilyList.getFamilies();
@@ -350,6 +353,15 @@ public final class SystemFonts {
             }
             familyListSet.familyList.add(family);
             familyListSet.seenXmlFamilies.append(System.identityHashCode(xmlFamily), 1);
+            if (com.android.text.flags.Flags.cleanupDuplicateFontFallbacks()) {
+                // Mark firstXmlFamily as seen if it shares the same underlying font with the
+                // named family to skip appending the duplicate font family later.
+                if (firstXmlFamily != null
+                        && !shouldAddFirstFontAsFallback(xmlFamily, firstXmlFamily)) {
+                    familyListSet.seenXmlFamilies.append(
+                            System.identityHashCode(firstXmlFamily), 1);
+                }
+            }
         }
         familyListSet.customFallback = namedFamilyList.getFallback();
         fallbackListMap.put(familyName, familyListSet);
@@ -359,8 +371,8 @@ public final class SystemFonts {
      * Get the updated FontConfig.
      *
      * @param updatableFontMap a font mapping of updated font files.
-     * @hide
      */
+    @Hide
     public static @NonNull FontConfig getSystemFontConfig(
             @Nullable Map<String, File> updatableFontMap,
             long lastModifiedDate,
@@ -375,8 +387,8 @@ public final class SystemFonts {
      * Get the updated FontConfig.
      *
      * @param updatableFontMap a font mapping of updated font files.
-     * @hide
      */
+    @Hide
     public static @NonNull FontConfig getSystemFontConfigForTesting(
             @NonNull String fontsXml,
             @Nullable Map<String, File> updatableFontMap,
@@ -390,16 +402,14 @@ public final class SystemFonts {
 
     /**
      * Get the system preinstalled FontConfig.
-     * @hide
      */
+    @Hide
     public static @NonNull FontConfig getSystemPreinstalledFontConfig() {
         return getSystemFontConfigInternal(FONTS_XML, SYSTEM_FONT_DIR, OEM_XML,
                 getEmojiCustomizationXml(), OEM_FONT_DIR, null, 0, 0);
     }
 
-    /**
-     * @hide
-     */
+    @Hide
     public static @NonNull FontConfig getSystemPreinstalledFontConfigFromLegacyXml() {
         return getSystemFontConfigInternal(LEGACY_FONTS_XML, SYSTEM_FONT_DIR, OEM_XML,
                 getEmojiCustomizationXml(), OEM_FONT_DIR, null, 0, 0);
@@ -456,9 +466,30 @@ public final class SystemFonts {
     }
 
     /**
-     * Build the system fallback from FontConfig.
-     * @hide
+     * Returns true if the firstXmlFamily (the default fallback font, usually sans-serif)
+     * should be added to the fallback list of the given xmlFamily.
+     *
+     * We should NOT add the firstXmlFamily as a fallback if the target xmlFamily already shares the
+     * same underlying font file as the firstXmlFamily (e.g. named families like "roboto" or
+     * "sans-serif-condensed" which both map to Roboto-Regular.ttf).
      */
+    private static boolean shouldAddFirstFontAsFallback(@NonNull FontConfig.FontFamily xmlFamily,
+            @NonNull FontConfig.FontFamily firstXmlFamily) {
+        if (xmlFamily == firstXmlFamily) return false;
+        final List<FontConfig.Font> list1 = xmlFamily.getFontList();
+        final List<FontConfig.Font> list2 = firstXmlFamily.getFontList();
+        if (list1.size() != list2.size()) return true;
+        if (list1.isEmpty()) return false;
+        final File file1 = list1.getFirst().getFile();
+        final File file2 = list2.getFirst().getFile();
+        if (file1 == null || file2 == null) return true;
+        return !file1.equals(file2);
+    }
+
+    /**
+     * Build the system fallback from FontConfig.
+     */
+    @Hide
     @VisibleForTesting
     public static Map<String, FontFamily[]> buildSystemFallback(FontConfig fontConfig) {
         return buildSystemFallback(fontConfig, new ArrayMap<>());
@@ -470,7 +501,7 @@ public final class SystemFonts {
         public @Nullable String customFallback = null;
     }
 
-    /** @hide */
+    @Hide
     @VisibleForTesting
     public static Map<String, FontFamily[]> buildSystemFallback(FontConfig fontConfig,
             ArrayMap<String, ByteBuffer> outBufferCache) {
@@ -479,15 +510,18 @@ public final class SystemFonts {
         final List<FontConfig.Customization.LocaleFallback> localeFallbacks =
                 fontConfig.getLocaleFallbackCustomizations();
 
+        final List<FontConfig.FontFamily> xmlFamilies = fontConfig.getFontFamilies();
+        final FontConfig.FontFamily firstXmlFamily = xmlFamilies.isEmpty()
+                ? null : xmlFamilies.get(0);
+
         final List<FontConfig.NamedFamilyList> namedFamilies = fontConfig.getNamedFamilyLists();
         for (int i = 0; i < namedFamilies.size(); ++i) {
             FontConfig.NamedFamilyList namedFamilyList = namedFamilies.get(i);
-            appendNamedFamilyList(namedFamilyList, outBufferCache, fallbackListMap);
+            appendNamedFamilyList(namedFamilyList, outBufferCache, fallbackListMap, firstXmlFamily);
         }
 
         // Then, add fallback fonts to the fallback map.
         final List<FontConfig.Customization.LocaleFallback> customizations = new ArrayList<>();
-        final List<FontConfig.FontFamily> xmlFamilies = fontConfig.getFontFamilies();
         final SparseIntArray seenCustomization = new SparseIntArray();
         for (int i = 0; i < xmlFamilies.size(); i++) {
             final FontConfig.FontFamily xmlFamily = xmlFamilies.get(i);
@@ -571,8 +605,8 @@ public final class SystemFonts {
 
     /**
      * Build the system Typeface mappings from FontConfig and FallbackMap.
-     * @hide
      */
+    @Hide
     @VisibleForTesting
     public static Map<String, Typeface> buildSystemTypefaces(
             FontConfig fontConfig,

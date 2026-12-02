@@ -25,12 +25,12 @@ import android.os.UserHandle
 import android.provider.Settings
 import android.util.DisplayMetrics
 import androidx.annotation.VisibleForTesting
-import androidx.lifecycle.repeatOnLifecycle
 import com.android.keyguard.KeyguardUpdateMonitor
 import com.android.keyguard.KeyguardUpdateMonitorCallback
 import com.android.keyguard.logging.KeyguardLogger
 import com.android.settingslib.Utils
 import com.android.systemui.CoreStartable
+import com.android.systemui.auth.biometrics.fingerprint.udfps.controller.UdfpsController
 import com.android.systemui.biometrics.data.repository.FacePropertyRepository
 import com.android.systemui.biometrics.shared.model.UdfpsOverlayParams
 import com.android.systemui.dagger.SysUISingleton
@@ -49,6 +49,7 @@ import com.android.systemui.statusbar.commandline.CommandRegistry
 import com.android.systemui.statusbar.policy.ConfigurationController
 import com.android.systemui.statusbar.policy.KeyguardStateController
 import com.android.systemui.util.ViewController
+import com.android.systemui.utils.lifecycle.repeatOnLifecycle
 import java.io.PrintWriter
 import javax.inject.Inject
 import javax.inject.Provider

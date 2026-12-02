@@ -87,6 +87,7 @@ import android.os.AsyncTask;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
+import android.os.Looper;
 import android.os.Message;
 import android.os.Parcelable;
 import android.os.PatternMatcher;
@@ -373,7 +374,7 @@ public class ChooserActivity extends ResolverActivity implements
         // If at least one image loads within the timeout period, allow other
         // loads to continue. Otherwise terminate and optionally hide
         // the parent area
-        private final Handler mHandler = new Handler() {
+        private final Handler mHandler = new Handler(Looper.myLooper() != null ? Looper.myLooper() : Looper.getMainLooper()) {
             @Override
             public void handleMessage(Message msg) {
                 switch (msg.what) {
@@ -2347,8 +2348,6 @@ public class ChooserActivity extends ResolverActivity implements
             }
         }
 
-        // TODO(b/148230574): Currently AppPredictor fetches only the same-profile app targets.
-        // Make AppPredictor work cross-profile.
         Context contextAsUser = createContextAsUser(userHandle, 0 /* flags */);
         final IntentFilter filter = getTargetIntentFilter();
         Bundle extras = new Bundle();

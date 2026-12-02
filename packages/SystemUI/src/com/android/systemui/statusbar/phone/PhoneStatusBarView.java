@@ -16,8 +16,6 @@
 
 package com.android.systemui.statusbar.phone;
 
-import static com.android.systemui.Flags.edtNotAllowedOnStatusBar;
-
 import android.annotation.Nullable;
 import android.content.Context;
 import android.content.res.Configuration;
@@ -33,6 +31,7 @@ import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewRootImpl;
 import android.view.WindowInsets;
 import android.view.accessibility.AccessibilityEvent;
 import android.widget.FrameLayout;
@@ -41,7 +40,9 @@ import android.widget.LinearLayout;
 import androidx.annotation.NonNull;
 
 import com.android.internal.policy.SystemBarUtils;
+import com.android.systemui.Flags;
 import com.android.systemui.Gefingerpoken;
+import com.android.systemui.headline.shared.StatusBarHeadline;
 import com.android.systemui.res.R;
 import com.android.systemui.statusbar.core.StatusBarEventForwardingModernization;
 import com.android.systemui.statusbar.gesture.StatusBarLongPressGestureDetector;
@@ -138,19 +139,21 @@ public class PhoneStatusBarView extends FrameLayout {
         if (updateDisplayParameters()) {
             updateLayoutForCutout();
         }
-        if (edtNotAllowedOnStatusBar()) {
-            // See b/482405546: the status bar sometimes uses a light theme, e.g. when the user's
-            // wallpaper is light. The expanded dark theme feature inverts colors in light theme
-            // view hierarchies so it may incorrectly invert the status bar in this case. To avoid
-            // this we directly tell expanded dark theme to ignore this view hierarchy.
-            getViewRootImpl().setForceInvertAllowed(false);
-        }
+        // See b/482405546: the status bar sometimes uses a light theme, e.g. when the user's
+        // wallpaper is light. The expanded dark theme feature inverts colors in light theme
+        // view hierarchies so it may incorrectly invert the status bar in this case. To avoid
+        // this we directly tell expanded dark theme to ignore this view hierarchy.
+        getViewRootImpl().setForceInvertAllowed(false);
     }
 
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
         mDisplayCutout = null;
+        ViewRootImpl viewRootImpl = getViewRootImpl();
+        if (viewRootImpl != null) {
+            viewRootImpl.setTouchableRegion(null);
+        }
     }
 
     // Per b/300629388, we let the PhoneStatusBarView detect onConfigurationChanged to
@@ -291,12 +294,11 @@ public class PhoneStatusBarView extends FrameLayout {
             return false;
         }
 
-        if (mStatusBarLongPressGestureDetector != null
-                && !StatusBarEventForwardingModernization.isEnabled()) {
+        if (mStatusBarLongPressGestureDetector != null && !Flags.scrollToTopFeature()) {
             mStatusBarLongPressGestureDetector.handleTouch(event);
         }
         if (mTouchEventHandler == null) {
-            if (StatusBarEventForwardingModernization.isEnabled()) {
+            if (Flags.scrollToTopFeature()) {
                 return false;
             }
             Log.w(
@@ -412,11 +414,13 @@ public class PhoneStatusBarView extends FrameLayout {
         }
 
         Insets insets = mInsetsFetcher.fetchInsets();
-        setPadding(
-                insets.left,
-                insets.top,
-                insets.right,
-                getPaddingBottom());
+        int insetTop = insets.top;
+        if (StatusBarHeadline.isEnabled()) {
+            // Let StatusBarRoot apply top inset when Headline
+            insetTop = 0;
+        }
+
+        setPadding(insets.left, insetTop, insets.right, getPaddingBottom());
 
         // Apply negative margins to centered area layout so that we'll actually be on the center.
         View centeredArea = findViewById(R.id.centered_area);

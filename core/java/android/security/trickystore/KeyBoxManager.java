@@ -1,5 +1,6 @@
 package android.security.trickystore;
 
+import android.annotation.Hide;
 import android.util.Log;
 
 import com.android.internal.org.bouncycastle.asn1.ASN1InputStream;
@@ -44,9 +45,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/**
- * @hide
- */
+@Hide
 public class KeyBoxManager {
     private static final String TAG = "KeyBoxManager";
 
@@ -56,7 +55,7 @@ public class KeyBoxManager {
     private static final Pattern XML_COMMENT = Pattern.compile("<!--.*?-->", Pattern.DOTALL);
     private static final Pattern ZERO_WIDTH = Pattern.compile("[\\u200B-\\u200D\\u2060\\uFEFF]");
 
-    /** @hide */
+    @Hide
     public static class KeyBox {
         /** Algorithm of the signing key, "EC" or "RSA". */
         public final String algorithm;

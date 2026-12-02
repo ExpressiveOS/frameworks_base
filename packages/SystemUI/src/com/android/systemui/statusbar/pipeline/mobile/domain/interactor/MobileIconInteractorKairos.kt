@@ -21,7 +21,6 @@ import android.telephony.SubscriptionManager
 import android.provider.Settings
 import com.android.systemui.Dependency
 import com.android.settingslib.SignalIcon.MobileIconGroup
-import com.android.settingslib.graph.SignalDrawable
 import com.android.settingslib.mobile.MobileIconCarrierIdOverrides
 import com.android.settingslib.mobile.MobileIconCarrierIdOverridesImpl
 import com.android.systemui.tuner.TunerService
@@ -44,8 +43,9 @@ import com.android.systemui.statusbar.pipeline.mobile.domain.model.NetworkTypeIc
 import com.android.systemui.statusbar.pipeline.mobile.domain.model.SignalIconModel
 import com.android.systemui.statusbar.pipeline.satellite.ui.model.SatelliteIconModel
 import com.android.systemui.statusbar.pipeline.shared.data.model.DataActivityModel
-import com.android.systemui.util.lifecycle.kairos.KairosBuilder
-import com.android.systemui.util.lifecycle.kairos.kairosBuilder
+import com.android.systemui.statusbar.pipeline.shared.domain.interactor.ConnectivityInteractor
+import com.android.systemui.statusbar.pipeline.shared.domain.model.ConnectivityCapabilitiesModel
+import com.android.systemui.util.lifecycle.kairos.BaseKairosActivatableWithBuilder
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
 
@@ -58,7 +58,10 @@ interface MobileIconInteractorKairos {
     /** The current mobile data activity */
     val activity: State<DataActivityModel>
 
-    /** See [MobileConnectionsRepository.mobileIsDefault]. */
+    /**
+     * See
+     * [MobileConnectionsRepositoryKairos.mobileIsDefault][com.android.systemui.statusbar.pipeline.mobile.data.repository.MobileConnectionsRepositoryKairos.mobileIsDefault].
+     */
     val mobileIsDefault: State<Boolean>
 
     /**
@@ -96,20 +99,23 @@ interface MobileIconInteractorKairos {
     /**
      * Provider name for this network connection. The name can be one of 3 values:
      * 1. The default network name, if one is configured
-     * 2. A derived name based off of the intent [ACTION_SERVICE_PROVIDERS_UPDATED]
+     * 2. A derived name based off of the intent
+     *    [ACTION_SERVICE_PROVIDERS_UPDATED][android.telephony.TelephonyManager.ACTION_SERVICE_PROVIDERS_UPDATED]
      * 3. Or, in the case where the repository sends us the default network name, we check for an
-     *    override in [connectionInfo.operatorAlphaShort], a value that is derived from
-     *    [ServiceState]
+     *    override in [MobileConnectionRepositoryKairos.operatorAlphaShort], a value that is derived
+     *    from [ServiceState][android.telephony.ServiceState]
      */
     val networkName: State<NetworkNameModel>
 
     /**
      * Provider name for this network connection. The name can be one of 3 values:
      * 1. The default network name, if one is configured
-     * 2. A name provided by the [SubscriptionModel] of this network connection
+     * 2. A name provided by the
+     *    [SubscriptionModel][com.android.systemui.statusbar.pipeline.mobile.data.model.SubscriptionModel]
+     *    of this network connection
      * 3. Or, in the case where the repository sends us the default network name, we check for an
-     *    override in [connectionInfo.operatorAlphaShort], a value that is derived from
-     *    [ServiceState]
+     *    override in [MobileConnectionRepositoryKairos.operatorAlphaShort], a value that is derived
+     *    from [ServiceState][android.telephony.ServiceState]
      *
      * TODO(b/296600321): De-duplicate this field with [networkName] after determining the data
      *   provided is identical
@@ -120,9 +126,10 @@ interface MobileIconInteractorKairos {
     val isSingleCarrier: State<Boolean>
 
     /**
-     * True if this connection is considered roaming. The roaming bit can come from [ServiceState],
-     * or directly from the telephony manager's CDMA ERI number value. Note that we don't consider a
-     * connection to be roaming while carrier network change is active
+     * True if this connection is considered roaming. The roaming bit can come from
+     * [ServiceState][android.telephony.ServiceState], or directly from the telephony manager's CDMA
+     * ERI number value. Note that we don't consider a connection to be roaming while carrier
+     * network change is active
      */
     val isRoaming: State<Boolean>
 
@@ -172,7 +179,24 @@ class MobileIconInteractorKairosImpl(
     private val context: Context,
     private val carrierIdOverrides: MobileIconCarrierIdOverrides =
         MobileIconCarrierIdOverridesImpl(),
-) : MobileIconInteractorKairos, KairosBuilder by kairosBuilder() {
+    private val connectivityInteractor: ConnectivityInteractor,
+) :
+    MobileIconInteractorKairos,
+    BaseKairosActivatableWithBuilder(
+        name = { "MobileIconInteractorKairosImpl(subId=${connectionRepository.subId})" }
+    ) {
+
+    private val connectedNetworkCapabilities: State<ConnectivityCapabilitiesModel?> =
+        builder.buildState {
+            connectivityInteractor.connectedNetworkCapabilities.toState(
+                initialValue = null,
+                name =
+                    nameTag {
+                        "MobileIconInteractorKairosImpl(subId=${connectionRepository.subId}).connectedNetworkCapabilities"
+                    },
+            )
+        }
+
     override val subscriptionId: Int
         get() = connectionRepository.subId
 
@@ -188,11 +212,20 @@ class MobileIconInteractorKairosImpl(
         get() = connectionRepository.carrierNetworkChangeActive
 
     override val networkName: State<NetworkNameModel> =
-        combine(connectionRepository.operatorAlphaShort, connectionRepository.networkName) {
-            operatorAlphaShort,
-            networkName ->
-            if (networkName is NetworkNameModel.Default && operatorAlphaShort != null) {
-                NetworkNameModel.IntentDerived(operatorAlphaShort)
+        combine(
+            connectionRepository.operatorAlphaShort,
+            connectionRepository.networkName,
+            connectionRepository.carrierName,
+            connectionRepository.isInService,
+        ) { operatorAlphaShort, networkName, carrierName, isInService ->
+            if (networkName is NetworkNameModel.Default) {
+                if (operatorAlphaShort != null) {
+                    NetworkNameModel.IntentDerived(operatorAlphaShort)
+                } else if (isInService && carrierName is NetworkNameModel.SubscriptionDerived) {
+                    carrierName
+                } else {
+                    networkName
+                }
             } else {
                 networkName
             }
@@ -270,7 +303,7 @@ class MobileIconInteractorKairosImpl(
                 }
             }
             .also {
-                onActivated {
+                builder.onActivated {
                     logDiffsForTable(
                         name =
                             nameTag {
@@ -329,7 +362,7 @@ class MobileIconInteractorKairosImpl(
         connectionRepository.dataConnectionState
             .map { it == Connected }
             .also {
-                onActivated {
+                builder.onActivated {
                     logDiffsForTable(
                         name =
                             nameTag {
@@ -352,7 +385,14 @@ class MobileIconInteractorKairosImpl(
     override val isAllowedDuringAirplaneMode: State<Boolean>
         get() = connectionRepository.isAllowedDuringAirplaneMode
 
-    /** Whether or not to show the error state of [SignalDrawable] for cellular connections */
+    private val isSatelliteRestrictedOrConstrained: State<Boolean> =
+        combine(isNonTerrestrial, connectedNetworkCapabilities) { isNonTerrestrial, model ->
+            isNonTerrestrial &&
+                model != null &&
+                model.hasSatelliteTransport &&
+                (model.isRestricted || model.isConstrained)
+        }
+
     private val showExclamationMarkForCellular: State<Boolean> =
         combine(defaultSubscriptionHasDataEnabled, isDefaultConnectionFailed, isInService) {
             isDefaultDataEnabled,
@@ -361,8 +401,28 @@ class MobileIconInteractorKairosImpl(
             !isDefaultDataEnabled || isDefaultConnectionFailed || !isInService
         }
 
-    /** Whether or not to show the error state of [SignalDrawable] for satellite connections */
-    private val showExclamationMarkForSatellite: State<Boolean> = isInService.map { !it }
+    private val showExclamationMarkForSatellite: State<Boolean> =
+        combine(
+            defaultSubscriptionHasDataEnabled,
+            isDefaultConnectionFailed,
+            isInService,
+            isSatelliteRestrictedOrConstrained,
+            connectionRepository.satelliteLevel,
+        ) {
+            isDefaultDataEnabled,
+            isDefaultConnectionFailed,
+            isInService,
+            isSatelliteRestrictedOrConstrained,
+            satelliteLevel ->
+            val defaultConnectionFailed =
+                if (isSatelliteRestrictedOrConstrained) {
+                    false
+                } else {
+                    isDefaultConnectionFailed
+                }
+            val serviceState = isInService || (satelliteLevel > 0)
+            !isDefaultDataEnabled || defaultConnectionFailed || !serviceState
+        }
 
     private val cellularShownLevel: State<Int> =
         combine(level, isInService, connectionRepository.inflateSignalStrength) {
@@ -382,7 +442,7 @@ class MobileIconInteractorKairosImpl(
             isInService,
             connectionRepository.inflateSignalStrength,
         ) { level, inService, inflate ->
-            if (inService) {
+            if (inService || level > 0) {
                 if (inflate) level + 1 else level
             } else {
                 0
@@ -417,25 +477,24 @@ class MobileIconInteractorKairosImpl(
             icon.copy(showRoaming = roaming)
         }
 
-    private val satelliteIcon: State<SignalIconModel.Satellite> =
-        satelliteShownLevel.map {
-            SignalIconModel.Satellite(
-                level = it,
-                icon =
-                    SatelliteIconModel.fromSignalStrength(it)
-                        ?: SatelliteIconModel.fromSignalStrength(0)!!,
-            )
-        }
+    private val satelliteIcon: State<SignalIconModel.Satellite> = satelliteShownLevel.map {
+        SignalIconModel.Satellite(
+            level = it,
+            icon =
+                SatelliteIconModel.fromSignalStrength(it)
+                    ?: SatelliteIconModel.fromSignalStrength(0)!!,
+        )
+    }
 
     private val satelliteIconV2: State<SignalIconModel.CellularTypeIconModel.SatelliteV2> =
         combine(satelliteShownLevelV2, numberOfLevels, showExclamationMarkForSatellite) {
             shownLevel,
             numberOfLevels,
-            showExclamationMark ->
+            showExclamationMarkForSatellite ->
             SignalIconModel.CellularTypeIconModel.SatelliteV2(
                 shownLevel,
                 numberOfLevels,
-                showExclamationMark,
+                showExclamationMarkForSatellite,
             )
         }
 
@@ -453,7 +512,7 @@ class MobileIconInteractorKairosImpl(
                 }
             }
             .also {
-                onActivated {
+                builder.onActivated {
                     logDiffsForTable(
                         name =
                             nameTag {
@@ -477,7 +536,7 @@ class MobileIconInteractorKairosImpl(
     private val SHOW_FOURG_ICON: String =
             "system:" + Settings.System.SHOW_FOURG_ICON
 
-    override val shouldShowFourgIcon: State<Boolean> = buildState {
+    override val shouldShowFourgIcon: State<Boolean> = builder.buildState {
         callbackFlow {
                 val callback =
                     object : TunerService.Tunable {
@@ -492,6 +551,9 @@ class MobileIconInteractorKairosImpl(
 
                 awaitClose { Dependency.get(TunerService::class.java).removeTunable(callback) }
             }
-            .toState(initialValue = false)
+            .toState(
+                initialValue = false,
+                name = nameTag("MobileIconInteractorKairosImpl.shouldShowFourgIcon"),
+            )
     }
 }

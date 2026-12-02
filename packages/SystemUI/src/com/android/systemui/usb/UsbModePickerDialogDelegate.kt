@@ -47,7 +47,6 @@ import com.android.systemui.dagger.qualifiers.Main
 import com.android.systemui.plugins.ActivityStarter
 import com.android.systemui.res.R
 import com.android.systemui.shade.domain.interactor.ShadeDialogContextInteractor
-import com.android.systemui.statusbar.phone.ComponentSystemUIDialog
 import com.android.systemui.statusbar.phone.SystemUIDialog
 import com.android.systemui.statusbar.phone.SystemUIDialogFactory
 import com.android.systemui.statusbar.phone.createBottomSheet
@@ -67,7 +66,7 @@ class UsbModePickerDialogDelegate @Inject constructor(
     @Main private val mainHandler: Handler,
 ) : CoreStartable {
 
-    private var currentDialog: ComponentSystemUIDialog? = null
+    private var currentDialog: SystemUIDialog? = null
     private var shownForCurrentSession = false
     private var pendingShow = false
 

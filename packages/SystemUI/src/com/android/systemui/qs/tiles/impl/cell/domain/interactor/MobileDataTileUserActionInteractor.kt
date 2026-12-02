@@ -20,7 +20,6 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import android.view.LayoutInflater
-import android.view.ViewGroup
 import android.widget.CheckBox
 import com.android.systemui.animation.DialogTransitionAnimator
 import com.android.systemui.animation.Expandable
@@ -32,6 +31,7 @@ import com.android.systemui.qs.tiles.base.domain.interactor.QSTileUserActionInte
 import com.android.systemui.qs.tiles.base.domain.model.QSTileInput
 import com.android.systemui.qs.tiles.base.shared.model.QSTileUserAction
 import com.android.systemui.qs.tiles.dialog.InternetDialogManager
+import com.android.systemui.qs.tiles.impl.cell.data.repository.MobileDataTileRepository
 import com.android.systemui.qs.tiles.impl.cell.domain.model.MobileDataTileModel
 import com.android.systemui.res.R
 import com.android.systemui.settings.UserFileManager
@@ -57,12 +57,10 @@ constructor(
     private val dialogTransitionAnimator: DialogTransitionAnimator,
     private val internetDialogManager: InternetDialogManager,
     private val accessPointController: AccessPointController,
-    userFileManager: UserFileManager,
+    private val repository: MobileDataTileRepository,
 ) : QSTileUserActionInteractor<MobileDataTileModel> {
-    val longClickIntent = Intent(Settings.ACTION_MANAGE_ALL_SIM_PROFILES_SETTINGS)
 
-    private val sharedPreferences =
-        userFileManager.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE, context.userId)
+    val longClickIntent = Intent(Settings.ACTION_MANAGE_ALL_SIM_PROFILES_SETTINGS)
 
     override suspend fun handleInput(input: QSTileInput<MobileDataTileModel>) {
         when (input.action) {
@@ -93,8 +91,7 @@ constructor(
         val activeRepo = getDataRepo() ?: return
         // If mobile data is disabled, show a confirmation dialog to turn it on.
         if (!activeRepo.dataEnabled.value) {
-            if (withContext(backgroundContext) { isDontAskAgainEnabled() }) {
-                // The user asked not to be prompted again; just turn data on.
+            if (repository.isDontAskAgainEnabled(context.userId)) {
                 activeRepo.setDataEnabled(true)
             } else {
                 withContext(mainDispatcher) { showEnableConfirmationDialog(expandable) }
@@ -105,10 +102,6 @@ constructor(
         }
     }
 
-    private fun isDontAskAgainEnabled(): Boolean {
-        return sharedPreferences.getBoolean(PREF_DONT_ASK_AGAIN, false)
-    }
-
     private fun showEnableConfirmationDialog(expandable: Expandable?) {
         val dialog: SystemUIDialog = systemUIDialogFactory.create()
         dialog.setTitle(context.getString(R.string.mobile_data_enable_title))
@@ -116,14 +109,15 @@ constructor(
         dialog.setIcon(R.drawable.ic_swap_vert)
 
         val view =
-            LayoutInflater.from(context)
-                .inflate(R.layout.mobile_data_tile_confirm_dialog, null as ViewGroup?)
+            LayoutInflater.from(context).inflate(R.layout.mobile_data_tile_confirm_dialog, null)
+
         val checkBox = view.requireViewById<CheckBox>(R.id.mobile_data_dialog_checkbox)
+
         dialog.setView(view)
 
         dialog.setPositiveButton(R.string.mobile_data_enable_turn_on) { _, _ ->
             if (checkBox.isChecked) {
-                sharedPreferences.edit().putBoolean(PREF_DONT_ASK_AGAIN, true).apply()
+                repository.setDontAskAgainEnabled(context.userId, true)
             }
             getDataRepo()?.setDataEnabled(true)
         }

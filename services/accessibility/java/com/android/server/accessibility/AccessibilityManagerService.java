@@ -25,6 +25,7 @@ import static android.Manifest.permission.RETRIEVE_WINDOW_CONTENT;
 import static android.Manifest.permission.SET_SYSTEM_AUDIO_CAPTION;
 import static android.Manifest.permission.STATUS_BAR_SERVICE;
 import static android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_ACCESSIBILITY_BUTTON;
+import static android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUIRE_SHORTCUT;
 import static android.accessibilityservice.AccessibilityTrace.FLAGS_ACCESSIBILITY_MANAGER;
 import static android.accessibilityservice.AccessibilityTrace.FLAGS_ACCESSIBILITY_MANAGER_CLIENT;
 import static android.accessibilityservice.AccessibilityTrace.FLAGS_ACCESSIBILITY_SERVICE_CLIENT;
@@ -42,18 +43,23 @@ import static android.provider.Settings.Secure.ACCESSIBILITY_DISPLAY_MAGNIFICATI
 import static android.security.advancedprotection.AdvancedProtectionManager.ADVANCED_PROTECTION_SYSTEM_ENTITY;
 import static android.security.advancedprotection.AdvancedProtectionManager.FEATURE_ID_RESTRICT_NON_TOOL_A11Y_SERVICES;
 import static android.view.Display.INVALID_DISPLAY;
+import static android.view.WindowManagerPolicyConstants.FLAG_INJECTED;
+import static android.view.WindowManagerPolicyConstants.FLAG_PASS_TO_USER;
 import static android.view.WindowManagerPolicyConstants.NAV_BAR_MODE_GESTURAL;
 import static android.view.accessibility.AccessibilityManager.FlashNotificationReason;
 import static android.view.accessibility.Flags.allowA11yButtonOnLargeScreen;
-import static android.view.accessibility.Flags.enableA11yTopRowShortcut;
+import static android.view.accessibility.Flags.enableMagnificationNewSettingsPage;
 
-import static com.android.hardware.input.Flags.enableColorInversionKeyGestures;
+import static com.android.hardware.input.Flags.enableKeyboardA11yConfirmationDialogs;
 import static com.android.hardware.input.Flags.enableSelectToSpeakKeyGestures;
-import static com.android.hardware.input.Flags.enableTalkbackKeyGestures;
 import static com.android.internal.accessibility.AccessibilityShortcutController.ACCESSIBILITY_HEARING_AIDS_COMPONENT_NAME;
+import static com.android.internal.accessibility.AccessibilityShortcutController.BOUNCE_KEYS_COMPONENT_NAME;
 import static com.android.internal.accessibility.AccessibilityShortcutController.COLOR_INVERSION_COMPONENT_NAME;
 import static com.android.internal.accessibility.AccessibilityShortcutController.MAGNIFICATION_COMPONENT_NAME;
 import static com.android.internal.accessibility.AccessibilityShortcutController.MAGNIFICATION_CONTROLLER_NAME;
+import static com.android.internal.accessibility.AccessibilityShortcutController.MOUSE_KEYS_COMPONENT_NAME;
+import static com.android.internal.accessibility.AccessibilityShortcutController.SLOW_KEYS_COMPONENT_NAME;
+import static com.android.internal.accessibility.AccessibilityShortcutController.STICKY_KEYS_COMPONENT_NAME;
 import static com.android.internal.accessibility.common.ShortcutConstants.CHOOSER_PACKAGE_NAME;
 import static com.android.internal.accessibility.common.ShortcutConstants.USER_SHORTCUT_TYPES;
 import static com.android.internal.accessibility.common.ShortcutConstants.UserShortcutType;
@@ -72,9 +78,9 @@ import static com.android.internal.accessibility.util.AccessibilityUtils.isUserS
 import static com.android.internal.util.FunctionalUtils.ignoreRemoteException;
 import static com.android.internal.util.function.pooled.PooledLambda.obtainMessage;
 import static com.android.server.accessibility.AccessibilityUserState.doesShortcutTargetsStringContain;
+import static com.android.server.accessibility.Flags.enableConcurrentUiAutomation;
 import static com.android.server.pm.UserManagerService.enforceCurrentUserIfVisibleBackgroundEnabled;
 import static com.android.settingslib.RestrictedLockUtils.EnforcedAdmin;
-import static com.android.window.flags.Flags.scvhSurfaceControlLifetimeFix;
 
 import android.accessibilityservice.AccessibilityGestureEvent;
 import android.accessibilityservice.AccessibilityService;
@@ -84,6 +90,8 @@ import android.accessibilityservice.IAccessibilityServiceClient;
 import android.accessibilityservice.MagnificationConfig;
 import android.accessibilityservice.TouchInteractionController;
 import android.annotation.EnforcePermission;
+import android.annotation.Hide;
+import android.annotation.MainThread;
 import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.annotation.PermissionManuallyEnforced;
@@ -160,6 +168,7 @@ import android.util.Pair;
 import android.util.Slog;
 import android.util.SparseArray;
 import android.util.SparseBooleanArray;
+import android.util.SparseIntArray;
 import android.view.Display;
 import android.view.IWindow;
 import android.view.InputDevice;
@@ -220,7 +229,6 @@ import com.android.server.accessibility.magnification.MagnificationProcessor;
 import com.android.server.accessibility.magnification.MagnificationScaleProvider;
 import com.android.server.inputmethod.InputMethodManagerInternal;
 import com.android.server.pm.UserManagerInternal;
-import com.android.server.policy.WindowManagerPolicy;
 import com.android.server.statusbar.StatusBarManagerInternal;
 import com.android.server.utils.Slogf;
 import com.android.server.wm.ActivityTaskManagerInternal;
@@ -255,7 +263,7 @@ import java.util.stream.Collectors;
  * on the device. Events are dispatched to {@link AccessibilityService}s.
  */
 public class AccessibilityManagerService extends IAccessibilityManager.Stub
-        implements AbstractAccessibilityServiceConnection.SystemSupport,
+        implements AccessibilitySystemSupport,
         AccessibilityUserState.ServiceInfoChangeListener,
         AccessibilityWindowManager.AccessibilityEventSender,
         AccessibilitySecurityPolicy.AccessibilityUserManager,
@@ -264,6 +272,9 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
     private static final String LOG_TAG = AccessibilityManagerService.class.getSimpleName();
 
     private static final boolean DEBUG = AccessibilityLogUtil.isDebugEnabled(LOG_TAG);
+
+    private static final String COLOR_CORRECTION_RESTORED_BROADCAST_ACTION =
+            "com.android.settings.accessibility.ACTION_COLOR_CORRECTION_RESTORED";
 
     // TODO: This is arbitrary. When there is time implement this by watching
     //       when that accessibility services are bound.
@@ -367,8 +378,6 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
     // Lazily initialized - access through getSystemActionPerformer()
     private SystemActionPerformer mSystemActionPerformer;
 
-    private InteractionBridge mInteractionBridge;
-
     private AlertDialog mEnableTouchExplorationDialog;
 
     private final InputManager mInputManager;
@@ -399,7 +408,12 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
     @VisibleForTesting
     final SparseArray<AccessibilityUserState> mUserStates = new SparseArray<>();
 
-    private final UiAutomationManager mUiAutomationManager = new UiAutomationManager(mLock);
+    // Maps each user ID to its dedicated InteractionBridge instance to ensure isolated focus
+    // resolution and interaction handling in concurrent multi-user UiAutomation scenarios.
+    private final SparseArray<InteractionBridge> mInteractionBridges = new SparseArray<>();
+
+    private final UiAutomationManager mUiAutomationManager =
+            new UiAutomationManager(mLock, UserHandle.USER_ALL);
     private final ProxyManager mProxyManager;
     private final AccessibilityTraceManager mTraceManager;
     private final CaptioningManagerImpl mCaptioningManagerImpl;
@@ -430,6 +444,15 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
     @GuardedBy("mLock")
     @Nullable // only set when device supports visible background users
     private final SparseBooleanArray mVisibleBgUserIds;
+
+    /**
+     * Local cache mapping display IDs to their assigned user IDs.
+     * Caching avoids querying {@link UserManagerInternal#getUserAssignedToDisplay} while holding
+     * {@link #mLock}, which risks lock inversion with {@code UserVisibilityMediator#mLock}.
+     */
+    @NonNull
+    @GuardedBy("mLock")
+    private final SparseIntArray mDisplayToAssignedUser = new SparseIntArray(0);
 
     //TODO: Remove this hack
     private boolean mInitialized;
@@ -514,8 +537,8 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
         }
 
         @Override
-        public void performSystemAction(int actionId) {
-            mService.getSystemActionPerformer().performSystemAction(actionId);
+        public boolean performSystemAction(int actionId) {
+            return mService.getSystemActionPerformer().performSystemAction(actionId);
         }
 
         @Override
@@ -611,6 +634,7 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
         mSecurityPolicy = securityPolicy;
         mSystemActionPerformer = systemActionPerformer;
         mA11yWindowManager = a11yWindowManager;
+        mUmi = LocalServices.getService(UserManagerInternal.class);
         mA11yDisplayListener = new AccessibilityDisplayListener(displayManagerWrapper,
                 new MainHandler(Looper.getMainLooper()));
         mMagnificationController = magnificationController;
@@ -622,7 +646,6 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
             mHasInputFilter = true;
         }
         mFlashNotificationsController = new FlashNotificationsController(mContext);
-        mUmi = LocalServices.getService(UserManagerInternal.class);
         // TODO(b/255426725): not used on tests
         mVisibleBgUserIds = null;
         mInputManager = context.getSystemService(InputManager.class);
@@ -657,6 +680,7 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                 this, LocalServices.getService(PackageManagerInternal.class));
         mA11yWindowManager = new AccessibilityWindowManager(mLock, mMainHandler,
                 mWindowManagerService, this, mSecurityPolicy, this, mTraceManager);
+        mUmi = LocalServices.getService(UserManagerInternal.class);
         mA11yDisplayListener = new AccessibilityDisplayListener(
                 new AccessibilityDisplayListener.DisplayManagerWrapper(mContext), mMainHandler);
         mMagnificationController = new MagnificationController(
@@ -670,16 +694,18 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
         mMagnificationProcessor = new MagnificationProcessor(mMagnificationController);
         mCaptioningManagerImpl = new CaptioningManagerImpl(mContext);
         mProxyManager = new ProxyManager(mLock, mA11yWindowManager, mContext, mMainHandler,
-                mUiAutomationManager, this);
+                this);
         mFlashNotificationsController = new FlashNotificationsController(mContext);
-        mUmi = LocalServices.getService(UserManagerInternal.class);
         mInputManager = context.getSystemService(InputManager.class);
 
-        if (UserManager.isVisibleBackgroundUsersEnabled()) {
+        if (UserManager.isVisibleBackgroundFullUsersEnabled()) {
             mVisibleBgUserIds = new SparseBooleanArray();
-            mUmi.addUserVisibilityListener((u, v) -> onUserVisibilityChanged(u, v));
         } else {
             mVisibleBgUserIds = null;
+        }
+        if (UserManager.isVisibleBackgroundFullUsersEnabled()
+                || enableConcurrentUiAutomation()) {
+            mUmi.addUserVisibilityListener((u, v) -> onUserVisibilityChanged(u, v));
         }
         if (com.android.settingslib.flags.Flags.hearingDevicesInputRoutingControl()) {
             mHearingDeviceNotificationController = new HearingDevicePhoneCallNotificationController(
@@ -698,20 +724,20 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
         mAccessibilityContentObserver.register(mContext.getContentResolver());
 
         List<Integer> supportedGestures = new ArrayList<>();
-        if (enableColorInversionKeyGestures()) {
-            supportedGestures.add(KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_DISPLAY_COLOR_INVERSION);
-        }
+        supportedGestures.add(KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_DISPLAY_COLOR_INVERSION);
         if (enableSelectToSpeakKeyGestures()) {
             supportedGestures.add(KeyGestureEvent.KEY_GESTURE_TYPE_ACTIVATE_SELECT_TO_SPEAK);
         }
         supportedGestures.add(KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_MAGNIFICATION);
-        if (enableTalkbackKeyGestures()) {
-            supportedGestures.add(KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_SCREEN_READER);
-        }
+        supportedGestures.add(KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_SCREEN_READER);
         supportedGestures.add(KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_VOICE_ACCESS);
-        if (enableA11yTopRowShortcut()) {
-            supportedGestures.add(
-                    KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_TOP_ROW_ACCESSIBILITY_KEY);
+        supportedGestures.add(
+                KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_TOP_ROW_ACCESSIBILITY_KEY);
+        if (enableKeyboardA11yConfirmationDialogs()) {
+            supportedGestures.add(KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_BOUNCE_KEYS);
+            supportedGestures.add(KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_MOUSE_KEYS);
+            supportedGestures.add(KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_STICKY_KEYS);
+            supportedGestures.add(KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_SLOW_KEYS);
         }
         if (!supportedGestures.isEmpty()) {
             mInputManager.registerKeyGestureEventHandler(supportedGestures,
@@ -765,14 +791,52 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
     }
 
     @Override
+    @GuardedBy("mLock")
     public int getCurrentUserIdLocked() {
         return mCurrentUserId;
+    }
+
+    /**
+     * Gets the current user ID in a thread-safe manner.
+     */
+    public int getCurrentUserId() {
+        synchronized (mLock) {
+            return getCurrentUserIdLocked();
+        }
     }
 
     @GuardedBy("mLock")
     @Override
     public SparseBooleanArray getVisibleUserIdsLocked() {
         return mVisibleBgUserIds;
+    }
+
+    @GuardedBy("mLock")
+    @Override
+    public int getUserAssignedToDisplayLocked(int displayId) {
+        if (!enableConcurrentUiAutomation()) {
+            return mUmi.getUserAssignedToDisplay(displayId);
+        }
+        final int index = mDisplayToAssignedUser.indexOfKey(displayId);
+        if (index >= 0) {
+            return mDisplayToAssignedUser.valueAt(index);
+        }
+        // Because valid displays are populated into both mDisplaysList and mDisplayToAssignedUser
+        // atomically when initialized or added, any cache miss here indicates an invalid or
+        // untracked display. We safely return USER_NULL rather than querying mUmi under mLock,
+        // which would risk lock inversion with UserVisibilityMediator#mLock.
+        Slog.w(LOG_TAG, "No assigned user cached for display " + displayId
+                + "; returning USER_NULL");
+        return UserHandle.USER_NULL;
+    }
+
+    /**
+     * Gets the user assigned to the given display.
+     */
+    public int getUserAssignedToDisplay(int displayId) {
+        synchronized (mLock) {
+            return getUserAssignedToDisplayLocked(displayId);
+        }
     }
 
     @Override
@@ -787,6 +851,17 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
         }
         if (gestureType == KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_DISPLAY_COLOR_INVERSION) {
             return COLOR_INVERSION_COMPONENT_NAME.flattenToString();
+        }
+        if (enableKeyboardA11yConfirmationDialogs()) {
+            if (gestureType == KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_BOUNCE_KEYS) {
+                return BOUNCE_KEYS_COMPONENT_NAME.flattenToString();
+            } else if (gestureType == KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_MOUSE_KEYS) {
+                return MOUSE_KEYS_COMPONENT_NAME.flattenToString();
+            } else if (gestureType == KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_STICKY_KEYS) {
+                return STICKY_KEYS_COMPONENT_NAME.flattenToString();
+            } else if (gestureType == KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_SLOW_KEYS) {
+                return SLOW_KEYS_COMPONENT_NAME.flattenToString();
+            }
         }
 
         String feature = switch (gestureType) {
@@ -830,6 +905,16 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
             case KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_DISPLAY_COLOR_INVERSION:
                 targetName = getTargetNameFromKeyGestureType(gestureType);
                 break;
+            case KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_BOUNCE_KEYS:
+            case KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_MOUSE_KEYS:
+            case KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_STICKY_KEYS:
+            case KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_SLOW_KEYS:
+                if (enableKeyboardA11yConfirmationDialogs()) {
+                    targetName = getTargetNameFromKeyGestureType(gestureType);
+                    break;
+                } else {
+                    return;
+                }
             case KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_MAGNIFICATION:
                 targetName = ShortcutUtils.getTargetFromKeyGestureEvent(mContext, event);
                 break;
@@ -1021,15 +1106,23 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
 
         if (phase == SystemService.PHASE_BOOT_COMPLETED) {
             mDevicePolicyManager = mContext.getSystemService(DevicePolicyManager.class);
-            if (android.security.Flags.extendAapmToA11yServices()) {
-                mAdvancedProtectionManager =
-                        mContext.getSystemService(AdvancedProtectionManager.class);
-                if (mAdvancedProtectionManager != null) {
-                    mAdvancedProtectionManager.registerAdvancedProtectionFeatureCallback(
-                            new int[]{FEATURE_ID_RESTRICT_NON_TOOL_A11Y_SERVICES},
-                            new HandlerExecutor(BackgroundThread.getHandler()),
-                            this::handleAdvancedProtectionModeStateChanged);
+            boolean callbackRegistered = false;
+            mAdvancedProtectionManager =
+                    mContext.getSystemService(AdvancedProtectionManager.class);
+            if (mAdvancedProtectionManager != null) {
+                mAdvancedProtectionManager.registerAdvancedProtectionFeatureCallback(
+                        new int[]{FEATURE_ID_RESTRICT_NON_TOOL_A11Y_SERVICES},
+                        new HandlerExecutor(BackgroundThread.getHandler()),
+                        this::handleAdvancedProtectionModeStateChanged);
+                callbackRegistered = true;
+            }
+
+            if (!callbackRegistered) {
+                final int currentUserId;
+                synchronized (mLock) {
+                    currentUserId = mCurrentUserId;
                 }
+                scheduleUpdatePermittedServices(currentUserId);
             }
         }
 
@@ -1070,7 +1163,7 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
     public AccessibilityUserState getUserStateLocked(int userId) {
         AccessibilityUserState state = mUserStates.get(userId);
         if (state == null) {
-            state = new AccessibilityUserState(userId, mContext, this);
+            state = new AccessibilityUserState(userId, mContext, this, mLock);
             mUserStates.put(userId, state);
         }
         return state;
@@ -1286,11 +1379,14 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                         // navigation system is set to button navigation. We'll rely on the
                         // SettingsBackupAgent to restore the settings since we don't
                         // need to merge an empty gesture target.
+                        // Note: This means we would miss triggering the color correction
+                        // migration notification if the user only had the gesture shortcut enabled.
                         case Settings.Secure.ACCESSIBILITY_BUTTON_TARGETS,
                              Settings.Secure.ACCESSIBILITY_QS_TARGETS,
                              Settings.Secure.ACCESSIBILITY_SHORTCUT_TARGET_SERVICE ->
                                 restoreShortcutTargets(newValue,
-                                        ShortcutUtils.convertToType(which), userId);
+                                        ShortcutUtils.convertToType(which),
+                                        restoredFromSdk, userId);
                     }
                 }
             }
@@ -1345,15 +1441,17 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
     }
 
     private void scheduleUpdatePermittedServices(int userId) {
-        mMainHandler.post(() -> {
+        BackgroundThread.getHandler().post(() -> {
             final Set<String> permittedServices = getPermittedAccessibilityServices(userId);
-            synchronized (mLock) {
-                final AccessibilityUserState userState = getUserStateLocked(userId);
-                userState.setPermittedAccessibilityServicesLocked(permittedServices);
-                if (userId == mCurrentUserId) {
-                    onUserStateChangedLocked(userState);
+            mMainHandler.post(() -> {
+                synchronized (mLock) {
+                    final AccessibilityUserState userState = getUserStateLocked(userId);
+                    userState.setPermittedAccessibilityServicesLocked(permittedServices);
+                    if (userId == mCurrentUserId) {
+                        onUserStateChangedLocked(userState);
+                    }
                 }
-            }
+            });
         });
     }
 
@@ -1514,8 +1612,8 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
         } else {
             targetsFromSetting.remove(MAGNIFICATION_CONTROLLER_NAME);
         }
-        persistColonDelimitedSetToSettingLocked(Settings.Secure.ACCESSIBILITY_BUTTON_TARGETS,
-                userState.mUserId, targetsFromSetting, str -> str);
+        persistShortcutTargetToSettingLocked(SOFTWARE,
+                userState.mUserId, targetsFromSetting);
         readAccessibilityShortcutTargetsLocked(userState, SOFTWARE);
         onUserStateChangedLocked(userState);
     }
@@ -1552,7 +1650,7 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
             Client client = new Client(callback, Binder.getCallingUid(), userState, deviceId);
             final int state;
             if (isProxyedClient) {
-                state = mProxyManager.getStateLocked(deviceId);
+                state = mProxyManager.getStateLocked(deviceId, resolvedUserId);
             } else if (resolvedUserId == mCurrentUserId) {
                 state = getClientStateLocked(userState);
             } else {
@@ -1562,19 +1660,21 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                 state = 0;
             }
             final boolean global;
-            // If the client is from a process that runs across users such as
-            // the system UI or the system we add it to the global state that
-            // is shared across users.
-            if (mSecurityPolicy.isCallerInteractingAcrossUsers(userId)) {
+            // If the client is from a process that runs across users (such as the system UI)
+            // AND the client is requesting a global/current user target, we add it to the
+            // global client list. Explicit per-user requests (e.g. for a specific background
+            // user) are registered under that user's per-user client list, even if the caller
+            // has cross-user permissions (such as Shell).
+            final boolean isGlobalTarget = userId == UserHandle.USER_ALL
+                    || userId == UserHandle.USER_CURRENT
+                    || userId == UserHandle.USER_CURRENT_OR_SELF;
+            if (mSecurityPolicy.isCallerInteractingAcrossUsers(userId)
+                    && (!enableConcurrentUiAutomation() || isGlobalTarget)) {
                 global = true;
-                if (!isProxyedClient || Flags.trackProxyedClientsInA11yUserState()) {
-                    mGlobalClients.register(callback, client);
-                }
+                mGlobalClients.register(callback, client);
             } else {
                 global = false;
-                if (!isProxyedClient || Flags.trackProxyedClientsInA11yUserState()) {
-                    userState.mUserClients.register(callback, client);
-                }
+                userState.mUserClients.register(callback, client);
             }
             if (DEBUG) {
                 if (isProxyedClient) {
@@ -1628,12 +1728,18 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
             mTraceManager.logTrace(LOG_TAG + ".sendAccessibilityEvent", FLAGS_ACCESSIBILITY_MANAGER,
                     "event=" + event + ";userId=" + userId);
         }
+
+        if (android.view.accessibility.Flags.batchAccessibilityEvents()) {
+            sendAccessibilityEventsInternal(List.of(event), userId);
+            return;
+        }
+
+        // LINT.IfChange(sendAccessibilityEvent_legacy)
         boolean dispatchEvent = false;
         int resolvedUserId;
 
         synchronized (mLock) {
-            if (android.view.accessibility.Flags.embeddedUiUsesHostWindowId()
-                    && mA11yWindowManager.isEmbeddedHierarchyWindowsLocked(
+            if (mA11yWindowManager.isEmbeddedHierarchyWindowsLocked(
                             event.getRealWindowId())) {
                 int hostWindowId =
                         mA11yWindowManager.resolveParentWindowIdLocked(event.getRealWindowId());
@@ -1660,19 +1766,36 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                     event.getPackageName(), UserHandle.getCallingAppId(), resolvedUserId,
                     getCallingPid()));
 
-            // This method does nothing for a background user.
-            if (resolvedUserId == mCurrentUserId) {
-                if (mSecurityPolicy.canDispatchAccessibilityEventLocked(mCurrentUserId, event)) {
+            // Dispatch events for the foreground user, or for a background user if concurrent
+            // UiAutomation is enabled and active for that user.
+            boolean shouldDispatch = (resolvedUserId == mCurrentUserId);
+            if (!shouldDispatch && enableConcurrentUiAutomation()) {
+                shouldDispatch = getUiAutomationManagerLocked(resolvedUserId)
+                        .isUiAutomationRunningLocked();
+                if (shouldDispatch && DEBUG) {
+                    Slogf.d(LOG_TAG,
+                            "sendAccessibilityEvent: dispatching for background user %d"
+                                    + " with active UiAutomation",
+                            resolvedUserId);
+                }
+            }
+
+            if (shouldDispatch) {
+                final boolean canDispatch =
+                        mSecurityPolicy.canDispatchAccessibilityEventLocked(resolvedUserId, event);
+                if (canDispatch) {
                     mA11yWindowManager.updateActiveAndAccessibilityFocusedWindowLocked(
-                            mCurrentUserId, event.getRealWindowId(), event.getSourceNodeId(),
+                            resolvedUserId, event.getRealWindowId(), event.getSourceNodeId(),
                             event.getEventType(), event.getAction());
                     mSecurityPolicy.updateEventSourceLocked(event);
                     dispatchEvent = true;
                 }
-                if (mHasInputFilter && mInputFilter != null) {
-                    mMainHandler.sendMessage(obtainMessage(
-                            AccessibilityManagerService::sendAccessibilityEventToInputFilter,
-                            this, AccessibilityEvent.obtain(event)));
+                if (resolvedUserId == mCurrentUserId) {
+                    if (mHasInputFilter && mInputFilter != null) {
+                        mMainHandler.sendMessage(obtainMessage(
+                                AccessibilityManagerService::sendAccessibilityEventToInputFilter,
+                                this, AccessibilityEvent.obtain(event)));
+                    }
                 }
             }
         }
@@ -1707,29 +1830,205 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                 wm.computeWindowsForAccessibility(displayId);
                 // The App side sends a event to notify that the window visible or focused,
                 // but the window information in framework is not updated yet, so we postpone it.
-                if (postponeWindowStateEvent(event)) {
+                if (postponeWindowStateEvent(event, resolvedUserId)) {
                     return;
                 }
             }
 
             synchronized (mLock) {
-                dispatchAccessibilityEventLocked(event);
+                dispatchAccessibilityEventLocked(event, resolvedUserId);
             }
         }
 
         if (OWN_PROCESS_ID != Binder.getCallingPid()) {
             event.recycle();
         }
+        // LINT.ThenChange(AccessibilityManagerService.java:sendAccessibilityEvent_batching)
     }
 
-    private void dispatchAccessibilityEventLocked(AccessibilityEvent event) {
+    /**
+     * Sends a list of accessibility events.
+     *
+     * @param events The events to send.
+     * @param userId The user ID.
+     */
+    @RequiresNoPermission
+    public void sendAccessibilityEvents(
+            ParceledListSlice<AccessibilityEvent> events, int userId) {
+        if (events == null || events.getList() == null) {
+            return;
+        }
+        if (mTraceManager.isA11yTracingEnabledForTypes(FLAGS_ACCESSIBILITY_MANAGER)) {
+            mTraceManager.logTrace(
+                    LOG_TAG + ".sendAccessibilityEvents",
+                    FLAGS_ACCESSIBILITY_MANAGER,
+                    "eventsCount=" + events.getList().size() + ";userId=" + userId);
+        }
+        sendAccessibilityEventsInternal(events.getList(), userId);
+    }
+
+    /**
+     * Sends a list of accessibility events.
+     *
+     * To optimize performance and reduce lock contention in system_server, this method
+     * processes the events in a 3-phase pipeline (Lock -> Unlock -> Lock):
+     *
+     * 1. **Phase 1 (Locked):** Sequentially processes all events, performs security checks,
+     *    resolves user/package, and prepares the dispatch state under a single lock acquisition.
+     * 2. **Phase 2 (Unlocked):** Releases the lock to perform potentially slow Window Manager
+     *    computations (outside the lock to prevent deadlocks) and handles event postponement.
+     * 3. **Phase 3 (Locked):** Re-acquires the lock to safely dispatch all prepared events.
+     *
+     * @param events The events to send.
+     * @param userId The user ID.
+     */
+    // LINT.IfChange(sendAccessibilityEvent_batching)
+    private void sendAccessibilityEventsInternal(List<AccessibilityEvent> events, int userId) {
+        int size = events.size();
+        List<AccessibilityEvent> dispatchEvents = new ArrayList<>(size);
+
+        // Phase 1: Locked preparation (security checks and state updates)
+        ArraySet<Integer> displaysTrackingWindows;
+        final int resolvedUserId;
+        synchronized (mLock) {
+            // We treat calls from a profile as if made by its parent as profiles
+            // share the accessibility state of the parent. The call below
+            // performs the current profile parent resolution.
+            resolvedUserId = mSecurityPolicy.resolveCallingUserIdEnforcingPermissionsLocked(userId);
+
+            displaysTrackingWindows = mA11yWindowManager.getDisplaysTrackingWindowsLocked();
+
+            for (int i = 0; i < size; i++) {
+                AccessibilityEvent event = events.get(i);
+                if (event == null) {
+                    continue;
+                }
+
+                if (mA11yWindowManager.isEmbeddedHierarchyWindowsLocked(
+                                event.getRealWindowId())) {
+                    int hostWindowId =
+                            mA11yWindowManager.resolveParentWindowIdLocked(event.getRealWindowId());
+                    event.setEmbeddingHostWindowId(hostWindowId);
+                }
+
+                if (event.getRealWindowId()
+                        == AccessibilityWindowInfo.PICTURE_IN_PICTURE_ACTION_REPLACER_WINDOW_ID) {
+                    // The replacer window isn't shown to services. Move its events into the pip.
+                    AccessibilityWindowInfo pip =
+                            mA11yWindowManager.getPictureInPictureWindowLocked();
+                    if (pip != null) {
+                        int pipId = pip.getId();
+                        event.setWindowId(pipId);
+                    }
+                }
+
+                // Make sure the reported package is one the caller has access to.
+                event.setPackageName(mSecurityPolicy.resolveValidReportedPackageLocked(
+                        event.getPackageName(), UserHandle.getCallingAppId(), resolvedUserId,
+                        getCallingPid()));
+
+                boolean dispatchEvent = false;
+
+                // Dispatch events for the foreground user, or for a background user if concurrent
+                // UiAutomation is enabled and active for that user.
+                boolean shouldDispatch = (resolvedUserId == mCurrentUserId);
+                if (!shouldDispatch && enableConcurrentUiAutomation()) {
+                    shouldDispatch = getUiAutomationManagerLocked(resolvedUserId)
+                            .isUiAutomationRunningLocked();
+                    if (shouldDispatch && DEBUG) {
+                        Slogf.d(LOG_TAG,
+                                "sendAccessibilityEventsInternal: "
+                                        + "dispatching for background user %d"
+                                        + " with active UiAutomation",
+                                resolvedUserId);
+                    }
+                }
+
+                if (shouldDispatch) {
+                    if (mSecurityPolicy.canDispatchAccessibilityEventLocked(
+                            resolvedUserId, event)) {
+                        mA11yWindowManager.updateActiveAndAccessibilityFocusedWindowLocked(
+                                resolvedUserId, event.getRealWindowId(), event.getSourceNodeId(),
+                                event.getEventType(), event.getAction());
+                        mSecurityPolicy.updateEventSourceLocked(event);
+                        dispatchEvent = true;
+                    }
+                    if (resolvedUserId == mCurrentUserId) {
+                        if (mHasInputFilter && mInputFilter != null) {
+                            mMainHandler.sendMessage(obtainMessage(
+                                    AccessibilityManagerService
+                                            ::sendAccessibilityEventToInputFilter,
+                                    this, new AccessibilityEvent(event)));
+                        }
+                    }
+                }
+
+                if (dispatchEvent) {
+                    dispatchEvents.add(event);
+                }
+            }
+        }
+
+        // Phase 2: Unlocked processing (Window Manager calls)
+        final SparseIntArray windowIdToDisplayId = new SparseIntArray();
+        for (int i = 0; i < dispatchEvents.size(); i++) {
+            final AccessibilityEvent event = dispatchEvents.get(i);
+            int displayId = event.getDisplayId();
+            final int windowId = event.getRealWindowId();
+
+            if (windowId != AccessibilityWindowInfo.UNDEFINED_WINDOW_ID
+                    && displayId == INVALID_DISPLAY) {
+                int index = windowIdToDisplayId.indexOfKey(windowId);
+                if (index >= 0) {
+                    displayId = windowIdToDisplayId.valueAt(index);
+                } else {
+                    displayId = mA11yWindowManager.getDisplayIdByUserIdAndWindowId(
+                            resolvedUserId, windowId);
+                    windowIdToDisplayId.put(windowId, displayId);
+                }
+                event.setDisplayId(displayId);
+            }
+
+            if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                    && displayId != INVALID_DISPLAY
+                    && displaysTrackingWindows.contains(displayId)) {
+                if (mTraceManager.isA11yTracingEnabledForTypes(
+                        FLAGS_WINDOW_MANAGER_INTERNAL)) {
+                    mTraceManager.logTrace(
+                            "WindowManagerInternal.computeWindowsForAccessibility",
+                            FLAGS_WINDOW_MANAGER_INTERNAL,
+                            "display=" + displayId);
+                }
+                final WindowManagerInternal wm = LocalServices.getService(
+                        WindowManagerInternal.class);
+
+                wm.computeWindowsForAccessibility(displayId);
+
+                if (postponeWindowStateEvent(event, resolvedUserId)) {
+                    dispatchEvents.remove(i);
+                    i--;
+                }
+            }
+        }
+
+        // Phase 3: Locked dispatch
+        synchronized (mLock) {
+            for (int i = 0; i < dispatchEvents.size(); i++) {
+                dispatchAccessibilityEventLocked(dispatchEvents.get(i), resolvedUserId);
+            }
+        }
+    }
+    // LINT.ThenChange(AccessibilityManagerService.java:sendAccessibilityEvent_legacy)
+
+    @GuardedBy("mLock")
+    private void dispatchAccessibilityEventLocked(AccessibilityEvent event, @UserIdInt int userId) {
         if (mProxyManager.isProxyedDisplay(event.getDisplayId())) {
             mProxyManager.sendAccessibilityEventLocked(event);
         } else {
-            notifyAccessibilityServicesDelayedLocked(event, false);
-            notifyAccessibilityServicesDelayedLocked(event, true);
+            notifyAccessibilityServicesDelayedLocked(event, false, userId);
+            notifyAccessibilityServicesDelayedLocked(event, true, userId);
         }
-        mUiAutomationManager.sendAccessibilityEventLocked(event);
+        getUiAutomationManagerLocked(userId).sendAccessibilityEventLocked(event);
     }
 
     private void sendAccessibilityEventToInputFilter(AccessibilityEvent event) {
@@ -1853,7 +2152,8 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
 
             // The automation service can suppress other services.
             final AccessibilityUserState userState = getUserStateLocked(resolvedUserId);
-            if (mUiAutomationManager.suppressingAccessibilityServicesLocked()) {
+            if (getUiAutomationManagerLocked(resolvedUserId)
+                    .suppressingAccessibilityServicesLocked()) {
                 return Collections.emptyList();
             }
 
@@ -1963,7 +2263,11 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
             mTraceManager.logTrace(LOG_TAG + ".setPictureInPictureActionReplacingConnection",
                     FLAGS_ACCESSIBILITY_MANAGER, "connection=" + connection);
         }
-        mA11yWindowManager.setPictureInPictureActionReplacingConnection(connection);
+        final int userId;
+        synchronized (mLock) {
+            userId = mCurrentUserId;
+        }
+        mA11yWindowManager.setPictureInPictureActionReplacingConnection(userId, connection);
     }
 
     @Override
@@ -1982,12 +2286,18 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
         }
 
         synchronized (mLock) {
-            changeCurrentUserForTestAutomationIfNeededLocked(userId);
-            mUiAutomationManager.registerUiTestAutomationServiceLocked(owner, serviceClient,
+            if (!enableConcurrentUiAutomation()) {
+                changeCurrentUserForTestAutomationIfNeededLocked(userId);
+            }
+            getUiAutomationManagerLocked(userId)
+                    .registerUiTestAutomationServiceLocked(owner, serviceClient,
                     mContext, accessibilityServiceInfo, sIdCounter++, mMainHandler,
                     mSecurityPolicy, this, getTraceManager(), mWindowManagerService,
                     getSystemActionPerformer(), mA11yWindowManager, flags);
-            onUserStateChangedLocked(getCurrentUserStateLocked());
+            final AccessibilityUserState userState = enableConcurrentUiAutomation()
+                    ? getUserStateLocked(userId)
+                    : getCurrentUserStateLocked();
+            onUserStateChangedLocked(userState);
         }
     }
 
@@ -1999,11 +2309,32 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                     FLAGS_ACCESSIBILITY_MANAGER, "serviceClient=" + serviceClient);
         }
         synchronized (mLock) {
-            mUiAutomationManager.unregisterUiTestAutomationServiceLocked(serviceClient);
-            restoreCurrentUserAfterTestAutomationIfNeededLocked();
+            // Find the UiAutomationManager that owns the serviceClient. We cannot rely on
+            // getCallingUserId() because a privileged caller (e.g., Shell) might be
+            // unregistering a service that was registered for another user.
+            UiAutomationManager uiAutomationManager = null;
+            int targetUserId = UserHandle.USER_NULL;
+            for (int i = 0; i < mUserStates.size(); i++) {
+                AccessibilityUserState userState = mUserStates.valueAt(i);
+                if (userState.mUiAutomationManager.ownsServiceClient(serviceClient)) {
+                    uiAutomationManager = userState.mUiAutomationManager;
+                    targetUserId = userState.mUserId;
+                    break;
+                }
+            }
+            if (uiAutomationManager == null) {
+                targetUserId = UserHandle.getCallingUserId();
+                uiAutomationManager = getUiAutomationManagerLocked(targetUserId);
+            }
+            uiAutomationManager.unregisterUiTestAutomationServiceLocked(serviceClient);
+
+            if (!enableConcurrentUiAutomation()) {
+                restoreCurrentUserAfterTestAutomationIfNeededLocked();
+            }
         }
     }
 
+    // TODO(b/433826890): remove the workaround
     // TODO(b/255426725): temporary workaround to support visible background users for UiAutomation
     @GuardedBy("mLock")
     private void changeCurrentUserForTestAutomationIfNeededLocked(@UserIdInt int userId) {
@@ -2030,6 +2361,7 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
         switchUser(userId);
     }
 
+    // TODO(b/433826890): remove the workaround
     // TODO(b/255426725): temporary workaround to support visible background users for UiAutomation
     @GuardedBy("mLock")
     private void restoreCurrentUserAfterTestAutomationIfNeededLocked() {
@@ -2070,7 +2402,7 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                 return null;
             }
             final AccessibilityWindowInfo accessibilityWindowInfo = mA11yWindowManager
-                    .findA11yWindowInfoByIdLocked(windowId);
+                    .findA11yWindowInfoByIdLocked(resolvedUserId, windowId);
             if (accessibilityWindowInfo == null) {
                 return null;
             }
@@ -2280,6 +2612,31 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                         });
     }
 
+    @Override
+    @EnforcePermission(android.Manifest.permission.STATUS_BAR_SERVICE)
+    public void setMagnificationGestureExclusionBounds(@NonNull IBinder token, int displayId,
+            @Nullable Rect bounds,
+            @AccessibilityManager.MagnificationGestureExclusionType int type) {
+        // Implement token-based multi-client region merging in a follow-up CL.
+        // For now, we only pass the bounds to the controller, replacing any existing ones.
+        setMagnificationGestureExclusionBounds_enforcePermission();
+        if (!Flags.enableMagnificationSkipTripleTapOnKeyguard()) {
+            return;
+        }
+
+        if (type == AccessibilityManager.MAGNIFICATION_GESTURE_EXCLUSION_TYPE_UNKNOWN) {
+            throw new IllegalArgumentException("Unsupported exclusion type: " + type);
+        }
+
+        synchronized (mLock) {
+            if (getMagnificationController() != null) {
+                getMagnificationController().setMagnificationGestureExclusionBounds(
+                        displayId, type, bounds);
+            }
+        }
+    }
+
+
     /**
      * Called when a gesture is detected on a display by the framework.
      *
@@ -2440,8 +2797,13 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
      * @return Whether accessibility a click point was found and set.
      */
     // TODO: (multi-display) Make sure this works for multiple displays.
-    public boolean getAccessibilityFocusClickPointInScreen(Point outPoint) {
-        return getInteractionBridge().getAccessibilityFocusClickPointInScreenNotLocked(outPoint);
+    public boolean getAccessibilityFocusClickPointInScreen(Point outPoint, @UserIdInt int userId) {
+        final int targetUserId = enableConcurrentUiAutomation() ? userId : getCurrentUserId();
+        if (targetUserId == UserHandle.USER_NULL) {
+            return false;
+        }
+        return getInteractionBridge(targetUserId)
+                .getAccessibilityFocusClickPointInScreenNotLocked(outPoint);
     }
 
     /**
@@ -2450,20 +2812,31 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
      * focus does not expose the specified action, or if the action fails.
      *
      * @param action The action to perform.
-     *
+     * @param userId The user id.
      * @return {@code true} if the action was performed. {@code false} if it was not.
      */
     public boolean performActionOnAccessibilityFocusedItem(
-            AccessibilityNodeInfo.AccessibilityAction action) {
-        return getInteractionBridge().performActionOnAccessibilityFocusedItemNotLocked(action);
+            AccessibilityNodeInfo.AccessibilityAction action, @UserIdInt int userId) {
+        final int targetUserId = enableConcurrentUiAutomation() ? userId : getCurrentUserId();
+        if (targetUserId == UserHandle.USER_NULL) {
+            return false;
+        }
+        return getInteractionBridge(targetUserId)
+                .performActionOnAccessibilityFocusedItemNotLocked(action);
     }
 
     /**
-     * Returns true if accessibility focus is confined to the active window.
+     * Returns true if accessibility focus is confined to the active window for a specific user.
+     * @param userId The user id.
+     * @return {@code true} if focus is confined to active window.
      */
-    public boolean accessibilityFocusOnlyInActiveWindow() {
+    public boolean accessibilityFocusOnlyInActiveWindow(@UserIdInt int userId) {
+        final int targetUserId = enableConcurrentUiAutomation() ? userId : getCurrentUserId();
+        if (targetUserId == UserHandle.USER_NULL) {
+            return false;
+        }
         synchronized (mLock) {
-            return mA11yWindowManager.accessibilityFocusOnlyInActiveWindowLocked();
+            return mA11yWindowManager.accessibilityFocusOnlyInActiveWindowLocked(targetUserId);
         }
     }
 
@@ -2488,16 +2861,31 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
         return false;
     }
 
-    public int getActiveWindowId() {
-        return mA11yWindowManager.getActiveWindowId(mCurrentUserId);
+    /**
+     * Gets the active window ID for the given user.
+     */
+    public int getActiveWindowId(@UserIdInt int userId) {
+        final int targetUserId = enableConcurrentUiAutomation() ? userId : getCurrentUserId();
+        if (targetUserId == UserHandle.USER_NULL) {
+            return AccessibilityWindowInfo.UNDEFINED_WINDOW_ID;
+        }
+        return mA11yWindowManager.getActiveWindowId(targetUserId);
     }
 
-    public void onTouchInteractionStart() {
-        mA11yWindowManager.onTouchInteractionStart();
+    /**
+     * Triggers when touch interaction starts on a specific display.
+     * @param displayId The display id.
+     */
+    public void onTouchInteractionStart(int displayId) {
+        mA11yWindowManager.onTouchInteractionStart(displayId);
     }
 
-    public void onTouchInteractionEnd() {
-        mA11yWindowManager.onTouchInteractionEnd();
+    /**
+     * Triggers when touch interaction ends on a specific display.
+     * @param displayId The display id.
+     */
+    public void onTouchInteractionEnd(int displayId) {
+        mA11yWindowManager.onTouchInteractionEnd(displayId);
     }
 
     @VisibleForTesting
@@ -2529,6 +2917,9 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                 userId
         );
 
+        final List<IUserInitializationCompleteCallback> initializationCompleteCallbacks;
+        final int currentUserId;
+
         synchronized (mLock) {
             // Disconnect from services for the old user.
             AccessibilityUserState oldUserState = getCurrentUserStateLocked();
@@ -2545,6 +2936,9 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
             mCurrentUserId = userId;
             AccessibilityUserState userState = getCurrentUserStateLocked();
             userState.setPermittedAccessibilityServicesLocked(permittedServices);
+
+            cleanUpRequireShortcutServicesFromSettingsLocked(
+                    userState, parsedAccessibilityServiceInfos);
 
             readConfigurationForUserStateLocked(userState,
                     parsedAccessibilityServiceInfos, parsedAccessibilityShortcutInfos,
@@ -2569,15 +2963,17 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
             // As an initialization step, update the shortcuts for the current user.
             updateShortcutsForCurrentNavigationMode();
 
-            for (IUserInitializationCompleteCallback callback
-                    : mUserInitializationCompleteCallbacks) {
-                try {
-                    callback.onUserInitializationComplete(mCurrentUserId);
-                } catch (RemoteException re) {
-                    Slog.e(LOG_TAG,
-                            "Error while dispatching userInitializationComplete callback: ",
-                            re);
-                }
+            initializationCompleteCallbacks = new ArrayList<>(mUserInitializationCompleteCallbacks);
+            currentUserId = mCurrentUserId;
+        }
+
+        for (IUserInitializationCompleteCallback callback : initializationCompleteCallbacks) {
+            try {
+                callback.onUserInitializationComplete(currentUserId);
+            } catch (RemoteException re) {
+                Slog.e(LOG_TAG,
+                        "Error while dispatching userInitializationComplete callback: ",
+                        re);
             }
         }
     }
@@ -2593,8 +2989,13 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
     }
 
     private void removeUser(int userId) {
+        final InteractionBridge bridge;
         synchronized (mLock) {
             mUserStates.remove(userId);
+            bridge = mInteractionBridges.removeReturnOld(userId);
+        }
+        if (bridge != null) {
+            bridge.clear();
         }
         getMagnificationController().onUserRemoved(userId);
     }
@@ -2628,8 +3029,9 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
      */
     // Called only during settings restore; currently supports only the main user.
     // TODO: http://b/374830726
-    private void restoreShortcutTargets(
-            String newValue, @UserShortcutType int shortcutType, int userId) {
+    @SuppressWarnings("AndroidFrameworkCompatChange")
+    private void restoreShortcutTargets(String newValue,
+            @UserShortcutType int shortcutType, int restoredFromSdk, int userId) {
         assertNoTapShortcut(shortcutType);
 
         synchronized (mLock) {
@@ -2666,10 +3068,35 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
             }
 
             userState.updateShortcutTargetsLocked(mergedTargets, shortcutType);
-            persistColonDelimitedSetToSettingLocked(ShortcutUtils.convertToKey(shortcutType),
-                    userState.mUserId, mergedTargets, str -> str);
+            persistShortcutTargetToSettingLocked(shortcutType,
+                    userState.mUserId, mergedTargets);
             scheduleNotifyClientsOfServicesStateChangeLocked(userState);
             onUserStateChangedLocked(userState);
+        }
+
+        // If a user restores a color correction shortcut from an older SDK,
+        // trigger the migration broadcast to show the user-facing
+        // notification.
+        if (com.android.graphics.surfaceflinger.flags.Flags.improveColorCorrectionNonDesktop()
+                && restoredFromSdk < Build.VERSION_CODES.CINNAMON_BUN
+                && newValue != null
+                && newValue.contains(
+                        AccessibilityShortcutController.DALTONIZER_COMPONENT_NAME
+                                .flattenToString())) {
+            final boolean alreadyPrompted =
+                    Settings.Secure.getIntForUser(
+                                    mContext.getContentResolver(),
+                                    Settings.Secure.ACCESSIBILITY_COLOR_CORRECTION_PROMPT_STATUS,
+                                    Settings.Secure
+                                            .ACCESSIBILITY_COLOR_CORRECTION_PROMPT_STATUS_UNKNOWN,
+                                    userId)
+                            == Settings.Secure.ACCESSIBILITY_COLOR_CORRECTION_PROMPT_STATUS_SHOWN;
+            if (!alreadyPrompted) {
+                final Intent migrationIntent = new Intent(
+                        COLOR_CORRECTION_RESTORED_BROADCAST_ACTION)
+                        .setPackage(getSettingsAppPackage(mContext));
+                mContext.sendBroadcastAsUser(migrationIntent, UserHandle.of(userId));
+            }
         }
     }
 
@@ -2693,16 +3120,18 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
 
     private int getClientStateLocked(AccessibilityUserState userState) {
         return userState.getClientStateLocked(
-            mUiAutomationManager.canIntrospect(),
+            getUiAutomationManagerLocked(userState.mUserId).canIntrospect(),
             mTraceManager.getTraceStateForAccessibilityManagerClientState());
     }
 
-    private InteractionBridge getInteractionBridge() {
+    private InteractionBridge getInteractionBridge(@UserIdInt int userId) {
         synchronized (mLock) {
-            if (mInteractionBridge == null) {
-                mInteractionBridge = new InteractionBridge();
+            InteractionBridge bridge = mInteractionBridges.get(userId);
+            if (bridge == null) {
+                bridge = new InteractionBridge(userId);
+                mInteractionBridges.put(userId, bridge);
             }
-            return mInteractionBridge;
+            return bridge;
         }
     }
 
@@ -2786,8 +3215,22 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
             Set<String> softwareTargets = userState.getShortcutTargetsLocked(SOFTWARE);
             int buttonMode = ShortcutUtils.getButtonMode(mContext, userState.mUserId);
 
+            // Gesture button mode indicates a migrating user.
+            // Change the button mode to an appropriate mode,
+            // and migrate software targets if necessary.
+            if (allowA11yButtonOnLargeScreen() && buttonMode == ACCESSIBILITY_BUTTON_MODE_GESTURE) {
+                if (isInGesturalNavigation) {
+                    gestureTargets.addAll(softwareTargets);
+                    softwareTargets.clear();
+                    buttonMode = ACCESSIBILITY_BUTTON_MODE_FLOATING_MENU;
+                } else {
+                    buttonMode = ACCESSIBILITY_BUTTON_MODE_NAVIGATION_BAR;
+                }
+            }
+
             if (isInGesturalNavigation) {
-                if (buttonMode == ACCESSIBILITY_BUTTON_MODE_GESTURE) {
+                if (!allowA11yButtonOnLargeScreen()
+                        && buttonMode == ACCESSIBILITY_BUTTON_MODE_GESTURE) {
                     // GESTURE button mode indicates migrating from old version
                     // User was using gesture, so move all targets into gesture
                     gestureTargets.addAll(softwareTargets);
@@ -2845,7 +3288,8 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
      * shortcut is triggered but no service is assigned.
      */
     private void showAccessibilityTargetsSelection(int displayId, int shortcutType, int userId) {
-        if (shortcutType == TOP_ROW_KEY) {
+        if (android.view.accessibility.Flags.a11yButtonUsabilityImprovements()
+                || shortcutType == TOP_ROW_KEY) {
             // Top row keys usually interact with SystemUI directly via Broadcast
             launchShortcutChooserSystemUiDialog(displayId, shortcutType);
         } else {
@@ -3084,6 +3528,35 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
         return false;
     }
 
+    @GuardedBy("mLock")
+    private void cleanUpRequireShortcutServicesFromSettingsLocked(
+            AccessibilityUserState userState,
+            List<AccessibilityServiceInfo> parsedAccessibilityServiceInfos) {
+        if (!android.view.accessibility.Flags.newShortcutLifecycle()) {
+            return;
+        }
+        mTempComponentNameSet.clear();
+        readComponentNamesFromSettingLocked(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                userState.mUserId, mTempComponentNameSet);
+
+        boolean settingsMutated = false;
+        final int size = parsedAccessibilityServiceInfos.size();
+        for (int i = 0; i < size; i++) {
+            final AccessibilityServiceInfo info = parsedAccessibilityServiceInfos.get(i);
+            if ((info.flags & FLAG_REQUIRE_SHORTCUT) != 0) {
+                if (mTempComponentNameSet.remove(info.getComponentName())) {
+                    settingsMutated = true;
+                }
+            }
+        }
+
+        if (settingsMutated) {
+            persistComponentNamesToSettingLocked(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                    mTempComponentNameSet, userState.mUserId);
+        }
+        mTempComponentNameSet.clear();
+    }
+
     private boolean readTouchExplorationGrantedAccessibilityServicesLocked(
             AccessibilityUserState userState) {
         mTempComponentNameSet.clear();
@@ -3106,11 +3579,12 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
      *
      * @param event The event.
      * @param isDefault True to notify default listeners, not default services.
+     * @param userId The user ID.
      */
     private void notifyAccessibilityServicesDelayedLocked(AccessibilityEvent event,
-            boolean isDefault) {
+            boolean isDefault, @UserIdInt int userId) {
         try {
-            AccessibilityUserState state = getCurrentUserStateLocked();
+            AccessibilityUserState state = getUserStateLocked(userId);
             for (int i = 0, count = state.mBoundServices.size(); i < count; i++) {
                 AccessibilityServiceConnection service = state.mBoundServices.get(i);
 
@@ -3158,8 +3632,8 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
         }
 
         relevantEventTypes |= isClientInPackageAllowlist(
-                mUiAutomationManager.getServiceInfo(), client)
-                ? mUiAutomationManager.getRelevantEventTypes()
+                getUiAutomationManagerLocked(userState.mUserId).getServiceInfo(), client)
+                ? getUiAutomationManagerLocked(userState.mUserId).getRelevantEventTypes()
                 : 0;
         return relevantEventTypes;
     }
@@ -3332,6 +3806,13 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                 toString, /* defaultEmptyString= */ null);
     }
 
+    private void persistShortcutTargetToSettingLocked(@UserShortcutType int shortcutType,
+            int userId, Set<String> set) {
+        final String settingName = ShortcutUtils.convertToKey(shortcutType);
+        persistColonDelimitedSetToSettingLocked(settingName, userId, set,
+                str -> str, /* defaultEmptyString= */ "");
+    }
+
     private <T> void persistColonDelimitedSetToSettingLocked(String settingName, int userId,
             Set<T> set, Function<T, String> toString, String defaultEmptyString) {
         final StringBuilder builder = new StringBuilder();
@@ -3387,6 +3868,7 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
         }
     }
 
+    @GuardedBy("mLock")
     private void updateServicesLocked(AccessibilityUserState userState) {
         Map<ComponentName, AccessibilityServiceConnection> componentNameToServiceMap =
                 userState.mComponentNameToServiceMap;
@@ -3395,8 +3877,7 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
         // Store the list of installed services.
         mTempComponentNameSet.clear();
         for (AccessibilityServiceInfo installedService : userState.getInstalledServices()) {
-            ComponentName componentName = ComponentName.unflattenFromString(
-                    installedService.getId());
+            ComponentName componentName = installedService.getComponentName();
             mTempComponentNameSet.add(componentName);
 
             AccessibilityServiceConnection service = componentNameToServiceMap.get(componentName);
@@ -3413,7 +3894,8 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
             }
 
             if (userState.mEnabledServices.contains(componentName)
-                    && !mUiAutomationManager.suppressingAccessibilityServicesLocked()) {
+                    && !getUiAutomationManagerLocked(userState.mUserId)
+                            .suppressingAccessibilityServicesLocked()) {
                 // Skip the component since it may be crashed.
                 if (userState.getCrashedServicesLocked().contains(componentName)) {
                     continue;
@@ -3431,7 +3913,7 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                             installedService, sIdCounter++, mMainHandler, mLock, mSecurityPolicy,
                             this, getTraceManager(), mWindowManagerService,
                             getSystemActionPerformer(), mA11yWindowManager,
-                            mActivityTaskManagerService);
+                            mActivityTaskManagerService, userState.mUserId);
                 } else if (userState.mBoundServices.contains(service)) {
                     continue;
                 }
@@ -3473,13 +3955,11 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                 mTempIntArray.add(resolveInfo.serviceInfo.applicationInfo.uid);
             }
         }
-        // Calling out with lock held, but to lower-level services
-        final AudioManagerInternal audioManager =
-                LocalServices.getService(AudioManagerInternal.class);
-        if (audioManager != null) {
-            audioManager.setAccessibilityServiceUids(mTempIntArray);
-        }
-        mActivityTaskManagerService.setAccessibilityServiceUids(mTempIntArray);
+        final IntArray uids = mTempIntArray.clone();
+        mMainHandler.sendMessage(obtainMessage(
+                AccessibilityManagerService::sendAccessibilityServiceUids,
+                this,
+                uids));
 
         // If any services have been removed, remove them from the enabled list and the touch
         // exploration granted list.
@@ -3502,6 +3982,15 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
         updateAccessibilityEnabledSettingLocked(userState);
     }
 
+    private void sendAccessibilityServiceUids(IntArray uids) {
+        final AudioManagerInternal audioManager =
+                LocalServices.getService(AudioManagerInternal.class);
+        if (audioManager != null) {
+            audioManager.setAccessibilityServiceUids(uids);
+        }
+        mActivityTaskManagerService.setAccessibilityServiceUids(uids);
+    }
+
     void scheduleUpdateClientsIfNeededLocked(AccessibilityUserState userState) {
         scheduleUpdateClientsIfNeededLocked(userState, false);
     }
@@ -3521,7 +4010,10 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
     }
 
     private void sendStateToAllClients(int clientState, int userId) {
-        sendStateToClients(clientState, mGlobalClients);
+        if (!Flags.enableConcurrentUiAutomation()
+                || userId == getCurrentUserId()) {
+            sendStateToClients(clientState, mGlobalClients);
+        }
         sendStateToClients(clientState, userId);
     }
 
@@ -3586,21 +4078,23 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
     }
 
     private void updateInputFilter(AccessibilityUserState userState) {
-        if (mUiAutomationManager.suppressingAccessibilityServicesLocked()) return;
-
         boolean setInputFilter = false;
         AccessibilityInputFilter inputFilter = null;
         synchronized (mLock) {
+            if (getUiAutomationManagerLocked(userState.mUserId)
+                    .suppressingAccessibilityServicesLocked()) {
+                return;
+            }
             int flags = 0;
             if (userState.isMagnificationSingleFingerTripleTapEnabledLocked()) {
                 flags |= AccessibilityInputFilter
                         .FLAG_FEATURE_MAGNIFICATION_SINGLE_FINGER_TRIPLE_TAP;
             }
             if (userState.isShortcutMagnificationEnabledLocked()) {
-                flags |= AccessibilityInputFilter.FLAG_FEATURE_TRIGGERED_SCREEN_MAGNIFIER;
+                flags |= AccessibilityInputFilter.FLAG_FEATURE_TRIGGERED_SCREEN_MAGNIFICATION;
             }
             if (userHasMagnificationServicesLocked(userState)) {
-                flags |= AccessibilityInputFilter.FLAG_FEATURE_CONTROL_SCREEN_MAGNIFIER;
+                flags |= AccessibilityInputFilter.FLAG_FEATURE_CONTROL_SCREEN_MAGNIFICATION;
             }
             // Touch exploration without accessibility makes no sense.
             if (userState.isHandlingAccessibilityEventsLocked()
@@ -3639,6 +4133,10 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
             }
             if (userState.isMouseKeysEnabled()) {
                 flags |= AccessibilityInputFilter.FLAG_FEATURE_MOUSE_KEYS;
+            }
+            if (com.android.input.flags.Flags.enableGamepadMouse()
+                    && userState.isGamepadMouseEnabled()) {
+                flags |= AccessibilityInputFilter.FLAG_FEATURE_GAMEPAD_MOUSE;
             }
             if (flags != 0) {
                 if (!mHasInputFilter) {
@@ -3747,11 +4245,71 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
         if (DEBUG) {
             Slogf.d(LOG_TAG, "onUserVisibilityChanged(): %d => %b", userId, visible);
         }
+        // Post onto mMainHandler to serialize display-to-user cache updates with display lifecycle
+        // events (onDisplayAdded/onDisplayRemoved), which also run on mMainHandler.
+        mMainHandler.post(this::updateDisplayAssignedUsers);
         synchronized (mLock) {
-            if (visible) {
-                mVisibleBgUserIds.put(userId, visible);
-            } else {
-                mVisibleBgUserIds.delete(userId);
+            if (mVisibleBgUserIds != null) {
+                if (visible) {
+                    mVisibleBgUserIds.put(userId, visible);
+                } else {
+                    mVisibleBgUserIds.delete(userId);
+                }
+            }
+        }
+    }
+
+    @MainThread
+    private void updateDisplayAssignedUsers() {
+        final boolean isMainThread = Looper.getMainLooper().isCurrentThread();
+        final String errorMessage =
+                "updateDisplayAssignedUsers must be called from the main thread";
+        if (Build.IS_USERDEBUG || Build.IS_ENG) {
+            Preconditions.checkState(isMainThread, errorMessage);
+        } else if (!isMainThread) {
+            Slog.e(LOG_TAG, errorMessage);
+        }
+        updateDisplayAssignedUsers(getValidDisplayList());
+    }
+
+    /**
+     * Updates the cached display-to-user mappings for the given list of displays.
+     *
+     * @param displays The list of displays to update the mappings for.
+     */
+    private void updateDisplayAssignedUsers(@Nullable List<Display> displays) {
+        updateDisplayAssignedUsers(displays, /* clear= */ false);
+    }
+
+    /**
+     * Updates the cached display-to-user mappings for the given list of displays.
+     *
+     * @param displays The list of displays to update the mappings for.
+     * @param clear If {@code true}, clears the existing cached mappings before adding the new ones.
+     *              This is useful for full initialization or refresh. If {@code false}, only
+     *              updates or adds the mappings for the provided list of displays.
+     */
+    private void updateDisplayAssignedUsers(@Nullable List<Display> displays, boolean clear) {
+        if (!enableConcurrentUiAutomation() || displays == null) {
+            return;
+        }
+        final SparseIntArray displayToUser = new SparseIntArray(displays.size());
+        for (int i = 0; i < displays.size(); i++) {
+            final Display display = displays.get(i);
+            if (display != null) {
+                if (mA11yDisplayListener != null && !mA11yDisplayListener.isValidDisplay(display)) {
+                    continue;
+                }
+                final int displayId = display.getDisplayId();
+                displayToUser.put(displayId, mUmi.getUserAssignedToDisplay(displayId));
+            }
+        }
+        synchronized (mLock) {
+            if (clear) {
+                mDisplayToAssignedUser.clear();
+            }
+            for (int i = 0; i < displayToUser.size(); i++) {
+                mDisplayToAssignedUser.put(displayToUser.keyAt(i), displayToUser.valueAt(i));
             }
         }
     }
@@ -3772,6 +4330,7 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
      * @param userState the new user state
      * @param forceUpdate whether to force an update of the app Clients.
      */
+    @GuardedBy("mLock")
     private void onUserStateChangedLocked(AccessibilityUserState userState, boolean forceUpdate) {
         Slog.v(LOG_TAG, TextUtils.formatSimple(
                 "onUserStateChangedLocked for userId: %d, forceUpdate: %s",
@@ -3795,12 +4354,8 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
         updateAccessibilityShortcutTargetsLocked(userState, GESTURE);
         updateAccessibilityShortcutTargetsLocked(userState, QUICK_SETTINGS);
         updateAccessibilityShortcutTargetsLocked(userState, KEY_GESTURE);
-        if (enableA11yTopRowShortcut()) {
-            updateAccessibilityShortcutTargetsLocked(userState, TOP_ROW_KEY);
-        }
-        if (android.view.accessibility.Flags.quickAccessShortcutType()) {
-            updateAccessibilityShortcutTargetsLocked(userState, QUICK_ACCESS);
-        }
+        updateAccessibilityShortcutTargetsLocked(userState, TOP_ROW_KEY);
+        updateAccessibilityShortcutTargetsLocked(userState, QUICK_ACCESS);
         // Update the capabilities before the mode because we will check the current mode is
         // invalid or not..
         updateMagnificationCapabilitiesSettingsChangeLocked(userState);
@@ -3825,7 +4380,8 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
         // binding we do an update pass after each bind event, so we run this
         // code and register the callback if needed.
 
-        boolean observingWindows = mUiAutomationManager.canRetrieveInteractiveWindowsLocked()
+        boolean observingWindows = getUiAutomationManagerLocked(userState.mUserId)
+                .canRetrieveInteractiveWindowsLocked()
                 || mProxyManager.canRetrieveInteractiveWindowsLocked();
         List<AccessibilityServiceConnection> boundServices = userState.mBoundServices;
         final int boundServiceCount = boundServices.size();
@@ -3841,15 +4397,19 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
         // Gets all valid displays and start tracking windows of each display if there is at least
         // one bound service that can retrieve window content.
         final ArrayList<Display> displays = getValidDisplayList();
+        final int targetUserId = enableConcurrentUiAutomation()
+                ? userState.mUserId : mCurrentUserId;
+        final boolean isVisibleBackgroundUsersEnabled =
+                UserManager.isVisibleBackgroundFullUsersEnabled();
         for (int i = 0; i < displays.size(); i++) {
             final Display display = displays.get(i);
             if (display != null) {
                 // When supporting visible background users, only track windows on the display
-                // assigned to the current user. The proxy displays are registered only to the
-                // current user.
-                if (UserManager.isVisibleBackgroundUsersEnabled()
+                // assigned to the target user. Proxied displays (Virtual Displays) are exempt
+                // from this check as they bypass standard UMI visibility rules.
+                if (isVisibleBackgroundUsersEnabled
                         && !mProxyManager.isProxyedDisplay(display.getDisplayId())
-                        && !mUmi.isUserVisible(mCurrentUserId, display.getDisplayId())) {
+                        && !mUmi.isUserVisible(targetUserId, display.getDisplayId())) {
                     continue;
                 }
                 if (observingWindows) {
@@ -3941,14 +4501,17 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
         somethingChanged |= readMagnificationFollowTypingLocked(userState);
         somethingChanged |= readMagnificationFollowKeyboardLocked(userState);
         somethingChanged |= readAlwaysOnMagnificationLocked(userState);
+        somethingChanged |= readMagnificationPanelButtonEnabledLocked(userState);
         somethingChanged |= readMouseKeysEnabledLocked(userState);
         somethingChanged |= readRepeatKeysSettingsLocked(userState);
         return somethingChanged;
     }
 
+    @GuardedBy("mLock")
     private void updateAccessibilityEnabledSettingLocked(AccessibilityUserState userState) {
-        final boolean isA11yEnabled = mUiAutomationManager.canIntrospect()
-                || userState.isHandlingAccessibilityEventsLocked();
+        final boolean isA11yEnabled =
+                getUiAutomationManagerLocked(userState.mUserId).canIntrospect()
+                        || userState.isHandlingAccessibilityEventsLocked();
         final long identity = Binder.clearCallingIdentity();
         try {
             Settings.Secure.putIntForUser(mContext.getContentResolver(),
@@ -4023,7 +4586,8 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
     }
 
     private void updateTouchExplorationLocked(AccessibilityUserState userState) {
-        boolean touchExplorationEnabled = mUiAutomationManager.isTouchExplorationEnabledLocked();
+        boolean touchExplorationEnabled = getUiAutomationManagerLocked(userState.mUserId)
+                .isTouchExplorationEnabledLocked();
         boolean serviceHandlesDoubleTapEnabled = false;
         boolean requestMultiFingerGestures = false;
         boolean requestTwoFingerPassthrough = false;
@@ -4074,13 +4638,6 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
      */
     private boolean readAccessibilityShortcutTargetsLocked(AccessibilityUserState userState,
             @UserShortcutType int shortcutType) {
-        if (!enableA11yTopRowShortcut() && shortcutType == TOP_ROW_KEY) {
-            return false;
-        }
-        if (!android.view.accessibility.Flags.quickAccessShortcutType()
-                && shortcutType == QUICK_ACCESS) {
-            return false;
-        }
         assertNoTapShortcut(shortcutType);
         final String settingValue = getRawShortcutSetting(userState.mUserId, shortcutType);
         final Set<String> targetsFromSetting = new ArraySet<>();
@@ -4175,12 +4732,13 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
         return false;
     }
 
+    @GuardedBy("mLock")
     private void updateMagnificationLocked(AccessibilityUserState userState) {
         if (userState.mUserId != mCurrentUserId) {
             return;
         }
 
-        if (mUiAutomationManager.suppressingAccessibilityServicesLocked()
+        if (getUiAutomationManagerLocked(userState.mUserId).suppressingAccessibilityServicesLocked()
                 && mMagnificationController.isFullScreenMagnificationControllerInitialized()) {
             getMagnificationController().getFullScreenMagnificationController().unregisterAll();
             return;
@@ -4215,10 +4773,6 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
     }
 
     private void updateMagnificationConnectionIfNeeded(AccessibilityUserState userState) {
-        if (!mMagnificationController.supportWindowMagnification()) {
-            return;
-        }
-
         // Magnification connection should not be requested for visible background users.
         // (b/332222893)
         if (mUmi.isVisibleBackgroundFullUser(userState.mUserId)) {
@@ -4324,10 +4878,8 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                 userState.getShortcutTargetsLocked(shortcutType);
         currentTargets.removeIf(
                 name -> !userState.isShortcutTargetInstalledLocked(name));
-        if (android.security.Flags.extendAapmToA11yServices()) {
-            currentTargets.removeIf(
-                    name -> !userState.isAccessibilityFeaturePermittedLocked(name));
-        }
+        currentTargets.removeIf(
+                name -> !userState.isAccessibilityFeaturePermittedLocked(name));
         if (shortcutType == QUICK_SETTINGS) {
             // Add the target if the a11y service is enabled and the tile exist in QS panel
             Set<ComponentName> enabledServices = userState.getEnabledServicesLocked();
@@ -4347,8 +4899,8 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
             return;
         }
         // If there was a change to the targets in userState, save the new targets to Settings.
-        persistColonDelimitedSetToSettingLocked(ShortcutUtils.convertToKey(shortcutType),
-                userState.mUserId, currentTargets, str -> str);
+        persistShortcutTargetToSettingLocked(shortcutType,
+                userState.mUserId, currentTargets);
         scheduleNotifyClientsOfServicesStateChangeLocked(userState);
 
         // Log new shortcut targets in VERBOSE
@@ -4366,8 +4918,8 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
             int type = pair.second;
             if (userState.updateShortcutTargetsLocked(targets, type)) {
                 somethingChanged = true;
-                persistColonDelimitedSetToSettingLocked(ShortcutUtils.convertToKey(type),
-                        userState.mUserId, targets, str -> str);
+                persistShortcutTargetToSettingLocked(type,
+                        userState.mUserId, targets);
             }
         }
         if (somethingChanged) {
@@ -4379,12 +4931,14 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
      * 1) Check if the service assigned to accessibility button target sdk version > Q.
      *    If it isn't, remove it from the list and associated setting.
      *    (It happens when an accessibility service package is downgraded.)
-     * 2) For a service targeting sdk version > Q and requesting a11y button, it should be in the
-     *    enabled list if's assigned to a11y button.
+     * 2) For a service targeting sdk version > Q and requesting a11y button (without
+     *    requiring a shortcut), it should be in the enabled list if it is assigned
+     *    to the accessibility button.
      *    (It happens when an accessibility service package is same graded, and updated requesting
      *     a11y button flag)
-     * 3) Check if an enabled service targeting sdk version > Q and requesting a11y button is
-     *    assigned to a shortcut. If it isn't, assigns it to the accessibility button.
+     * 3) Check if an enabled service targeting sdk version > Q and requesting a11y
+     *    button or requiring a shortcut is assigned to a shortcut. If it isn't,
+     *    assigns it to the default shortcut option for that feature.
      *    (It happens when an enabled accessibility service package is upgraded.)
      *
      * @param packageName The package name to check, or {@code null} to check all services.
@@ -4421,11 +4975,15 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
             }
             final boolean requestA11yButton = (serviceInfo.flags
                     & FLAG_REQUEST_ACCESSIBILITY_BUTTON) != 0;
-            if (requestA11yButton && !userState.mEnabledServices.contains(componentName)) {
-                // An a11y service targeting sdk version > Q and request A11y button and is assigned
-                // to a11y btn should be in the enabled list.
-                Slog.v(LOG_TAG, "Service requesting a11y button and be assigned to the button"
-                        + componentName + " should be enabled state");
+            final boolean requireShortcut = android.view.accessibility.Flags.newShortcutLifecycle()
+                    && (serviceInfo.flags & FLAG_REQUIRE_SHORTCUT) != 0;
+            if (requestA11yButton && !requireShortcut
+                    && !userState.mEnabledServices.contains(componentName)) {
+                // An a11y service targeting sdk version > Q and requesting a11y button (without
+                // requiring a shortcut) and assigned to a11y btn should be in the enabled list.
+                Slog.v(LOG_TAG, "Service requesting a11y button (without requiring a shortcut) "
+                        + "and be assigned to the button" + componentName
+                        + " should be enabled state");
                 return true;
             }
             return false;
@@ -4446,9 +5004,13 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                 return;
             }
             final boolean requestA11yButton = (serviceInfo.flags
-                    & AccessibilityServiceInfo.FLAG_REQUEST_ACCESSIBILITY_BUTTON) != 0;
-            if (!(serviceInfo.getResolveInfo().serviceInfo.applicationInfo
-                    .targetSdkVersion > Build.VERSION_CODES.Q && requestA11yButton)) {
+                    & FLAG_REQUEST_ACCESSIBILITY_BUTTON) != 0;
+            final boolean requireShortcut = android.view.accessibility.Flags.newShortcutLifecycle()
+                    && (serviceInfo.flags & FLAG_REQUIRE_SHORTCUT) != 0;
+            final int targetSdkVersion = serviceInfo.getResolveInfo()
+                    .serviceInfo.applicationInfo.targetSdkVersion;
+            final boolean supportsShortcutLifecycle = requestA11yButton || requireShortcut;
+            if (targetSdkVersion <= Build.VERSION_CODES.Q || !supportsShortcutLifecycle) {
                 return;
             }
             final String serviceName = componentName.flattenToString();
@@ -4458,11 +5020,10 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
             if (doesShortcutTargetsStringContain(shortcutTargets, serviceName)) {
                 return;
             }
-
-            // For enabled a11y services targeting sdk version > Q and requesting a11y button should
-            // be assigned to a shortcut.
-            Slog.v(LOG_TAG, "A enabled service requesting a11y button " + componentName
-                    + " should be assign to the button or shortcut.");
+            // For enabled a11y services targeting sdk version > Q and requesting a11y button or
+            // requiring a shortcut, they should be assigned to a shortcut if they aren't already.
+            Slog.v(LOG_TAG, "An enabled service requesting a11y button or requiring a shortcut "
+                    + componentName + " should be assigned to the button or shortcut.");
             boolean hasQsTile = !TextUtils.isEmpty(serviceInfo.getTileServiceName());
             boolean isAccessibilityTool = serviceInfo.isAccessibilityTool();
             if (hasQsTile && isAccessibilityTool) {
@@ -4482,13 +5043,13 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
 
         // Update setting key with new value.
         if (softwareShortcutChanged) {
-            persistColonDelimitedSetToSettingLocked(
-                    Settings.Secure.ACCESSIBILITY_BUTTON_TARGETS,
-                    userState.mUserId, buttonTargets, str -> str);
+            persistShortcutTargetToSettingLocked(
+                    SOFTWARE,
+                    userState.mUserId, buttonTargets);
         }
         if (qsShortcutChanged) {
-            persistColonDelimitedSetToSettingLocked(Settings.Secure.ACCESSIBILITY_QS_TARGETS,
-                    userState.mUserId, newQsShortcutTargets, str -> str);
+            persistShortcutTargetToSettingLocked(QUICK_SETTINGS,
+                    userState.mUserId, newQsShortcutTargets);
 
             mMainHandler.sendMessage(obtainMessage(
                     AccessibilityManagerService::updateA11yTileServicesInQuickSettingsPanel,
@@ -4498,55 +5059,29 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
     }
 
     /**
-     * Remove the shortcut target for the unbound service which is requesting accessibility button
-     * and targeting sdk > Q from the accessibility button and shortcut.
+     * Removes the shortcut target for an unbound service if it only requested the accessibility
+     * button (FRAB) without requiring a shortcut (FRS).
+     *
+     * <p>This cleanup is necessary when a FRAB-only service (targeting SDK > Q) disables
+     * itself (e.g., via {@link android.accessibilityservice.AccessibilityService#disableSelf()})
+     * to avoid stale shortcut targets. Shortcuts for services requiring a shortcut (FRS) are
+     * preserved to support their on-demand lifecycle.
      *
      * @param userState The accessibility user state.
      * @param service The unbound service.
      */
     private void removeShortcutTargetForUnboundServiceLocked(AccessibilityUserState userState,
             AccessibilityServiceConnection service) {
-        if (!service.mRequestAccessibilityButton
+        if (service.mRequireShortcut
+                || !service.mRequestAccessibilityButton
                 || service.getServiceInfo().getResolveInfo().serviceInfo.applicationInfo
                 .targetSdkVersion <= Build.VERSION_CODES.Q) {
             return;
         }
 
-        final List<Integer> shortcutTypes = new ArrayList<>(4);
-        shortcutTypes.add(HARDWARE);
-        shortcutTypes.add(SOFTWARE);
-        shortcutTypes.add(QUICK_SETTINGS);
-        shortcutTypes.add(GESTURE);
-        shortcutTypes.add(KEY_GESTURE);
-        shortcutTypes.add(TOP_ROW_KEY);
-        shortcutTypes.add(QUICK_ACCESS);
-
-        final ComponentName serviceName = service.getComponentName();
-        for (Integer shortcutType: shortcutTypes) {
-            String shortcutSettingName = ShortcutUtils.convertToKey(shortcutType);
-            if (userState.removeShortcutTargetLocked(shortcutType, serviceName)) {
-                final Set<String> currentTargets = userState.getShortcutTargetsLocked(shortcutType);
-                persistColonDelimitedSetToSettingLocked(
-                        shortcutSettingName, userState.mUserId, currentTargets,
-                        str -> str, /* defaultEmptyString= */ "");
-
-                if (shortcutType != QUICK_SETTINGS) {
-                    continue;
-                }
-
-                ComponentName tileService =
-                        userState.getA11yFeatureToTileService().getOrDefault(serviceName, null);
-
-                final StatusBarManagerInternal statusBarManagerInternal =
-                        LocalServices.getService(StatusBarManagerInternal.class);
-                // In case it's not initialized yet
-                if (statusBarManagerInternal == null || tileService == null) {
-                    continue;
-                }
-                mMainHandler.sendMessage(obtainMessage(StatusBarManagerInternal::removeQsTile,
-                        statusBarManagerInternal, tileService));
-            }
-        }
+        enableShortcutsForTargetsInternal(false, ALL,
+                Collections.singletonList(service.getComponentName().flattenToString()),
+                userState.mUserId);
     }
 
     private void updateRecommendedUiTimeoutLocked(AccessibilityUserState userState) {
@@ -4757,20 +5292,17 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
     /**
      * Perform accessibility service shortcut action.
      *
-     * 1) For {@link UserShortcutType#SOFTWARE} type and services targeting sdk
-     *    version <= Q: callbacks to accessibility service if service is bounded and requests
-     *    accessibility button.
-     * 2) For {@link UserShortcutType#HARDWARE} type and service targeting sdk
-     *    version <= Q: turns on / off the accessibility service.
-     * 3) For {@link UserShortcutType#HARDWARE} type and service targeting sdk
-     *    version > Q and request accessibility button: turn on the accessibility service if it's
-     *    not in the enabled state.
-     *    (It'll happen when a service is disabled and assigned to shortcut then upgraded.)
-     * 4) For services targeting sdk version > Q:
-     *    a) Turns on / off the accessibility service, if service does not request accessibility
-     *       button.
-     *    b) Callbacks to accessibility service if service is bounded and requests accessibility
-     *       button.
+     * 1) For services targeting SDK version <= Q:
+     *    a) Hardware shortcut: Toggles the service ON/OFF.
+     *    b) Software shortcut: Sends callback to service if bound and button requested.
+     *
+     * 2) For services targeting SDK version > Q:
+     *    a) Pure Toggle Model (Does not request Accessibility Button OR only requires shortcut):
+     *       Toggles the service ON/OFF.
+     *    b) Callback & Control Model (Requests Accessibility Button or has both flags):
+     *       - Turns ON the service if it is not enabled (For Hardware shortcut,
+     *         or if it has both flags).
+     *       - Sends callbacks to the service if it is bound and running.
      */
     private boolean performAccessibilityShortcutTargetService(int displayId,
             @UserShortcutType int shortcutType, ComponentName assignedTarget) {
@@ -4790,9 +5322,17 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                     .serviceInfo.applicationInfo.targetSdkVersion;
             final boolean requestA11yButton = (installedServiceInfo.flags
                     & FLAG_REQUEST_ACCESSIBILITY_BUTTON) != 0;
-            // Turns on / off the accessibility service
-            if ((targetSdk <= Build.VERSION_CODES.Q && shortcutType == HARDWARE)
-                    || (targetSdk > Build.VERSION_CODES.Q && !requestA11yButton)) {
+            final boolean requireShortcut = android.view.accessibility.Flags.newShortcutLifecycle()
+                    && (installedServiceInfo.flags & FLAG_REQUIRE_SHORTCUT) != 0;
+
+            final boolean isLegacyService = targetSdk <= Build.VERSION_CODES.Q;
+            final boolean isPureToggleService = !isLegacyService && !requestA11yButton;
+            final boolean isCallbackAndControlService = !isLegacyService && requestA11yButton;
+
+            // Toggle the service ON/OFF (Toggle Model)
+            final boolean shouldToggleService = (isLegacyService && shortcutType == HARDWARE)
+                    || isPureToggleService;
+            if (shouldToggleService) {
                 if (serviceConnection == null) {
                     logAccessibilityShortcutActivated(mContext, assignedTarget, shortcutType,
                             /* serviceEnabled= */ true);
@@ -4805,14 +5345,19 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                 }
                 return true;
             }
-            if (shortcutType == HARDWARE && targetSdk > Build.VERSION_CODES.Q
-                    && requestA11yButton) {
+
+            // Enable the service if it is not already running (Callback Model)
+            final boolean shouldEnableService = isCallbackAndControlService
+                    && (shortcutType == HARDWARE || requireShortcut);
+            if (shouldEnableService) {
                 if (!userState.getEnabledServicesLocked().contains(assignedTarget)) {
                     enableAccessibilityServiceLocked(assignedTarget, mCurrentUserId);
                     return true;
                 }
             }
-            // Callbacks to a11y service if it's bounded and requests a11y button.
+            // Callbacks to a11y service if it's bound and requests a11y button.
+            // For services with new shortcut lifecycle, they also need to request the button
+            // to receive callbacks; otherwise they use the toggle model and don't reach here.
             if (serviceConnection == null
                     || !userState.mBoundServices.contains(serviceConnection)
                     || !serviceConnection.mRequestAccessibilityButton) {
@@ -4838,9 +5383,8 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
      * Turns on or off a shortcut type of the accessibility features. The {@code shortcutTypes} is a
      * flag that contains values defined in the
      * {@link ShortcutConstants.USER_SHORTCUT_TYPES}.
-     *
-     * @hide
      */
+    @Hide
     @Override
     @EnforcePermission(MANAGE_ACCESSIBILITY)
     public void enableShortcutsForTargets(
@@ -4848,6 +5392,12 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
             @NonNull List<String> shortcutTargets, @UserIdInt int userId) {
         enableShortcutsForTargets_enforcePermission();
 
+        enableShortcutsForTargetsInternal(enable, shortcutTypes, shortcutTargets, userId);
+    }
+
+    private void enableShortcutsForTargetsInternal(
+            boolean enable, @UserShortcutType int shortcutTypes,
+            @NonNull List<String> shortcutTargets, @UserIdInt int userId) {
         for (int shortcutType : USER_SHORTCUT_TYPES) {
             if ((shortcutTypes & shortcutType) == shortcutType) {
                 enableShortcutForTargets(enable, shortcutType, shortcutTargets, userId);
@@ -4863,14 +5413,6 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                         + ", shortcutTargets: " + shortcutTargets + ", userId: " + userId);
 
         if (shortcutType == UserShortcutType.KEY_GESTURE) {
-            if (!enableColorInversionKeyGestures() && shortcutTargets.contains(
-                    getTargetNameFromKeyGestureType(
-                            KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_DISPLAY_COLOR_INVERSION))) {
-                Slog.w(LOG_TAG,
-                        "KEY_GESTURE type color inversion shortcuts are "
-                                + "disabled by feature flag");
-                return;
-            }
             if (!enableSelectToSpeakKeyGestures() && shortcutTargets.contains(
                     getTargetNameFromKeyGestureType(
                             KeyGestureEvent.KEY_GESTURE_TYPE_ACTIVATE_SELECT_TO_SPEAK
@@ -4878,13 +5420,6 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                 Slog.w(LOG_TAG,
                         "KEY_GESTURE type select to speak shortcuts are disabled by feature "
                                 + "flag");
-                return;
-            }
-            if (!enableTalkbackKeyGestures()
-                    && shortcutTargets.contains(getTargetNameFromKeyGestureType(
-                            KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_SCREEN_READER))) {
-                Slog.w(LOG_TAG,
-                        "KEY_GESTURE type TalkBack shortcuts are disabled by feature flag");
                 return;
             }
         }
@@ -4939,12 +5474,10 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
             Slog.d(LOG_TAG, "writing new shortcut targets: target: " + validNewTargets
                     + ", shortcutType: " + shortcutType + ", userId: " + userId);
 
-            persistColonDelimitedSetToSettingLocked(
-                    shortcutTypeSettingKey,
+            persistShortcutTargetToSettingLocked(
+                    shortcutType,
                     userId,
-                    validNewTargets,
-                    str -> str,
-                    /* defaultEmptyString= */ ""
+                    validNewTargets
             );
 
             if (shortcutType == QUICK_SETTINGS) {
@@ -5227,12 +5760,12 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
      * Enables accessibility service specified by {@code componentName} for the {@code userId}.
      */
     private void enableAccessibilityServiceLocked(ComponentName componentName, int userId) {
-        mTempComponentNameSet.clear();
+        Set<ComponentName> enabledServices = new ArraySet<>();
         readComponentNamesFromSettingLocked(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-                userId, mTempComponentNameSet);
-        mTempComponentNameSet.add(componentName);
+                userId, enabledServices);
+        enabledServices.add(componentName);
         persistComponentNamesToSettingLocked(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-                mTempComponentNameSet, userId);
+                enabledServices, userId);
 
         AccessibilityUserState userState = getUserStateLocked(userId);
         if (userState.mEnabledServices.add(componentName)) {
@@ -5243,13 +5776,14 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
     /**
      * Disables accessibility service specified by {@code componentName} for the {@code userId}.
      */
-    private void disableAccessibilityServiceLocked(ComponentName componentName, int userId) {
-        mTempComponentNameSet.clear();
+    @VisibleForTesting
+    void disableAccessibilityServiceLocked(ComponentName componentName, int userId) {
+        Set<ComponentName> enabledServices = new ArraySet<>();
         readComponentNamesFromSettingLocked(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-                userId, mTempComponentNameSet);
-        mTempComponentNameSet.remove(componentName);
+                userId, enabledServices);
+        enabledServices.remove(componentName);
         persistComponentNamesToSettingLocked(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-                mTempComponentNameSet, userId);
+                enabledServices, userId);
 
         AccessibilityUserState userState = getUserStateLocked(userId);
         if (userState.mEnabledServices.remove(componentName)) {
@@ -5258,16 +5792,12 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
     }
 
     @Override
-    public void sendAccessibilityEventForCurrentUserLocked(AccessibilityEvent event) {
+    public void sendAccessibilityEventLocked(AccessibilityEvent event, @UserIdInt int userId) {
         if (event.getWindowChanges() == AccessibilityEvent.WINDOWS_CHANGE_ADDED) {
             // We need to ensure the window is available before sending pending
             // window_state_changed events.
             sendPendingWindowStateChangedEventsForAvailableWindowLocked(event.getRealWindowId());
         }
-        sendAccessibilityEventLocked(event, mCurrentUserId);
-    }
-
-    private void sendAccessibilityEventLocked(AccessibilityEvent event, int userId) {
         // Resync to avoid calling out with the lock held
         event.setEventTime(SystemClock.uptimeMillis());
         mMainHandler.sendMessage(obtainMessage(
@@ -5736,11 +6266,13 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                     String.valueOf(getMagnificationConnectionManager().isConnected()));
             pw.println();
             mMagnificationProcessor.dump(pw, getValidDisplayList());
+            mMagnificationController.dump(pw);
             final int userCount = mUserStates.size();
             for (int i = 0; i < userCount; i++) {
                 mUserStates.valueAt(i).dump(fd, pw, args);
             }
-            if (mUiAutomationManager.isUiAutomationRunningLocked()) {
+            if (mUiAutomationManager != null
+                    && mUiAutomationManager.isUiAutomationRunningLocked()) {
                 mUiAutomationManager.dumpUiAutomationService(fd, pw, args);
                 pw.println();
             }
@@ -5787,17 +6319,23 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
     }
 
     @Override
-    public void onClientChangeLocked(boolean serviceInfoChanged) {
-        onClientChangeLocked(serviceInfoChanged, false);
+    @GuardedBy("mLock")
+    public void onClientChangeLocked(boolean serviceInfoChanged, @UserIdInt int userId) {
+        int targetUserId = Flags.enableConcurrentUiAutomation()
+                ? userId : mCurrentUserId;
+        onClientChangeLocked(serviceInfoChanged, false, targetUserId);
     }
 
     /**
      * Called when the state of a service or proxy has changed
      * @param serviceInfoChanged if the service info has changed
      * @param forceUpdate whether to force an update of state for app clients
+     * @param userId the user id associated with the client change
      */
-    public void onClientChangeLocked(boolean serviceInfoChanged, boolean forceUpdate) {
-        AccessibilityUserState userState = getUserStateLocked(mCurrentUserId);
+    @GuardedBy("mLock")
+    private void onClientChangeLocked(boolean serviceInfoChanged, boolean forceUpdate,
+            @UserIdInt int userId) {
+        AccessibilityUserState userState = getUserStateLocked(userId);
         onUserStateChangedLocked(userState, forceUpdate);
         if (serviceInfoChanged) {
             scheduleNotifyClientsOfServicesStateChangeLocked(userState);
@@ -5815,12 +6353,15 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
      * associated with the default user id.
      */
     @Override
+    @GuardedBy("mLock")
     public void removeDeviceIdLocked(int deviceId) {
         resetClientsLocked(deviceId, getCurrentUserStateLocked().mUserClients);
         resetClientsLocked(deviceId, mGlobalClients);
         // Force an update of A11yManagers if the state was previously a proxy state and needs to be
         // returned to the default device state.
-        onClientChangeLocked(true, true);
+        // We hardcode mCurrentUserId here because proxy devices are currently only tracked and
+        // reset for the primary foreground user (getCurrentUserStateLocked()) and global clients.
+        onClientChangeLocked(true, true, mCurrentUserId);
     }
 
     private void resetClientsLocked(int deviceId,
@@ -5839,6 +6380,7 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
     }
 
     @Override
+    @GuardedBy("mLock")
     public void updateWindowsForAccessibilityCallbackLocked() {
         updateWindowsForAccessibilityCallbackLocked(getUserStateLocked(mCurrentUserId));
     }
@@ -5851,6 +6393,33 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
     @Override
     public RemoteCallbackList<IAccessibilityManagerClient> getCurrentUserClientsLocked() {
         return getCurrentUserState().mUserClients;
+    }
+
+    @GuardedBy("mLock")
+    private UiAutomationManager getUiAutomationManagerLocked(@UserIdInt int userId) {
+        if (enableConcurrentUiAutomation()) {
+            return getUserStateLocked(userId).getUiAutomationManager();
+        } else {
+            return mUiAutomationManager;
+        }
+    }
+
+    @Override
+    @GuardedBy("mLock")
+    public boolean canUiAutomationIntrospectLocked(@UserIdInt int userId) {
+        return getUiAutomationManagerLocked(userId).canIntrospect();
+    }
+
+    @Override
+    @GuardedBy("mLock")
+    public int getUiAutomationRelevantEventTypesLocked(@UserIdInt int userId) {
+        return getUiAutomationManagerLocked(userId).getRelevantEventTypes();
+    }
+
+    @Override
+    @GuardedBy("mLock")
+    public AccessibilityServiceInfo getUiAutomationServiceInfoLocked(@UserIdInt int userId) {
+        return getUiAutomationManagerLocked(userId).getServiceInfo();
     }
 
     @Override
@@ -5870,22 +6439,22 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
         private final int mConnectionId;
         private final AccessibilityInteractionClient mClient;
 
-        public InteractionBridge() {
+        InteractionBridge(@UserIdInt int userId) {
             final AccessibilityServiceInfo info = new AccessibilityServiceInfo();
             info.setCapabilities(AccessibilityServiceInfo.CAPABILITY_CAN_RETRIEVE_WINDOW_CONTENT);
             info.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
             info.flags |= AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
             info.setAccessibilityTool(true);
-            final AccessibilityUserState userState;
-            synchronized (mLock) {
-                userState = getCurrentUserStateLocked();
-            }
+            // This constructor is only called from getInteractionBridge(userId),
+            // which already holds mLock.
+            final AccessibilityUserState userState = getUserStateLocked(userId);
             AccessibilityServiceConnection service = new AccessibilityServiceConnection(
                     userState, mContext,
                     COMPONENT_NAME, info, sIdCounter++, mMainHandler, mLock, mSecurityPolicy,
                     AccessibilityManagerService.this,
                     AccessibilityManagerService.this.getTraceManager(), mWindowManagerService,
-                    getSystemActionPerformer(), mA11yWindowManager, mActivityTaskManagerService) {
+                    getSystemActionPerformer(), mA11yWindowManager,
+                    mActivityTaskManagerService, userState.mUserId) {
                 @Override
                 public boolean supportsFlagForNotImportantViews(AccessibilityServiceInfo info) {
                     return true;
@@ -5903,20 +6472,11 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
             mDefaultDisplay = displayManager.getDisplay(Display.DEFAULT_DISPLAY);
         }
 
-        /**
-         * Gets a point within the accessibility focused node where we can send down and up events
-         * to perform a click.
-         *
-         * @param outPoint The click point to populate.
-         * @return Whether accessibility a click point was found and set.
-         */
-        // TODO: (multi-display) Make sure this works for multiple displays.
-        boolean getAccessibilityFocusClickPointInScreen(Point outPoint) {
-            return getInteractionBridge()
-                    .getAccessibilityFocusClickPointInScreenNotLocked(outPoint);
+        void clear() {
+            mClient.removeConnection(mConnectionId);
         }
 
-    /**
+        /**
          * Perform an accessibility action on the view that currently has accessibility focus.
          * Has no effect if no item has accessibility focus, if the item with accessibility
          * focus does not expose the specified action, or if the action fails.
@@ -5965,7 +6525,8 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                 //Clip to the window bounds.
                 Rect windowBounds = mTempRect1;
                 AccessibilityWindowInfo window =
-                        mA11yWindowManager.findA11yWindowInfoByIdLocked(focus.getRealWindowId());
+                        mA11yWindowManager.findA11yWindowInfoByIdLocked(
+                                mCurrentUserId, focus.getRealWindowId());
                 if (window != null) {
                     window.getBoundsInScreen(windowBounds);
                 }
@@ -6011,7 +6572,13 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
      *
      * @return An array list containing all valid logical displays.
      */
+    @Override
     public ArrayList<Display> getValidDisplayList() {
+        if (mA11yDisplayListener == null) {
+            // mA11yDisplayListener can be null during AccessibilityManagerService constructor
+            // initialization before field assignment completes or if listener callbacks run early.
+            return new ArrayList<>();
+        }
         return mA11yDisplayListener.getValidDisplayList();
     }
 
@@ -6070,24 +6637,29 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
          */
         public ArrayList<Display> getValidDisplayList() {
             synchronized (mLock) {
-                return mDisplaysList;
+                // Return a copy to prevent concurrent modification exceptions during
+                // unsynchronized iterations outside mLock when displays are added/removed.
+                return new ArrayList<>(mDisplaysList);
             }
         }
 
         private void initializeDisplayList() {
             final Display[] displays = mDisplayManager.getDisplays();
-            synchronized (mLock) {
-                mDisplaysList.clear();
-                for (int i = 0; i < displays.length; i++) {
-                    // Exclude overlay virtual displays. The display list is for A11yInputFilter
-                    // to create event handler per display. The events should be handled by the
-                    // display which is overlaid by it.
-                    final Display display = displays[i];
-                    if (isValidDisplay(display)) {
-                        mDisplaysList.add(display);
-                    }
+            final ArrayList<Display> validDisplays = new ArrayList<>(displays.length);
+            for (int i = 0; i < displays.length; i++) {
+                final Display display = displays[i];
+                // Exclude overlay virtual displays. The display list is for A11yInputFilter
+                // to create event handler per display. The events should be handled by the
+                // display which is overlaid by it.
+                if (isValidDisplay(display)) {
+                    validDisplays.add(display);
                 }
             }
+            synchronized (mLock) {
+                mDisplaysList.clear();
+                mDisplaysList.addAll(validDisplays);
+            }
+            updateDisplayAssignedUsers(validDisplays, /* clear= */ true);
         }
 
         @Override
@@ -6095,7 +6667,7 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
             final boolean isMainThread = Looper.getMainLooper().isCurrentThread();
             final String errorMessage = "onDisplayAdded must be called from the main thread";
             if (Build.IS_USERDEBUG || Build.IS_ENG) {
-                Preconditions.checkArgument(isMainThread, errorMessage);
+                Preconditions.checkState(isMainThread, errorMessage);
             } else if (!isMainThread) {
                 Slog.e(LOG_TAG, errorMessage);
             }
@@ -6104,9 +6676,18 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                 return;
             }
 
+            // Querying mUmi outside mLock avoids lock inversion with UserManager locks.
+            // Note: Because onDisplayAdded and updateDisplayAssignedUsers (posted by
+            // onUserVisibilityChanged) both execute serialized on mMainHandler, this prevents
+            // late-writer TOCTOU races and ensures the cached mapping matches the final state.
+            final int assignedUser = enableConcurrentUiAutomation()
+                    ? mUmi.getUserAssignedToDisplay(displayId) : UserHandle.USER_NULL;
             final List<AccessibilityServiceConnection> services;
             synchronized (mLock) {
                 mDisplaysList.add(display);
+                if (enableConcurrentUiAutomation()) {
+                    mDisplayToAssignedUser.put(displayId, assignedUser);
+                }
                 mA11yOverlayLayers.put(
                         displayId, mWindowManagerService.getA11yOverlayLayer(displayId));
                 if (mInputFilter != null) {
@@ -6131,13 +6712,16 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
             final boolean isMainThread = Looper.getMainLooper().isCurrentThread();
             final String errorMessage = "onDisplayRemoved must be called from the main thread";
             if (Build.IS_USERDEBUG || Build.IS_ENG) {
-                Preconditions.checkArgument(isMainThread, errorMessage);
+                Preconditions.checkState(isMainThread, errorMessage);
             } else if (!isMainThread) {
                 Slog.e(LOG_TAG, errorMessage);
             }
             synchronized (mLock) {
                 if (!removeDisplayFromList(displayId)) {
                     return;
+                }
+                if (enableConcurrentUiAutomation()) {
+                    mDisplayToAssignedUser.delete(displayId);
                 }
                 mA11yOverlayLayers.remove(displayId);
                 if (mInputFilter != null) {
@@ -6243,6 +6827,7 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
         int mLastSentRelevantEventTypes;
         int mUid;
         int mDeviceId = DEVICE_ID_DEFAULT;
+        final int mUserId;
 
         private Client(IAccessibilityManagerClient callback, int clientUid,
                 AccessibilityUserState userState, int deviceId) {
@@ -6250,6 +6835,7 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
             mPackageNames = mPackageManager.getPackagesForUid(clientUid);
             mUid = clientUid;
             mDeviceId = deviceId;
+            mUserId = userState.mUserId;
             synchronized (mLock) {
                 if (mProxyManager.isProxyedDeviceId(deviceId)) {
                     mLastSentRelevantEventTypes =
@@ -6322,6 +6908,9 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
 
         private final Uri mMagnificationCapabilityUri = Settings.Secure.getUriFor(
                 Settings.Secure.ACCESSIBILITY_MAGNIFICATION_CAPABILITY);
+
+        private final Uri mMagnificationPanelButtonEnabledUri = Settings.Secure.getUriFor(
+                Settings.Secure.ACCESSIBILITY_MAGNIFICATION_PANEL_BUTTON_ENABLED);
 
         private final Uri mMagnificationCursorFollowingModeUri = Settings.Secure.getUriFor(
                 Settings.Secure.ACCESSIBILITY_MAGNIFICATION_CURSOR_FOLLOWING_MODE);
@@ -6396,6 +6985,8 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                     mMagnificationModeUri, false, this, UserHandle.USER_ALL);
             contentResolver.registerContentObserver(
                     mMagnificationCapabilityUri, false, this, UserHandle.USER_ALL);
+            contentResolver.registerContentObserver(
+                    mMagnificationPanelButtonEnabledUri, false, this, UserHandle.USER_ALL);
             contentResolver.registerContentObserver(
                     mMagnificationCursorFollowingModeUri, false, this, UserHandle.USER_ALL);
             contentResolver.registerContentObserver(
@@ -6501,6 +7092,8 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                     if (readMagnificationCapabilitiesLocked(userState)) {
                         updateMagnificationCapabilitiesSettingsChangeLocked(userState);
                     }
+                } else if (mMagnificationPanelButtonEnabledUri.equals(uri)) {
+                    readMagnificationPanelButtonEnabledLocked(userState);
                 } else if (mMagnificationCursorFollowingModeUri.equals(uri)) {
                     readMagnificationCursorFollowingMode(userState);
                 } else if (mMagnificationFollowTypingUri.equals(uri)) {
@@ -6559,9 +7152,15 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
         Slog.w(LOG_TAG, "displayId " + displayId + ", invalid magnification mode:"
                 + userState.getMagnificationModeLocked(displayId));
         final int capabilities = userState.getMagnificationCapabilitiesLocked();
-        userState.setMagnificationModeLocked(displayId, capabilities);
+        int fallbackMode = capabilities;
+        if (fallbackMode == Settings.Secure.ACCESSIBILITY_MAGNIFICATION_MODE_ALL
+                || (fallbackMode == Settings.Secure.ACCESSIBILITY_MAGNIFICATION_MODE_WINDOW
+                        && !mMagnificationController.isWindowMagnificationSupported())) {
+            fallbackMode = Settings.Secure.ACCESSIBILITY_MAGNIFICATION_MODE_FULLSCREEN;
+        }
+        userState.setMagnificationModeLocked(displayId, fallbackMode);
         if (displayId == Display.DEFAULT_DISPLAY) {
-            persistMagnificationModeSettingsLocked(capabilities);
+            persistMagnificationModeSettingsLocked(fallbackMode);
         }
         return true;
     }
@@ -6625,14 +7224,10 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
 
     /**
      * Gets the magnification cursor following mode.
-     *
-     * @return cursor following mode.
      */
     @AccessibilityMagnificationCursorFollowingMode
     public int getMagnificationCursorFollowingMode() {
-        synchronized (mLock) {
-            return getCurrentUserStateLocked().getMagnificationCursorFollowingMode();
-        }
+        return mMagnificationController.getMagnificationCursorFollowingMode();
     }
 
     boolean readMagnificationCursorFollowingMode(AccessibilityUserState userState) {
@@ -6643,10 +7238,11 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                 Settings.Secure.ACCESSIBILITY_MAGNIFICATION_CURSOR_FOLLOWING_MODE_CONTINUOUS,
                 userState.mUserId);
         @AccessibilityMagnificationCursorFollowingMode
-        final int userCursorFollowingMode = userState.getMagnificationCursorFollowingMode();
+        final int userCursorFollowingMode =
+                mMagnificationController.getMagnificationCursorFollowingMode();
 
         if (cursorFollowingMode != userCursorFollowingMode) {
-            userState.setMagnificationCursorFollowingMode(cursorFollowingMode);
+            mMagnificationController.setMagnificationCursorFollowingMode(cursorFollowingMode);
             if (mHasInputFilter && mInputFilter != null) {
                 mInputFilter.setCursorFollowingMode(cursorFollowingMode);
             }
@@ -6660,8 +7256,7 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                 mContext.getContentResolver(),
                 Settings.Secure.ACCESSIBILITY_MAGNIFICATION_FOLLOW_TYPING_ENABLED,
                 1, userState.mUserId) == 1;
-        if (followTypeEnabled != userState.isMagnificationFollowTypingEnabled()) {
-            userState.setMagnificationFollowTypingEnabled(followTypeEnabled);
+        if (followTypeEnabled != mMagnificationController.isMagnificationFollowTypingEnabled()) {
             mMagnificationController.setMagnificationFollowTypingEnabled(followTypeEnabled);
             return true;
         }
@@ -6669,19 +7264,64 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
     }
 
     boolean readMagnificationFollowKeyboardLocked(AccessibilityUserState userState) {
-        // Default to true if magnification viewport prioritization is enabled to prevent viewport
-        // jitter. False otherwise.
         final boolean followKeyboardEnabled = Settings.Secure.getIntForUser(
                 mContext.getContentResolver(),
                 Settings.Secure.ACCESSIBILITY_MAGNIFICATION_FOLLOW_KEYBOARD_ENABLED,
-                Flags.enableMagnificationViewportPrioritization() ? 1 : 0, userState.mUserId) == 1;
-        if (followKeyboardEnabled != userState.isMagnificationFollowKeyboardEnabled()) {
-            userState.setMagnificationFollowKeyboardEnabled(followKeyboardEnabled);
+                1, userState.mUserId) == 1;
+        if (followKeyboardEnabled
+                != mMagnificationController.isMagnificationFollowKeyboardEnabled()) {
             mMagnificationController.setMagnificationFollowKeyboardEnabled(followKeyboardEnabled);
             return true;
         }
         return false;
     }
+
+    boolean readMagnificationPanelButtonEnabledLocked(AccessibilityUserState userState) {
+        int settingValue = Settings.Secure.getIntForUser(
+                mContext.getContentResolver(),
+                Settings.Secure.ACCESSIBILITY_MAGNIFICATION_PANEL_BUTTON_ENABLED,
+                -1, userState.mUserId);
+
+        if (enableMagnificationNewSettingsPage() && (settingValue == -1)) {
+            settingValue = initMagnificationPanelButtonSettingLocked(userState);
+        }
+
+        final boolean panelButtonEnabled = (settingValue == 1);
+        if (panelButtonEnabled != mMagnificationController.isMagnificationPanelButtonEnabled()) {
+            mMagnificationController.setMagnificationPanelButtonEnabled(panelButtonEnabled);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Assigns initial value to ACCESSIBILITY_MAGNIFICATION_PANEL_BUTTON_ENABLED for
+     * any user who does not yet have this setting set.
+     */
+    private int initMagnificationPanelButtonSettingLocked(AccessibilityUserState userState) {
+        final int capabilities = userState.getMagnificationCapabilitiesLocked();
+        final int settingValue =
+                (capabilities == Settings.Secure.ACCESSIBILITY_MAGNIFICATION_MODE_FULLSCREEN)
+                        ? 0
+                        : 1;
+        final int targetCapability =
+                (capabilities == Settings.Secure.ACCESSIBILITY_MAGNIFICATION_MODE_ALL)
+                        ? userState.getMagnificationModeLocked(Display.DEFAULT_DISPLAY)
+                        : capabilities;
+
+        BackgroundThread.getHandler().post(() -> {
+            Settings.Secure.putIntForUser(mContext.getContentResolver(),
+                    Settings.Secure.ACCESSIBILITY_MAGNIFICATION_PANEL_BUTTON_ENABLED,
+                    settingValue, userState.mUserId);
+            if (targetCapability != capabilities) {
+                Settings.Secure.putIntForUser(mContext.getContentResolver(),
+                        Settings.Secure.ACCESSIBILITY_MAGNIFICATION_CAPABILITY,
+                        targetCapability, userState.mUserId);
+            }
+        });
+        return settingValue;
+    }
+
 
     /**
      * Called when always on magnification feature flag flips to check if the feature should be
@@ -6704,8 +7344,7 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                 MagnificationConstants.ALWAYS_ON_SETTINGS_PREFERENCE_DEFAULT_ENABLED,
                 userState.mUserId) == AccessibilityUtils.State.ON;
         final boolean isAlwaysOnEnabled = isAlwaysOnConfigSupported && isAlwaysOnSettingsEnabled;
-        if (isAlwaysOnEnabled != userState.isAlwaysOnMagnificationEnabled()) {
-            userState.setAlwaysOnMagnificationEnabled(isAlwaysOnEnabled);
+        if (isAlwaysOnEnabled != mMagnificationController.isAlwaysOnMagnificationEnabled()) {
             mMagnificationController.setAlwaysOnMagnificationEnabled(isAlwaysOnEnabled);
             return true;
         }
@@ -7060,19 +7699,25 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
     @RequiresNoPermission
     public void registerUserInitializationCompleteCallback(
             IUserInitializationCompleteCallback callback) {
+        boolean isInitialized = false;
+        int currentUserId = 0;
         synchronized (mLock) {
             mUserInitializationCompleteCallbacks.add(callback);
             if (isServiceInitializedLocked()) {
-                // If the user has been initialized before the caller register the callback,
-                // send the userInitializationComplete directly.
-                try {
-                    callback.onUserInitializationComplete(getCurrentUserIdLocked());
-                } catch (RemoteException e) {
-                    Slog.e(
-                            LOG_TAG,
-                            "Error while dispatching userInitializationComplete callback: ",
-                            e);
-                }
+                isInitialized = true;
+                currentUserId = getCurrentUserIdLocked();
+            }
+        }
+        if (isInitialized) {
+            // If the user has been initialized before the caller register the callback,
+            // send the userInitializationComplete directly.
+            try {
+                callback.onUserInitializationComplete(currentUserId);
+            } catch (RemoteException e) {
+                Slog.e(
+                        LOG_TAG,
+                        "Error while dispatching userInitializationComplete callback: ",
+                        e);
             }
         }
     }
@@ -7092,8 +7737,7 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
         injectInputEventToInputFilter_enforcePermission();
 
         if (waitForInputFilterInstalled()) {
-            mInputFilter.onInputEvent(event,
-                    WindowManagerPolicy.FLAG_PASS_TO_USER | WindowManagerPolicy.FLAG_INJECTED);
+            mInputFilter.onInputEvent(event, FLAG_PASS_TO_USER | FLAG_INJECTED);
         } else {
             Slog.w(LOG_TAG, "Cannot injectInputEventToInputFilter because the "
                     + "AccessibilityInputFilter is not installed.");
@@ -7104,10 +7748,13 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
 
         private final AccessibilityEvent mPendingEvent;
         private final int mWindowId;
+        private final int mUserId;
 
-        SendWindowStateChangedEventRunnable(@NonNull AccessibilityEvent event) {
+        SendWindowStateChangedEventRunnable(@NonNull AccessibilityEvent event,
+                @UserIdInt int userId, int windowId) {
             mPendingEvent = event;
-            mWindowId = event.getRealWindowId();
+            mWindowId = windowId;
+            mUserId = userId;
         }
 
         @Override
@@ -7118,9 +7765,11 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
             }
         }
 
+        @GuardedBy("mLock")
         private void sendPendingEventLocked() {
             mSendWindowStateChangedEventRunnables.remove(this);
-            dispatchAccessibilityEventLocked(mPendingEvent);
+            int userId = enableConcurrentUiAutomation() ? mUserId : mCurrentUserId;
+            dispatchAccessibilityEventLocked(mPendingEvent, userId);
         }
 
         private int getWindowId() {
@@ -7157,14 +7806,7 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                             parsedAccessibilityShortcutInfos,
                             userId
                     );
-            mManagerService.scheduleUpdatePermittedServices(userId);
             synchronized (mManagerService.getLock()) {
-                // Only the profile parent can install accessibility services.
-                // Therefore we ignore packages from linked profiles.
-                if (userId != mManagerService.getCurrentUserIdLocked()) {
-                    return;
-                }
-
                 // Only continue setting up the packages if the service has been initialized.
                 // See: b/340927041
                 if (!mManagerService.isServiceInitializedLocked()) {
@@ -7172,6 +7814,13 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                             "onSomePackagesChanged: service not initialized, skip the callback.");
                     return;
                 }
+
+                // Only the profile parent can install accessibility services.
+                // Therefore we ignore packages from linked profiles.
+                if (userId != mManagerService.getCurrentUserIdLocked()) {
+                    return;
+                }
+                mManagerService.scheduleUpdatePermittedServices(userId);
                 mManagerService.onSomePackagesChangedLocked(parsedAccessibilityServiceInfos,
                         parsedAccessibilityShortcutInfos, validA11yTileServices);
             }
@@ -7203,11 +7852,20 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                             parsedAccessibilityShortcutInfos,
                             userId
                     );
-            mManagerService.scheduleUpdatePermittedServices(userId);
             synchronized (mManagerService.getLock()) {
+                // Only continue setting up the packages if the service has been initialized.
+                // See: b/340927041
+                if (Flags.guardPackageMonitorBootCallbacks()
+                        && !mManagerService.isServiceInitializedLocked()) {
+                    Slog.w(LOG_TAG,
+                            "onPackageUpdateFinished: service not initialized, skip the callback.");
+                    return;
+                }
+
                 if (userId != mManagerService.getCurrentUserIdLocked()) {
                     return;
                 }
+                mManagerService.scheduleUpdatePermittedServices(userId);
                 final AccessibilityUserState userState = mManagerService.getUserStateLocked(userId);
                 final boolean reboundAService = userState.getBindingServicesLocked().removeIf(
                         component -> component != null
@@ -7244,13 +7902,22 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
             }
 
             final int userId = getChangingUserId();
-            mManagerService.scheduleUpdatePermittedServices(userId);
             synchronized (mManagerService.getLock()) {
+                // Only continue setting up the packages if the service has been initialized.
+                // See: b/340927041
+                if (Flags.guardPackageMonitorBootCallbacks()
+                        && !mManagerService.isServiceInitializedLocked()) {
+                    Slog.w(LOG_TAG,
+                            "onPackageRemoved: service not initialized, skip the callback.");
+                    return;
+                }
+
                 // Only the profile parent can install accessibility services.
                 // Therefore we ignore packages from linked profiles.
                 if (userId != mManagerService.getCurrentUserIdLocked()) {
                     return;
                 }
+                mManagerService.scheduleUpdatePermittedServices(userId);
                 mManagerService.onPackageRemovedLocked(packageName);
             }
         }
@@ -7280,6 +7947,15 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
             }
             synchronized (mManagerService.getLock()) {
                 final int userId = getChangingUserId();
+                // Only continue setting up the packages if the service has been initialized.
+                // See: b/340927041
+                if (Flags.guardPackageMonitorBootCallbacks()
+                        && !mManagerService.isServiceInitializedLocked()) {
+                    Slog.w(LOG_TAG,
+                            "onHandleForceStop: service not initialized, skip the callback.");
+                    return false;
+                }
+
                 // Only the profile parent can install accessibility services.
                 // Therefore we ignore packages from linked profiles.
                 if (userId != mManagerService.getCurrentUserIdLocked()) {
@@ -7326,9 +8002,11 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
      * {@link AccessibilityEvent#TYPE_WINDOW_STATE_CHANGED}
      * which doesn't have the corresponding window until the window is added or timeout.
      *
+     * @param event The event.
+     * @param userId The user ID.
      * @return {@code true} if the event is postponed.
      */
-    private boolean postponeWindowStateEvent(AccessibilityEvent event) {
+    private boolean postponeWindowStateEvent(AccessibilityEvent event, @UserIdInt int userId) {
         synchronized (mLock) {
             final int resolvedWindowId = mA11yWindowManager.resolveParentWindowIdLocked(
                     event.getRealWindowId());
@@ -7336,7 +8014,8 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
                 return false;
             }
             final SendWindowStateChangedEventRunnable pendingRunnable =
-                    new SendWindowStateChangedEventRunnable(new AccessibilityEvent(event));
+                    new SendWindowStateChangedEventRunnable(new AccessibilityEvent(event), userId,
+                            resolvedWindowId);
             mMainHandler.postDelayed(pendingRunnable,
                     POSTPONE_WINDOW_STATE_CHANGED_EVENT_TIMEOUT_MILLIS);
             mSendWindowStateChangedEventRunnables.add(pendingRunnable);
@@ -7412,9 +8091,7 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
             result = AccessibilityService.OVERLAY_RESULT_SUCCESS;
         }
 
-        if (scvhSurfaceControlLifetimeFix()) {
-            sc.release();
-        }
+        sc.release();
 
         if (callback != null) {
             // Send the result back to the service.
@@ -7454,6 +8131,13 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
         if ((shortcutType & TRIPLETAP) != 0) {
             throw new IllegalArgumentException("Tap shortcuts are not supported.");
         }
+    }
+
+    /**
+     * Returns true if AccessibilityInputFilter is installed and ready to receive injected events.
+     */
+    protected boolean canInjectInputEvents() {
+        return waitForInputFilterInstalled();
     }
 
     /**
@@ -7497,10 +8181,6 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
 
     Set<String> getPermittedAccessibilityServicePackages(
             @Nullable List<String> adminPermittedServices, int userId) {
-
-        if (!android.security.Flags.extendAapmToA11yServices()) {
-            return getPermittedServicesLegacy(adminPermittedServices, userId);
-        }
 
         // If an Enterprise Admin explicitly set an allowlist, Admin intent overrides AAPM.
         if (adminPermittedServices != null) {
@@ -7598,5 +8278,21 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
         }
 
         return finalAllowedPackageNames;
+    }
+
+    @VisibleForTesting
+    static String getSettingsAppPackage(Context context) {
+        String settingsAppPackage = null;
+        PackageManager packageManager = context.getPackageManager();
+        if (packageManager != null) {
+            List<ResolveInfo> results = packageManager.queryIntentActivities(
+                    new Intent(Settings.ACTION_SETTINGS),
+                    PackageManager.MATCH_SYSTEM_ONLY);
+            if (!results.isEmpty()) {
+                settingsAppPackage = results.getFirst().activityInfo.applicationInfo.packageName;
+            }
+        }
+        return !TextUtils.isEmpty(settingsAppPackage)
+                ? settingsAppPackage : "com.android.settings";
     }
 }

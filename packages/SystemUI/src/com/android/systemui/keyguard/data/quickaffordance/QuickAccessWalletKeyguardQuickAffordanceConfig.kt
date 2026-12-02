@@ -116,7 +116,7 @@ constructor(
 
             !isWalletAvailable() ->
                 KeyguardQuickAffordanceConfig.PickerScreenState.Disabled(
-                    explanation =
+                    enablementExplanation =
                         context.getString(
                             R.string.wallet_quick_affordance_unavailable_install_the_app
                         )
@@ -124,7 +124,7 @@ constructor(
 
             queryCards().isEmpty() ->
                 KeyguardQuickAffordanceConfig.PickerScreenState.Disabled(
-                    explanation =
+                    enablementExplanation =
                         context.getString(
                             R.string.wallet_quick_affordance_unavailable_configure_the_app
                         )

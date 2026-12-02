@@ -19,6 +19,7 @@ package com.android.systemui.statusbar.pipeline.battery.domain.interactor
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Background
 import com.android.systemui.statusbar.pipeline.battery.data.repository.BatteryRepository
+import com.android.systemui.statusbar.pipeline.battery.shared.BATTERY_FULL
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -130,7 +131,7 @@ class BatteryInteractor @Inject constructor(
         /** Level below which we consider to be critically low */
         private const val CRITICAL_LEVEL = 20
 
-        fun isBatteryFull(level: Int?) = level != null && level >= 100
+        fun isBatteryFull(level: Int?) = level != null && level >= BATTERY_FULL
     }
 }
 

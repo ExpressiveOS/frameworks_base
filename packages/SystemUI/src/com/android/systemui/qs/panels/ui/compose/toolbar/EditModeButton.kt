@@ -16,6 +16,8 @@
 
 package com.android.systemui.qs.panels.ui.compose.toolbar
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,9 +35,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -48,6 +52,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import android.view.HapticFeedbackConstants
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.booleanResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
@@ -60,13 +65,14 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupPositionProvider
 import com.android.compose.lifecycle.DisposableEffectWithLifecycle
-import com.android.systemui.common.ui.icons.Edit
+import com.android.systemui.Flags
+import com.android.systemui.common.ui.icons.Dashboard2Edit
 import com.android.systemui.compose.modifiers.sysuiResTag
 import com.android.systemui.qs.panels.ui.compose.toolbar.EditModeButtonDefaults.SpacingBetweenTooltipAndAnchor
 import com.android.systemui.qs.panels.ui.compose.toolbar.EditModeButtonDefaults.TooltipMaxWidth
 import com.android.systemui.qs.panels.ui.viewmodel.toolbar.EditModeButtonViewModel
-import com.android.systemui.qs.ui.compose.borderOnFocus
 import com.android.systemui.res.R
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -79,12 +85,36 @@ fun EditModeButton(
     if (!viewModel.isEditButtonVisible) {
         return
     }
-    CompositionLocalProvider(
-        value = LocalContentColor provides MaterialTheme.colorScheme.onSurface
-    ) {
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
         val tooltipState = rememberTooltipState(isPersistent = true)
         val showTooltip = isVisible && viewModel.showTooltip
-        LaunchedEffect(showTooltip) { if (showTooltip) tooltipState.show() }
+        val interactionSource = remember { MutableInteractionSource() }
+        val isHovered by interactionSource.collectIsHoveredAsState()
+
+        val hoverDismissEnabled =
+            booleanResource(R.bool.config_editModeTooltipDismissOnHoverExit) &&
+                Flags.qsEditModeTooltipHoverDismiss()
+
+        LaunchedEffect(showTooltip) {
+            if (showTooltip) {
+                // Postpone showing the tooltip popup window by 3 frames to allow the shade
+                // expansion transition to run smoothly and avoid main thread layout/draw jank.
+                repeat(3) { withFrameNanos {} }
+                launch { tooltipState.show() }
+                if (viewModel.autoDismissTooltip) {
+                    delay(EditModeButtonViewModel.TOOLTIP_DISMISS_DELAY_MS)
+                    viewModel.onTooltipDisposed()
+                }
+            } else {
+                tooltipState.dismiss()
+            }
+        }
+
+        LaunchedEffect(isHovered) {
+            if (hoverDismissEnabled && !isHovered && !showTooltip) {
+                tooltipState.dismiss()
+            }
+        }
 
         // Make sure to dismiss the tooltip if it's still visible when it shouldn't be due to always
         // composing QS.
@@ -154,16 +184,12 @@ fun EditModeButton(
                     view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                     viewModel.onButtonClick()
                 },
+                interactionSource = interactionSource,
                 shape = RoundedCornerShape(CornerSize(28.dp)),
-                modifier =
-                    Modifier.sysuiResTag("qs_edit_mode_button")
-                        .borderOnFocus(
-                            color = MaterialTheme.colorScheme.secondary,
-                            cornerSize = CornerSize(24.dp),
-                        ),
+                modifier = Modifier.sysuiResTag("qs_edit_mode_button"),
             ) {
                 Icon(
-                    imageVector = Edit,
+                    imageVector = Dashboard2Edit,
                     contentDescription =
                         stringResource(id = R.string.accessibility_quick_settings_edit),
                 )

@@ -20,13 +20,11 @@ import static android.view.InputDevice.SOURCE_MOUSE;
 import static android.view.InputDevice.SOURCE_TOUCHPAD;
 import static android.view.MotionEvent.TOOL_TYPE_FINGER;
 import static android.view.MotionEvent.TOOL_TYPE_MOUSE;
-import static android.view.WindowManager.LayoutParams.PRIVATE_FLAG_EXCLUDE_FROM_SCREEN_MAGNIFICATION;
 
-import static com.android.systemui.Flags.edgebackGestureHandlerGetRunningTasksBackground;
 import static com.android.systemui.classifier.Classifier.BACK_GESTURE;
 import static com.android.systemui.navigationbar.gestural.Utilities.isTrackpadThreeFingerSwipe;
 import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_TOUCHPAD_GESTURES_DISABLED;
-import static com.android.wm.shell.windowdecor.DragResizeWindowGeometry.isEdgeResizePermitted;
+import static com.android.wm.shell.windowdecor.dragresize.DragResizeWindowGeometry.isEdgeResizePermitted;
 
 import static com.android.internal.util.expressiveos.DeviceKeysConstants.Action;
 
@@ -122,10 +120,12 @@ import kotlinx.coroutines.Job;
 
 import java.io.PrintWriter;
 import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
@@ -196,6 +196,13 @@ public class EdgeBackGestureHandler implements TunerService.Tunable {
                 mPackageName = "_UNKNOWN";
             }
         }
+        @Override
+        public void onRecentTaskListFrozenChanged(boolean frozen) {
+            if (!frozen) {
+                mStartingQuickstepRotation = -1;
+                updateDisabledForQuickstep(mLastReportedConfig);
+            }
+        }
     };
 
     private DeviceConfig.OnPropertiesChangedListener mOnPropertiesChangedListener =
@@ -222,9 +229,7 @@ public class EdgeBackGestureHandler implements TunerService.Tunable {
     private Consumer<Boolean> mButtonForcedVisibleCallback;
 
     private final NavigationModeController mNavigationModeController;
-    private final BackPanelController.Factory mBackPanelControllerFactory;
     private final ViewConfiguration mViewConfiguration;
-    private final WindowManager mDefaultWindowManager;
     private final IWindowManager mWindowManagerService;
     private final InputManager mInputManager;
     private final Optional<Pip> mPipOptional;
@@ -495,9 +500,7 @@ public class EdgeBackGestureHandler implements TunerService.Tunable {
             @Background Handler bgHandler,
             UserTracker userTracker,
             NavigationModeController navigationModeController,
-            BackPanelController.Factory backPanelControllerFactory,
             ViewConfiguration viewConfiguration,
-            WindowManager windowManager,
             IWindowManager windowManagerService,
             InputManager inputManager,
             Optional<Pip> pipOptional,
@@ -520,9 +523,7 @@ public class EdgeBackGestureHandler implements TunerService.Tunable {
         mLauncherProxyService = launcherProxyService;
         mSysUiState = sysUiState;
         mNavigationModeController = navigationModeController;
-        mBackPanelControllerFactory = backPanelControllerFactory;
         mViewConfiguration = viewConfiguration;
-        mDefaultWindowManager = windowManager;
         mWindowManagerService = windowManagerService;
         mInputManager = inputManager;
         mPipOptional = pipOptional;
@@ -571,6 +572,15 @@ public class EdgeBackGestureHandler implements TunerService.Tunable {
                 Log.e(TAG, "Failed to add gesture blocking activities", e);
             }
         }
+
+        Arrays.stream(context.getResources().getStringArray(
+                        R.array.config_back_gesture_blocking_activities))
+                .map(ComponentName::unflattenFromString)
+                .filter(Objects::nonNull)
+                .forEach(component -> mGestureInteractor.addGestureBlockedMatcher(
+                        new TaskMatcher.TopActivityComponent(component),
+                        GestureInteractor.Scope.Local));
+
         mLongPressTimeout = Math.min(MAX_LONG_PRESS_TIMEOUT,
                 Flags.viewconfigurationApis()
                         ? ViewConfiguration.get(context).getLongPressTimeoutMillis()
@@ -663,11 +673,7 @@ public class EdgeBackGestureHandler implements TunerService.Tunable {
     }
 
     private void updateTopActivity() {
-        if (edgebackGestureHandlerGetRunningTasksBackground()) {
-            mBackgroundExecutor.execute(() -> updateTopActivityPackageName());
-        } else {
-            updateTopActivityPackageName();
-        }
+        mBackgroundExecutor.execute(() -> updateTopActivityPackageName());
     }
 
     /**
@@ -778,17 +784,10 @@ public class EdgeBackGestureHandler implements TunerService.Tunable {
     }
 
     private DisplayBackGestureHandler createDisplayBackGestureHandler(Display display) {
-        Context windowContext = mContext;
-        WindowManager displayWindowManager = mDefaultWindowManager;
-        if (display.getDisplayId() != mMainDisplayId) {
-            windowContext = mContext.createWindowContext(display,
-                    WindowManager.LayoutParams.TYPE_NAVIGATION_BAR_PANEL, null);
-            displayWindowManager = windowContext.getSystemService(WindowManager.class);
-            if (displayWindowManager == null) {
-                displayWindowManager = mDefaultWindowManager;
-            }
-        }
-        return mDisplayBackGestureHandlerFactory.create(windowContext, displayWindowManager,
+        Context windowContext = mContext.createWindowContext(display,
+                WindowManager.LayoutParams.TYPE_NAVIGATION_BAR_PANEL, null);
+        WindowManager windowManager = windowContext.getSystemService(WindowManager.class);
+        return mDisplayBackGestureHandlerFactory.create(windowContext, windowManager,
                 mBackCallback, (ev) -> {
                     onInputEvent(ev);
                     return Unit.INSTANCE;
@@ -974,27 +973,6 @@ public class EdgeBackGestureHandler implements TunerService.Tunable {
      */
     public void setPipStashExclusionBounds(Rect bounds) {
         mPipExcludedBounds.set(bounds);
-    }
-
-    private WindowManager.LayoutParams createLayoutParams() {
-        Resources resources = mContext.getResources();
-        WindowManager.LayoutParams layoutParams = new WindowManager.LayoutParams(
-                resources.getDimensionPixelSize(R.dimen.navigation_edge_panel_width),
-                resources.getDimensionPixelSize(R.dimen.navigation_edge_panel_height),
-                WindowManager.LayoutParams.TYPE_NAVIGATION_BAR_PANEL,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                        | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                PixelFormat.TRANSLUCENT);
-        layoutParams.accessibilityTitle = mContext.getString(R.string.nav_bar_edge_panel);
-        layoutParams.windowAnimations = 0;
-        layoutParams.privateFlags |=
-                (WindowManager.LayoutParams.SYSTEM_FLAG_SHOW_FOR_ALL_USERS
-                | PRIVATE_FLAG_EXCLUDE_FROM_SCREEN_MAGNIFICATION);
-        layoutParams.setTitle(TAG + mContext.getDisplayId());
-        layoutParams.setFitInsetsTypes(0 /* types */);
-        layoutParams.setTrustedOverlay();
-        return layoutParams;
     }
 
     private void onInputEvent(InputEvent ev) {
@@ -1287,14 +1265,15 @@ public class EdgeBackGestureHandler implements TunerService.Tunable {
             (isWithinInsets ? mGestureLogInsideInsets : mGestureLogOutsideInsets).log(String.format(
                     "Gesture [%d [%s],alw=%B, t3fs=%B, left=%B, defLeft=%B, backAlw=%B, disbld=%B,"
                             + " qsDisbld=%b, blkdAct=%B, pip=%B,"
-                            + " disp=%s, wl=%d, il=%d, wr=%d, ir=%d, excl=%s]",
+                            + " disp=%s, wl=%d, il=%d, wr=%d, ir=%d, excl=%s, sysui=%s]",
                     curTime, curTimeStr, mAllowGesture, mIsTrackpadThreeFingerSwipe,
                     mIsOnLeftEdge, mDeferSetIsOnLeftEdge, mIsBackGestureAllowed,
                     QuickStepContract.isBackGestureDisabled(mSysUiFlags,
                             mIsTrackpadThreeFingerSwipe), mDisabledForQuickstep,
                     mGestureBlockingActivityRunning.get(), mIsInPip, mDisplaySize,
                     mEdgeWidthLeft, mLeftInset, mEdgeWidthRight, mRightInset,
-                    displayBackGestureHandler.getExcludeRegion()));
+                    displayBackGestureHandler.getExcludeRegion(),
+                    QuickStepContract.getSystemUiStateString(mSysUiFlags)));
         } else if (mAllowGesture || mLogGesture) {
             boolean mLastFrameThresholdCrossed = mThresholdCrossed;
             if (!mThresholdCrossed) {

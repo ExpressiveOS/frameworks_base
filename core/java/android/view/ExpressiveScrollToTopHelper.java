@@ -16,6 +16,7 @@
 
 package android.view;
 
+import android.annotation.Hide;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ObjectAnimator;
@@ -60,9 +61,8 @@ import java.util.function.Predicate;
  * adding support for {@link WebView}, AndroidX {@code RecyclerView}, {@code NestedScrollView},
  * {@code CoordinatorLayout}/{@code AppBarLayout}, R8-obfuscated virtualized lists, Jetpack
  * Compose ({@code AndroidComposeView}), and Chromium {@link AccessibilityNodeProvider} trees.
- *
- * @hide
  */
+@Hide
 public final class ExpressiveScrollToTopHelper {
 
     /** Duration during which a second status-bar tap at the top jumps back to prior position. */

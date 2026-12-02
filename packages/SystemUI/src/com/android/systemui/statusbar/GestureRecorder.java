@@ -17,6 +17,7 @@
 package com.android.systemui.statusbar;
 
 import android.os.Handler;
+import android.os.Looper;
 import android.os.Message;
 import android.os.SystemClock;
 import android.util.Log;
@@ -141,7 +142,9 @@ public class GestureRecorder {
     private int mLastSaveLen = -1;
     private String mLogfile;
 
-    private Handler mHandler = new Handler() {
+    // TODO(b/539669861): Refactor Handler to avoid memory leak.
+    @SuppressWarnings("HandlerLeak")
+    private Handler mHandler = new Handler(Looper.myLooper() != null ? Looper.myLooper() : Looper.getMainLooper()) {
         @Override
         public void handleMessage(Message msg) {
             if (msg.what == SAVE_MESSAGE) {

@@ -70,6 +70,9 @@ interface WifiInteractor {
     /** A flow representing the user's optimistic intent to toggle Wi-Fi. */
     val wifiToggleState: StateFlow<WifiToggleState>
 
+    /** True if auto-join is restricted to a subscription ID. */
+    val isWifiRestricted: Flow<Boolean>
+
     /** Our current VoWifi state. */
     val voWifiState: StateFlow<VoWifiState>
 
@@ -128,6 +131,8 @@ constructor(
             .stateIn(scope, SharingStarted.WhileSubscribed(), false)
 
     override val wifiToggleState: StateFlow<WifiToggleState> = wifiRepository.wifiToggleState
+
+    override val isWifiRestricted: Flow<Boolean> = wifiRepository.isWifiRestricted
 
     override val voWifiState: StateFlow<VoWifiState> =
         wifiRepository.imsStates.map { states ->

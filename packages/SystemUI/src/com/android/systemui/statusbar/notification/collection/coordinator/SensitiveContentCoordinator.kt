@@ -20,11 +20,11 @@ import android.app.Notification
 import android.os.UserHandle
 import com.android.app.tracing.coroutines.launchTraced as launch
 import com.android.keyguard.KeyguardUpdateMonitor
-import com.android.server.notification.Flags.screenshareNotificationHiding
+
 import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.deviceentry.domain.interactor.DeviceEntryInteractor
 import com.android.systemui.plugins.statusbar.StatusBarStateController
-import com.android.systemui.scene.domain.interactor.SceneInteractor
+import com.android.systemui.scene.domain.interactor.LegacySceneInteractor
 import com.android.systemui.scene.shared.flag.SceneContainerFlag
 import com.android.systemui.scene.shared.model.Scenes
 import com.android.systemui.statusbar.NotificationLockscreenUserManager
@@ -76,7 +76,7 @@ constructor(
     private val sensitiveNotificationProtectionController:
         SensitiveNotificationProtectionController,
     private val deviceEntryInteractor: DeviceEntryInteractor,
-    private val sceneInteractor: SceneInteractor,
+    private val sceneInteractor: LegacySceneInteractor,
     private val axAppLockerHelper: AxAppLockerHelper,
     @Application private val scope: CoroutineScope,
 ) :
@@ -97,8 +97,7 @@ constructor(
                         sbn.notification?.visibility == Notification.VISIBILITY_SECRET
 
             override fun shouldFilterOut(entry: NotificationEntry, now: Long): Boolean {
-                return screenshareNotificationHiding() &&
-                    sensitiveNotificationProtectionController.isSensitiveStateActive &&
+                return sensitiveNotificationProtectionController.isSensitiveStateActive &&
                     entry.isSecret
             }
         }
@@ -111,17 +110,13 @@ constructor(
         if (!SceneContainerFlag.isEnabled) {
             dynamicPrivacyController.addListener(this)
         }
-        if (screenshareNotificationHiding()) {
-            sensitiveNotificationProtectionController.registerSensitiveStateListener(
-                onSensitiveStateChanged
-            )
-        }
+        sensitiveNotificationProtectionController.registerSensitiveStateListener(
+            onSensitiveStateChanged
+        )
         axAppLockerHelper.addRefreshListener(onAppLockStateChanged)
         pipeline.addOnBeforeRenderListListener(this)
         pipeline.addPreRenderInvalidator(this)
-        if (screenshareNotificationHiding()) {
-            pipeline.addFinalizeFilter(screenshareSecretFilter)
-        }
+        pipeline.addFinalizeFilter(screenshareSecretFilter)
 
         if (SceneContainerFlag.isEnabled) {
             scope.launch {
@@ -182,8 +177,7 @@ constructor(
         }
 
         val isSensitiveContentProtectionActive =
-            screenshareNotificationHiding() &&
-                sensitiveNotificationProtectionController.isSensitiveStateActive
+            sensitiveNotificationProtectionController.isSensitiveStateActive
         val currentUserId = lockscreenUserManager.currentUserId
         val devicePublic = lockscreenUserManager.isLockscreenPublicMode(currentUserId)
         val deviceSensitive =
@@ -215,8 +209,7 @@ constructor(
                 }
 
             val shouldProtectNotification =
-                screenshareNotificationHiding() &&
-                    sensitiveNotificationProtectionController.shouldProtectNotification(entry)
+                sensitiveNotificationProtectionController.shouldProtectNotification(entry)
 
             // The live lock state, not the extra NMS stamps at post time: a notification that
             // was already showing when its app got locked has no extra.
@@ -229,9 +222,7 @@ constructor(
                 isSensitive || shouldProtectNotification,
                 isAppLocked || deviceSensitive,
             )
-            if (screenshareNotificationHiding()) {
-                entry.row?.setPublicExpanderVisible(!shouldProtectNotification)
-            }
+            entry.row?.setPublicExpanderVisible(!shouldProtectNotification)
         }
     }
 }

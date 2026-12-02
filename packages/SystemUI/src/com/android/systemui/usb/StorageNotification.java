@@ -179,6 +179,7 @@ public class StorageNotification implements CoreStartable {
     };
 
     private boolean notificationAlertsChannelConfig;
+    private boolean notificationShowBadRemovalForNonPrimary;
 
     @Override
     public void start() {
@@ -216,6 +217,12 @@ public class StorageNotification implements CoreStartable {
 
         notificationAlertsChannelConfig = mContext.getResources().getBoolean(
             com.android.systemui.res.R.bool.config_storageNotificationsUseAlertsChannel);
+
+        notificationShowBadRemovalForNonPrimary =
+                mContext.getResources()
+                        .getBoolean(
+                                com.android.systemui.res.R.bool
+                                        .config_storageShowBadRemovalForNonPrimary);
     }
 
     private void updateMissingPrivateVolumes() {
@@ -515,7 +522,9 @@ public class StorageNotification implements CoreStartable {
     }
 
     private Notification onVolumeBadRemoval(VolumeInfo vol) {
-        if (!vol.isPrimary()) {
+        if (!vol.isPrimary()
+                && (!Flags.notificationShowBadRemovalForNonPrimary()
+                        || !notificationShowBadRemovalForNonPrimary)) {
             // Ignore non-primary media
             return null;
         }

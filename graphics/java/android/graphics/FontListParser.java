@@ -18,6 +18,7 @@ package android.graphics;
 
 import static android.text.FontConfig.NamedFamilyList;
 
+import android.annotation.Hide;
 import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.compat.annotation.UnsupportedAppUsage;
@@ -47,8 +48,8 @@ import java.util.regex.Pattern;
 
 /**
  * Parser for font config files.
- * @hide
  */
+@Hide
 @android.ravenwood.annotation.RavenwoodKeepWholeClass
 public class FontListParser {
     private static final String TAG = "FontListParser";
@@ -57,6 +58,7 @@ public class FontListParser {
     private static final String ATTR_NAME = "name";
     private static final String ATTR_LANG = "lang";
     private static final String ATTR_VARIANT = "variant";
+    private static final String ATTR_PRELOAD = "preload";
     private static final String TAG_FONT = "font";
     private static final String VARIANT_COMPACT = "compact";
     private static final String VARIANT_ELEGANT = "elegant";
@@ -181,9 +183,8 @@ public class FontListParser {
      *
      * @throws XmlPullParserException
      * @throws IOException
-     *
-     * @hide
      */
+    @Hide
     public static FontConfig readFamilies(
             @NonNull XmlPullParser parser,
             @NonNull String fontDir,
@@ -300,6 +301,7 @@ public class FontListParser {
         final String lang = parser.getAttributeValue("", "lang");
         final String variant = parser.getAttributeValue(null, "variant");
         final String ignore = parser.getAttributeValue(null, "ignore");
+        final String preload = parser.getAttributeValue(null, ATTR_PRELOAD);
         final List<FontConfig.Font> fonts = new ArrayList<>();
         while (keepReading(parser)) {
             if (parser.getEventType() != XmlPullParser.START_TAG) continue;
@@ -323,11 +325,23 @@ public class FontListParser {
             }
         }
 
+        int intPreload = FontConfig.FontFamily.PRELOAD_STRATEGY_LOCALE;
+        if (preload != null) {
+            if (preload.equals("always")) {
+                intPreload = FontConfig.FontFamily.PRELOAD_STRATEGY_ALWAYS;
+            } else if (preload.equals("none")) {
+                intPreload = FontConfig.FontFamily.PRELOAD_STRATEGY_NONE;
+            } else if (preload.equals("locale")) {
+                intPreload = FontConfig.FontFamily.PRELOAD_STRATEGY_LOCALE;
+            }
+        }
+
         boolean skip = (ignore != null && (ignore.equals("true") || ignore.equals("1")));
         if (skip || fonts.isEmpty()) {
             return null;
         }
-        return new FontConfig.FontFamily(fonts, LocaleList.forLanguageTags(lang), intVariant);
+        return new FontConfig.FontFamily(fonts, LocaleList.forLanguageTags(lang), intVariant,
+                -1, false, intPreload);
     }
 
     private static void throwIfAttributeExists(String attrName, XmlPullParser parser) {
