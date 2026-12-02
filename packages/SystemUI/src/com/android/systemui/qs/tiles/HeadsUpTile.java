@@ -78,7 +78,7 @@ public class HeadsUpTile extends QSTileImpl<BooleanState> {
                 statusBarStateController, activityStarter, qsLogger);
 
         mSetting = new SettingObserver(globalSettings, mHandler,
-                Global.HEADS_UP_NOTIFICATIONS_ENABLED, userTracker.getUserId()) {
+                Global.HEADS_UP_NOTIFICATIONS_ENABLED, 1) {
             @Override
             protected void handleValueChanged(int value, boolean observedChange) {
                 handleRefreshState(value);
@@ -141,6 +141,13 @@ public class HeadsUpTile extends QSTileImpl<BooleanState> {
 
     @Override
     public void handleSetListening(boolean listening) {
-        // Do nothing
+        super.handleSetListening(listening);
+        mSetting.setListening(listening);
+    }
+
+    @Override
+    protected void handleDestroy() {
+        mSetting.setListening(false);
+        super.handleDestroy();
     }
 }

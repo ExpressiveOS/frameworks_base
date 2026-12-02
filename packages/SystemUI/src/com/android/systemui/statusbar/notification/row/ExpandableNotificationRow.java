@@ -466,13 +466,13 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
 
     private boolean doesNotificationNeedAuth() {
         StatusBarNotification sbn = getAppLockSbn();
-        if (sbn == null) return false;
+        if (sbn == null || mAxAppLockerHelper == null) return false;
         return mAxAppLockerHelper.needsAuth(sbn.getPackageName(), sbn.getUserId());
     }
 
     private void promptAppUnlock() {
         StatusBarNotification sbn = getAppLockSbn();
-        if (sbn == null) return;
+        if (sbn == null || mAxAppLockerHelper == null) return;
         mAxAppLockerHelper.promptUnlock(sbn.getPackageName(), sbn.getUserId());
     }
 
@@ -4756,11 +4756,12 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
 
     @Override
     protected boolean usesTransparentBackground() {
-        // Row background should be opaque when it's displayed as a heads-up notification or
-        // displayed on keyguard.
-        // Also, for an unpinned HUN on the unlocked shade, the row bg should be transparent.
-        if (mOnKeyguard) return mIsLockscreenBlurSupported;
-        return super.usesTransparentBackground()
+        // Row background should be opaque when it is displayed as a heads-up notification,
+        // inside an opaque group parent, or while a heads-up disappear animation is running.
+        final boolean baseTransparent = mOnKeyguard
+                ? mIsLockscreenBlurSupported
+                : super.usesTransparentBackground();
+        return baseTransparent
                 && !mustStayOnScreen()
                 && !(isChildInGroup() && !mNotificationParent.usesTransparentBackground())
                 && !mHeadsupDisappearRunning;

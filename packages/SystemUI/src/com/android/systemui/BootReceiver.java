@@ -17,83 +17,15 @@
 package com.android.systemui;
 
 import android.content.BroadcastReceiver;
-import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
-import android.database.ContentObserver;
-import android.os.Handler;
-import android.provider.Settings;
-import android.util.Log;
 
 /**
- * Performs a number of miscellaneous, non-system-critical actions
- * after the system has finished booting.
+ * Legacy boot receiver superseded by {@link OverlayServicesStartable}.
  */
 public class BootReceiver extends BroadcastReceiver {
-    private static final String TAG = "SystemUIBootReceiver";
-    private Handler mHandler = new Handler();
-    private SettingsObserver mSettingsObserver;
-    private Context mContext;
-
-    private class SettingsObserver extends ContentObserver {
-        SettingsObserver(Handler handler) {
-            super(handler);
-        }
-
-        void observe() {
-            mContext.getContentResolver().registerContentObserver(Settings.Secure.getUriFor(
-                    Settings.Secure.SHOW_CPU_OVERLAY),
-                    false, this);
-            mContext.getContentResolver().registerContentObserver(Settings.Secure.getUriFor(
-                    Settings.Secure.SHOW_FPS_OVERLAY),
-                    false, this);
-            update();
-        }
-
-        @Override
-        public void onChange(boolean selfChange) {
-            update();
-        }
-
-        public void update() {
-            Intent cpuinfo = new Intent(mContext, com.android.systemui.CPUInfoService.class);
-            Intent fpsinfo = new Intent(mContext, com.android.systemui.FPSInfoService.class);
-            if (Settings.Secure.getInt(mContext.getContentResolver(), Settings.Secure.SHOW_CPU_OVERLAY, 0) != 0) {
-                mContext.startService(cpuinfo);
-            } else {
-                mContext.stopService(cpuinfo);
-            }
-            if (Settings.Secure.getInt(mContext.getContentResolver(), Settings.Secure.SHOW_FPS_OVERLAY, 0) != 0) {
-                mContext.startService(fpsinfo);
-            } else {
-                mContext.stopService(fpsinfo);
-    	    }
-        }
-    }
-
     @Override
     public void onReceive(final Context context, Intent intent) {
-        try {
-            mContext = context;
-            if (mSettingsObserver ==  null) {
-                mSettingsObserver = new SettingsObserver(mHandler);
-                mSettingsObserver.observe();
-            }
-
-            // Start the cpu info overlay, if activated
-            if (Settings.Secure.getInt(mContext.getContentResolver(), Settings.Secure.SHOW_CPU_OVERLAY, 0) != 0) {
-                Intent cpuinfo = new Intent(mContext, com.android.systemui.CPUInfoService.class);
-                mContext.startService(cpuinfo);
-            }
-
-            // Start the fps info overlay, if activated
-            if (Settings.Secure.getInt(mContext.getContentResolver(), Settings.Secure.SHOW_FPS_OVERLAY, 0) != 0) {
-                Intent fpsinfo = new Intent(mContext, com.android.systemui.FPSInfoService.class);
-                mContext.startService(fpsinfo);
-      	    }
-
-        } catch (Exception e) {
-            Log.e(TAG, "Can't start load average service", e);
-        }
+        // Handled by OverlayServicesStartable (CoreStartable) without leaking observers.
     }
 }

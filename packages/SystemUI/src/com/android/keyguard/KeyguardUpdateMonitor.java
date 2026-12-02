@@ -458,7 +458,7 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
 
     private final Handler mHandler;
     private PocketManager mPocketManager;
-    private boolean mIsDeviceInPocket;
+    private volatile boolean mIsDeviceInPocket;
     private final IPocketCallback mPocketCallback = new IPocketCallback.Stub() {
         @Override
         public void onStateChanged(boolean isDeviceInPocket, int reason) {
@@ -474,8 +474,8 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
         }
     };
 
-    public boolean isPocketLockVisible(){
-        return mPocketManager.isPocketLockVisible();
+    public boolean isPocketLockVisible() {
+        return mPocketManager != null && mPocketManager.isPocketLockVisible();
     }
 
     private final IBiometricEnabledOnKeyguardCallback mBiometricEnabledCallback =
@@ -2472,6 +2472,10 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
                         break;
                     case MSG_POCKET_STATE_CHANGED:
                         updateFingerprintListeningState(BIOMETRIC_ACTION_UPDATE);
+                        if (!mIsDeviceInPocket && isDeviceInteractive() && !mGoingToSleep
+                                && mFaceAuthInteractor != null) {
+                            mFaceAuthInteractor.onDeviceLifted();
+                        }
                         break;
                     default:
                         super.handleMessage(msg);
@@ -3853,12 +3857,20 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
             return true;
         }
 
-        // change in charging measurements while plugged in
-        if (nowPluggedIn &&
-              (current.maxChargingWattage != old.maxChargingWattage ||
-               current.maxChargingCurrent != old.maxChargingCurrent ||
-               current.maxChargingVoltage != old.maxChargingVoltage ||
-               current.batteryVoltageMillivolts != old.batteryVoltageMillivolts)) {
+        final boolean showDetailedChargingTelemetry =
+                nowPluggedIn && isDeviceInteractive() && !mGoingToSleep && mKeyguardShowing
+                        && !mStatusBarStateController.isDozing();
+
+        // change in charging wattage while plugged in
+        if (nowPluggedIn && current.maxChargingWattage != old.maxChargingWattage) {
+            return true;
+        }
+
+        // change in detailed charging measurements while actively viewing lockscreen
+        if (showDetailedChargingTelemetry
+                && (Math.abs(current.maxChargingCurrent - old.maxChargingCurrent) >= 50_000f
+                || Math.abs(current.maxChargingVoltage - old.maxChargingVoltage) >= 100_000f
+                || Math.abs(current.batteryVoltageMillivolts - old.batteryVoltageMillivolts) >= 50)) {
             return true;
         }
 
@@ -3872,8 +3884,9 @@ public class KeyguardUpdateMonitor implements TrustManager.TrustListener, CoreSt
             return true;
         }
 
-        // change in battery temperature
-        if (old.temperature != current.temperature) {
+        // change in battery temperature (>= 0.5 C hysteresis, only while actively viewing lockscreen)
+        if (showDetailedChargingTelemetry
+                && Math.abs(current.temperature - old.temperature) >= 5f) {
             return true;
         }
 

@@ -24,7 +24,10 @@ import static com.android.systemui.statusbar.phone.StatusBarIconHolder.TYPE_WIFI
 
 import android.annotation.Nullable;
 import android.content.Context;
+import android.database.ContentObserver;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.UserHandle;
 import android.provider.Settings;
 import android.view.View;
@@ -107,8 +110,9 @@ public class IconManager implements DemoModeCommandReceiver {
 
     protected ArrayList<String> mBlockList = new ArrayList<>();
 
-    private final boolean mNewIconStyle;
-    private final boolean mShowNotificationCount;
+    private boolean mNewIconStyle;
+    private boolean mShowNotificationCount;
+    private final ContentObserver mIconStyleObserver;
 
     public IconManager(
             ViewGroup group,
@@ -128,9 +132,34 @@ public class IconManager implements DemoModeCommandReceiver {
         mAppScope = appScope;
 
         mNewIconStyle = StatusBarIconView.useColoredIcons(mContext);
-        mShowNotificationCount = Settings.System.getIntForUser(mContext.getContentResolver(),
-            Settings.System.STATUSBAR_NOTIF_COUNT, 0,
-            UserHandle.USER_CURRENT) == 1;
+        mShowNotificationCount = StatusBarIconView.showNotificationCount(mContext);
+        mIconStyleObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
+            @Override
+            public void onChange(boolean selfChange) {
+                StatusBarIconView.reloadColoredIcons(mContext);
+                boolean newIconStyle = StatusBarIconView.useColoredIcons(mContext);
+                boolean showCount = StatusBarIconView.showNotificationCount(mContext);
+                if (newIconStyle != mNewIconStyle || showCount != mShowNotificationCount) {
+                    mNewIconStyle = newIconStyle;
+                    mShowNotificationCount = showCount;
+                    for (int i = 0; i < mGroup.getChildCount(); i++) {
+                        View child = mGroup.getChildAt(i);
+                        if (child instanceof StatusBarIconView) {
+                            StatusBarIconView sbiv = (StatusBarIconView) child;
+                            sbiv.setIconStyle(mNewIconStyle);
+                            sbiv.setShowCount(mShowNotificationCount);
+                            sbiv.updateIconForced();
+                        }
+                    }
+                }
+            }
+        };
+        mContext.getContentResolver().registerContentObserver(
+                Settings.System.getUriFor(Settings.System.STATUSBAR_COLORED_ICONS),
+                false, mIconStyleObserver, UserHandle.USER_ALL);
+        mContext.getContentResolver().registerContentObserver(
+                Settings.System.getUriFor(Settings.System.STATUSBAR_NOTIF_COUNT),
+                false, mIconStyleObserver, UserHandle.USER_ALL);
 
         reloadDimens();
 
@@ -314,6 +343,7 @@ public class IconManager implements DemoModeCommandReceiver {
     }
 
     protected void destroy() {
+        mContext.getContentResolver().unregisterContentObserver(mIconStyleObserver);
         mGroup.removeAllViews();
     }
 

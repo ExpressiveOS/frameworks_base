@@ -1,5 +1,6 @@
 package com.android.systemui.axdynamicbar.ui.compose
 
+import android.animation.ValueAnimator
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -12,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -25,6 +27,7 @@ import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.sign
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import androidx.compose.ui.input.pointer.PointerInputChange
 import com.android.systemui.axdynamicbar.shared.LocalBlurAlpha
@@ -49,22 +52,26 @@ internal fun MagneticSwipeToDismiss(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     allowUpDismiss: Boolean = false,
+    resetKey: Any? = Unit,
     content: @Composable () -> Unit,
 ) {
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val viewConfig = LocalViewConfiguration.current
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
 
     val detachPx = with(density) { DETACH_THRESHOLD.toPx() }
     val dismissVelPx = with(density) { DISMISS_VELOCITY.toPx() }
 
-    val offsetX = remember { Animatable(0f) }
-    val offsetY = remember { Animatable(0f) }
-    var detached by remember { mutableStateOf(false) }
-    var dismissed by remember { mutableStateOf(false) }
+    val offsetX = remember(resetKey) { Animatable(0f) }
+    val offsetY = remember(resetKey) { Animatable(0f) }
+    var detached by remember(resetKey) { mutableStateOf(false) }
+    var dismissed by remember(resetKey) { mutableStateOf(false) }
+    var dismissing by remember(resetKey) { mutableStateOf(false) }
+    val animJobHolder = remember(resetKey) { object { var job: Job? = null } }
 
-    val swipeLock = remember { mutableStateOf(false) }
+    val swipeLock = remember(resetKey) { mutableStateOf(false) }
 
     if (dismissed) return
 
@@ -92,11 +99,10 @@ internal fun MagneticSwipeToDismiss(
                         scaleY = 1f - progress * 0.04f
                         rotationZ = (offsetX.value / detachPx).coerceIn(-1f, 1f) * 2f
                     }
-                    .pointerInput(allowUpDismiss) {
+                    .pointerInput(allowUpDismiss, resetKey) {
                         val touchSlop = viewConfig.touchSlop
 
                         awaitEachGesture {
-                        
                             val down: PointerInputChange
                             while (true) {
                                 val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -105,10 +111,16 @@ internal fun MagneticSwipeToDismiss(
                                 }
                                 if (d != null) { down = d; break }
                             }
-                        
+                            if (dismissing || dismissed) return@awaitEachGesture
+
+                            // Cancel any in-flight snap-back animation before tracking the new touch.
+                            animJobHolder.job?.cancel()
+                            animJobHolder.job = null
+
                             var axis = 0
                             var velocity = 0f
                             var prevTime = 0L
+                            var trackOffset = 0f
                             detached = false
 
                             while (true) {
@@ -116,37 +128,68 @@ internal fun MagneticSwipeToDismiss(
                                 val change = event.changes.firstOrNull() ?: break
 
                                 if (!change.pressed) {
-                                
                                     if (axis != 0) change.consume()
-                                    if (axis == 0) break 
+                                    if (axis == 0) {
+                                        // Recover if the user tapped while a previous snap-back was in flight.
+                                        if (offsetX.value != 0f || offsetY.value != 0f) {
+                                            animJobHolder.job?.cancel()
+                                            animJobHolder.job = scope.launch {
+                                                if (ValueAnimator.areAnimatorsEnabled()) {
+                                                    if (offsetX.value != 0f) offsetX.animateTo(0f, spring(SNAP_DAMPING, SNAP_STIFFNESS))
+                                                    if (offsetY.value != 0f) offsetY.animateTo(0f, spring(SNAP_DAMPING, SNAP_STIFFNESS))
+                                                } else {
+                                                    offsetX.snapTo(0f)
+                                                    offsetY.snapTo(0f)
+                                                }
+                                                detached = false
+                                            }
+                                        }
+                                        break
+                                    }
 
                                     val offset = if (axis == 2) offsetY else offsetX
                                     val vel = velocity
-                                    val off = offset.value
-                                    scope.launch {
-                                        val shouldDismiss =
-                                            abs(vel) >= dismissVelPx ||
-                                                (detached && abs(off) > detachPx * 0.5f)
+                                    val off = trackOffset
+                                    val capturedAxis = axis
+                                    val wasDetached = detached
+                                    val shouldDismiss =
+                                        abs(vel) >= dismissVelPx ||
+                                            (wasDetached && abs(off) > detachPx * 0.5f)
+                                    if (shouldDismiss) dismissing = true
+                                    animJobHolder.job?.cancel()
+                                    animJobHolder.job = scope.launch {
                                         if (shouldDismiss) {
-                                            val target = when (axis) {
-                                                2 -> -size.height * 1.5f 
+                                            val target = when (capturedAxis) {
+                                                2 -> -size.height.coerceAtLeast(1) * 1.5f
                                                 else -> {
-                                                    val dir = if (abs(vel) > 100f) sign(vel) else sign(off)
-                                                    dir * size.width * 1.5f
+                                                    val dir = when {
+                                                        abs(vel) > 100f -> sign(vel)
+                                                        off != 0f -> sign(off)
+                                                        else -> 1f
+                                                    }
+                                                    dir * size.width.coerceAtLeast(1) * 1.5f
                                                 }
                                             }
                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            offset.animateTo(
-                                                target,
-                                                spring(dampingRatio = 1f, stiffness = FLING_STIFFNESS),
-                                            )
+                                            if (ValueAnimator.areAnimatorsEnabled()) {
+                                                offset.animateTo(
+                                                    target,
+                                                    spring(dampingRatio = 1f, stiffness = FLING_STIFFNESS),
+                                                )
+                                            } else {
+                                                offset.snapTo(target)
+                                            }
                                             dismissed = true
-                                            onDismiss()
+                                            currentOnDismiss()
                                         } else {
-                                            if (detached) {
+                                            if (wasDetached) {
                                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                             }
-                                            offset.animateTo(0f, spring(SNAP_DAMPING, SNAP_STIFFNESS))
+                                            if (ValueAnimator.areAnimatorsEnabled()) {
+                                                offset.animateTo(0f, spring(SNAP_DAMPING, SNAP_STIFFNESS))
+                                            } else {
+                                                offset.snapTo(0f)
+                                            }
                                             detached = false
                                         }
                                     }
@@ -164,14 +207,15 @@ internal fun MagneticSwipeToDismiss(
                                             break
                                         }
                                         axis = if (wouldBeHorizontal) {
-                                            1 
+                                            1
                                         } else if (allowUpDismiss && dy < 0) {
-                                            2 
+                                            2
                                         } else {
-                                            break 
+                                            break
                                         }
+                                        trackOffset = if (axis == 2) offsetY.value else offsetX.value
                                     } else {
-                                        continue 
+                                        continue
                                     }
                                 }
 
@@ -192,17 +236,20 @@ internal fun MagneticSwipeToDismiss(
                                 prevTime = now
 
                                 if (!detached) {
-                                    val target = offset.value + dragAmount * MAGNETIC_PULL
+                                    val target = trackOffset + dragAmount * MAGNETIC_PULL
                                     if (abs(target) >= detachPx) {
                                         detached = true
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        scope.launch { offset.snapTo(offset.value + dragAmount) }
+                                        trackOffset += dragAmount
                                     } else {
-                                        scope.launch { offset.snapTo(target) }
+                                        trackOffset = target
                                     }
                                 } else {
-                                    scope.launch { offset.snapTo(offset.value + dragAmount) }
+                                    trackOffset += dragAmount
                                 }
+                                val snapTarget = trackOffset
+                                animJobHolder.job?.cancel()
+                                animJobHolder.job = scope.launch { offset.snapTo(snapTarget) }
                             }
                         }
                     }

@@ -66,7 +66,7 @@ public class DataSwitchTile extends QSTileImpl<BooleanState> {
     private int mSimCount = 0;
     BroadcastReceiver mSimReceiver = new BroadcastReceiver() {
         public void onReceive(Context context, Intent intent) {
-            Log.d(TAG, "mSimReceiver:onReceive");
+            if (DEBUG) Log.d(TAG, "mSimReceiver:onReceive");
             refreshState();
         }
     };
@@ -116,7 +116,7 @@ public class DataSwitchTile extends QSTileImpl<BooleanState> {
     public boolean isAvailable() {
         if (!isVoiceCapable(mContext)) return false;
         int count = TelephonyManager.getDefault().getPhoneCount();
-        Log.d(TAG, "phoneCount: " + count);
+        if (DEBUG) Log.d(TAG, "phoneCount: " + count);
         return count >= 2;
     }
 
@@ -143,9 +143,15 @@ public class DataSwitchTile extends QSTileImpl<BooleanState> {
         }
     }
 
+    @Override
+    protected void handleDestroy() {
+        handleSetListening(false);
+        super.handleDestroy();
+    }
+
     private void updateSimCount() {
         String simState = SystemProperties.get("gsm.sim.state");
-        Log.d(TAG, "DataSwitchTile:updateSimCount:simState=" + simState);
+        if (DEBUG) Log.d(TAG, "DataSwitchTile:updateSimCount:simState=" + simState);
         mSimCount = 0;
         try {
             String[] sims = TextUtils.split(simState, ",");
@@ -159,17 +165,17 @@ public class DataSwitchTile extends QSTileImpl<BooleanState> {
         } catch (Exception e) {
             Log.e(TAG, "Error to parse sim state");
         }
-        Log.d(TAG, "DataSwitchTile:updateSimCount:mSimCount=" + mSimCount);
+        if (DEBUG) Log.d(TAG, "DataSwitchTile:updateSimCount:mSimCount=" + mSimCount);
     }
 
     @Override
     protected void handleClick(@Nullable Expandable expandable) {
         if (!mCanSwitch) {
-            Log.d(TAG, "Call state=" + mTelephonyManager.getCallState());
+            if (DEBUG) Log.d(TAG, "Call state=" + mTelephonyManager.getCallState());
         } else if (mSimCount == 0) {
-            Log.d(TAG, "handleClick:no sim card");
+            if (DEBUG) Log.d(TAG, "handleClick:no sim card");
         } else if (mSimCount == 1) {
-            Log.d(TAG, "handleClick:only one sim card");
+            if (DEBUG) Log.d(TAG, "handleClick:only one sim card");
         } else {
             AsyncTask.execute(() -> {
                 toggleMobileDataEnabled();
@@ -192,13 +198,13 @@ public class DataSwitchTile extends QSTileImpl<BooleanState> {
     @Override
     protected void handleUpdateState(BooleanState state, Object arg) {
         boolean activeSIMZero;
-        if (arg == null) {
+        if (arg instanceof Boolean) {
+            activeSIMZero = (Boolean) arg;
+        } else {
             int defaultPhoneId = mSubscriptionManager.getPhoneId(
                         mSubscriptionManager.getDefaultDataSubscriptionId());
-            Log.d(TAG, "default data phone id=" + defaultPhoneId);
+            if (DEBUG) Log.d(TAG, "default data phone id=" + defaultPhoneId);
             activeSIMZero = defaultPhoneId == 0;
-        } else {
-            activeSIMZero = (Boolean) arg;
         }
         updateSimCount();
         switch (mSimCount) {
@@ -224,7 +230,7 @@ public class DataSwitchTile extends QSTileImpl<BooleanState> {
                 state.secondaryLabel = getActiveSlotName();
                 if (!mCanSwitch) {
                     state.state = 0;
-                    Log.d(TAG, "call state isn't idle, set to unavailable.");
+                    if (DEBUG) Log.d(TAG, "call state isn't idle, set to unavailable.");
                 } else {
                     state.state = 2;
                 }
@@ -271,7 +277,7 @@ public class DataSwitchTile extends QSTileImpl<BooleanState> {
                     // Indicate we found sim with active data, disable data on remaining sim.
                     if (!foundActive) foundActive = dataEnabled;
                 }
-                Log.d(TAG, "Changed subID " + subId + " to " + dataEnabled);
+                if (DEBUG) Log.d(TAG, "Changed subID " + subId + " to " + dataEnabled);
             }
         }
     }
@@ -285,7 +291,10 @@ public class DataSwitchTile extends QSTileImpl<BooleanState> {
                 telephonyManager =
                         mTelephonyManager.createForSubscriptionId(subInfo.getSubscriptionId());
                 if (telephonyManager.getDataEnabled()) {
-                    return subInfo.getDisplayName().toString();
+                    CharSequence displayName = subInfo.getDisplayName();
+                    if (!TextUtils.isEmpty(displayName)) {
+                        return displayName.toString();
+                    }
                 }
             }
         }

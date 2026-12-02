@@ -36,6 +36,7 @@ import com.android.systemui.statusbar.policy.FlashlightController
 import com.android.systemui.util.concurrency.DelayableExecutor
 import com.google.android.material.slider.Slider
 import javax.inject.Inject
+import android.view.View
 
 class FlashlightDialogDelegate @Inject constructor(
     private val context: Context,
@@ -56,9 +57,14 @@ class FlashlightDialogDelegate @Inject constructor(
     override fun beforeCreate(dialog: SystemUIDialog, savedInstanceState: Bundle?) {
         dialog.setTitle(R.string.flashlight_strength_title)
         
-        val container = FrameLayout(dialog.context)
+        val density = dialog.context.resources.displayMetrics.density
+        val padH = (24f * density).roundToInt()
+        val padV = (16f * density).roundToInt()
+        val container = FrameLayout(dialog.context).apply {
+            setPadding(padH, padV, padH, padV)
+        }
 
-        val themedContext = ContextThemeWrapper(dialog.context, 
+        val themedContext = ContextThemeWrapper(dialog.context,
                 com.google.android.material.R.style.Theme_Material3_DynamicColors_DayNight)
         slider = Slider(themedContext).apply {
             layoutParams = FrameLayout.LayoutParams(
@@ -94,6 +100,25 @@ class FlashlightDialogDelegate @Inject constructor(
         val numLevels = maxLevel.coerceAtLeast(1)
         val currentPercent = flashlightController.getCurrentPercent()
 
+        if (numLevels <= 1) {
+            slider.isEnabled = false
+            slider.valueFrom = 0f
+            slider.valueTo = 1f
+            slider.stepSize = 1f
+            slider.value = if (flashlightController.isEnabled()) 1f else 0f
+            slider.visibility = View.GONE
+            return
+        }
+
+        val hapticsEnabled =
+            Settings.System.getIntForUser(
+                context.contentResolver,
+                Settings.System.HAPTIC_FEEDBACK_ENABLED,
+                1,
+                UserHandle.USER_CURRENT,
+            ) != 0
+
+        slider.visibility = View.VISIBLE
         slider.isEnabled = true
         slider.valueFrom = 1f
         slider.valueTo = numLevels.toFloat()
@@ -108,7 +133,9 @@ class FlashlightDialogDelegate @Inject constructor(
             if (fromUser) {
                 val level = value.toInt()
                 if (level != lastLevel) {
-                    vibrateForLevel(level, numLevels)
+                    if (hapticsEnabled) {
+                        vibrateForLevel(level, numLevels)
+                    }
                     lastLevel = level
                 }
                 updateFlashlightStrength(level, maxLevel)
@@ -117,14 +144,6 @@ class FlashlightDialogDelegate @Inject constructor(
     }
 
     private fun vibrateForLevel(level: Int, maxLevel: Int) {
-        val hapticsEnabled =
-            Settings.System.getIntForUser(
-                context.contentResolver,
-                Settings.System.HAPTIC_FEEDBACK_ENABLED,
-                1,
-                UserHandle.USER_CURRENT,
-            ) != 0
-        if (!hapticsEnabled) return
 
         val v = vibrator ?: return
         if (!v.hasVibrator()) return

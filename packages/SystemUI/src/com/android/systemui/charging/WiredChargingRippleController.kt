@@ -200,17 +200,28 @@ constructor(
             FrameLayout.LayoutParams.MATCH_PARENT
         ))
 
+        val density = context.resources.displayMetrics.density
+        val padH = (28 * density).toInt()
+        val padV = (12 * density).toInt()
+        val pillBg = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            cornerRadius = 999f * density
+            setColor(0xA6000000.toInt())
+        }
         val percentText = TextView(context).apply {
             text = "$batteryLevel%"
             textSize = 48f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             setTextColor(Color.WHITE)
+            setShadowLayer(8f, 0f, 2f, 0xCC000000.toInt())
+            background = pillBg
+            setPadding(padH, padV, padH, padV)
             gravity = Gravity.CENTER
             alpha = 0f
         }
         container.addView(percentText, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT
         ).apply { gravity = Gravity.CENTER })
 
         container.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {

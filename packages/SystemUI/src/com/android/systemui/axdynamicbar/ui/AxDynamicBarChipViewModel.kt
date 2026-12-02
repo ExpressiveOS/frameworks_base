@@ -128,32 +128,6 @@ constructor(
             KeyguardBatteryInfo(0, false, false, false, null),
         )
 
-    init {
-        applicationScope.launch {
-            interactor.uiState
-                .map { state ->
-                    state.events
-                        .filterIsInstance<IslandEvent.Call>()
-                        .firstOrNull { it.callType == "Phone:incoming" }
-                        ?.id
-                }
-                .distinctUntilChanged()
-                .collect { incomingCallId ->
-                    if (incomingCallId != null) {
-                        interactor.dismissNotificationAlert()
-                        if (interactor.isOnKeyguard.value) {
-                            keyguardExpansion.expand()
-                        } else {
-                            statusBarExpansion.expand()
-                        }
-                    } else {
-                        statusBarExpansion.collapse()
-                        keyguardExpansion.collapse()
-                    }
-                }
-        }
-    }
-
     // Re-compute charging string whenever battery info changes
     val batteryString: StateFlow<String> =
         keyguardBatteryInfo
@@ -197,6 +171,39 @@ constructor(
     val isKeyguardExpanded: StateFlow<Boolean> = keyguardExpansion.isExpanded
 
     @Volatile private var outsideCollapseDownTime = NO_OUTSIDE_COLLAPSE
+
+    init {
+        applicationScope.launch {
+            interactor.uiState
+                .map { state ->
+                    state.events
+                        .filterIsInstance<IslandEvent.Call>()
+                        .firstOrNull { it.callType == "Phone:incoming" }
+                        ?.id
+                }
+                .distinctUntilChanged()
+                .collect { incomingCallId ->
+                    if (incomingCallId != null) {
+                        interactor.dismissNotificationAlert()
+                        if (interactor.isOnKeyguard.value) {
+                            keyguardExpansion.expand()
+                        } else {
+                            statusBarExpansion.expand()
+                        }
+                    } else {
+                        statusBarExpansion.collapse()
+                        keyguardExpansion.collapse()
+                    }
+                }
+        }
+        applicationScope.launch {
+            combine(isExpanded, isKeyguardExpanded) { sbExpanded, kgExpanded ->
+                sbExpanded || kgExpanded
+            }.distinctUntilChanged().collect { expanded ->
+                interactor.setIslandExpanded(expanded)
+            }
+        }
+    }
 
     fun collapseFromOutsideTouch(downTime: Long) {
         if (!statusBarExpansion.isExpanded.value) return

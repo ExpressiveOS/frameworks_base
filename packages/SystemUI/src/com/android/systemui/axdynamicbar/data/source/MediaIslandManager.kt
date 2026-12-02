@@ -25,6 +25,7 @@ import com.android.systemui.media.NotificationMediaManager
 import com.android.systemui.media.dialog.MediaOutputDialogManager
 import com.android.systemui.plugins.ActivityStarter
 import com.android.systemui.util.concurrency.RepeatableExecutor
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -241,7 +242,8 @@ constructor(
         return (basePos + (elapsed * speed).toLong()).coerceIn(0L, maxPosition)
     }
 
-    private var cancelProgressPolling: Runnable? = null
+    @Volatile private var cancelProgressPolling: Runnable? = null
+    private val customActionIconCache = ConcurrentHashMap<String, Drawable>()
 
     private fun tickProgress() {
         _mediaEvent.update { event ->
@@ -256,6 +258,7 @@ constructor(
         }
     }
 
+    @Synchronized
     fun startProgressPolling() {
         if (cancelProgressPolling != null) return
         cancelProgressPolling = backgroundExecutor.executeRepeatedly(
@@ -263,6 +266,7 @@ constructor(
         )
     }
 
+    @Synchronized
     fun stopProgressPolling() {
         cancelProgressPolling?.run()
         cancelProgressPolling = null
@@ -305,11 +309,17 @@ constructor(
         ps?.customActions?.take(2)?.mapNotNull { ca ->
             val lbl = ca.name?.toString()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
             val act = ca.action?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-            val icon = try {
+            val icon =
                 if (ca.icon != 0 && pkg != null) {
-                    DrawableIcon.createWithResource(pkg, ca.icon).loadDrawable(context)
+                    val cacheKey = "$pkg:${ca.icon}"
+                    customActionIconCache[cacheKey]
+                        ?: runCatching {
+                            DrawableIcon.createWithResource(pkg, ca.icon).loadDrawable(context)
+                        }.getOrNull()?.also { loaded ->
+                            if (customActionIconCache.size > 32) customActionIconCache.clear()
+                            customActionIconCache[cacheKey] = loaded
+                        }
                 } else null
-            } catch (_: Exception) { null }
             IslandEvent.MediaCustomAction(label = lbl, action = act, icon = icon)
         } ?: emptyList()
 
@@ -457,12 +467,14 @@ constructor(
 
     fun togglePlayPause() {
         val c = getActiveController() ?: return
-        val playbackState = c.playbackState
+        val playbackState = runCatching { c.playbackState }.getOrNull()
         val playing = playbackState?.let { isInMotion(it) } == true
-        if (playing) {
-            c.transportControls.pause()
-        } else {
-            c.transportControls.play()
+        runCatching {
+            if (playing) c.transportControls.pause()
+            else c.transportControls.play()
+        }.onFailure {
+            Log.w(TAG, "Failed to toggle play/pause", it)
+            return
         }
         val now = SystemClock.elapsedRealtime()
         _mediaEvent.update { event ->
@@ -474,19 +486,23 @@ constructor(
     }
 
     fun skipNext() {
-        getActiveController()?.transportControls?.skipToNext()
+        runCatching { getActiveController()?.transportControls?.skipToNext() }
+            .onFailure { Log.w(TAG, "Failed to skip next", it) }
     }
 
     fun skipPrev() {
-        getActiveController()?.transportControls?.skipToPrevious()
+        runCatching { getActiveController()?.transportControls?.skipToPrevious() }
+            .onFailure { Log.w(TAG, "Failed to skip previous", it) }
     }
 
     fun seekTo(position: Long) {
-        getActiveController()?.transportControls?.seekTo(position)
+        runCatching { getActiveController()?.transportControls?.seekTo(position.coerceAtLeast(0L)) }
+            .onFailure { Log.w(TAG, "Failed to seek media", it) }
     }
 
     fun sendCustomAction(action: String) {
-        getActiveController()?.transportControls?.sendCustomAction(action, null)
+        runCatching { getActiveController()?.transportControls?.sendCustomAction(action, null) }
+            .onFailure { Log.w(TAG, "Failed to send custom action $action", it) }
     }
 
     fun getMediaAppIntent(): Intent? {

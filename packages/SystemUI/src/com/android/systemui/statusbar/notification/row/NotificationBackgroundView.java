@@ -96,19 +96,27 @@ public class NotificationBackgroundView extends View implements Dumpable,
                 R.color.notification_state_color_light);
         mDarkColoredStatefulColors = getResources().getColorStateList(
                 R.color.notification_state_color_dark);
+        updateNormalColor();
+        mFocusOverlayStroke = getResources().getDimension(R.dimen.notification_focus_stroke_width);
+    }
+
+    private void updateNormalColor() {
         if (mIsBlurSupported) {
             mNormalColor = SurfaceEffectColors.surfaceEffect1(getContext());
         } else {
             mNormalColor = mContext.getColor(
                     com.android.internal.R.color.materialColorSurfaceContainerHigh);
         }
-        mFocusOverlayStroke = getResources().getDimension(R.dimen.notification_focus_stroke_width);
     }
 
     /** Sets whether blur/translucency is supported for notification rows. */
     public void setIsBlurSupported(boolean isBlurSupported) {
         if (mIsBlurSupported != isBlurSupported) {
             mIsBlurSupported = isBlurSupported;
+            updateNormalColor();
+            if (mBackgroundBlurDrawable != null) {
+                mBackgroundBlurDrawable.setColor(mNormalColor);
+            }
             setStatefulColors();
             invalidate();
         }

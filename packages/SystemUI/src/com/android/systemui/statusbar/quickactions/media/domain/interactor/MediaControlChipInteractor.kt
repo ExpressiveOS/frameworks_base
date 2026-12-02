@@ -49,7 +49,9 @@ import com.android.systemui.res.R
 import com.android.systemui.statusbar.NotificationLockscreenUserManager
 import com.android.systemui.statusbar.policy.KeyguardStateController
 import com.android.systemui.statusbar.quickactions.media.shared.model.MediaControlChipModel
+import com.android.systemui.statusbar.quickactions.popups.StatusBarPopupChips
 import com.android.systemui.statusbar.quickactions.popups.shared.DynamicIslandFeatureSettings
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -91,19 +93,12 @@ constructor(
     private val lockscreenUserManager: NotificationLockscreenUserManager,
     private val keyguardStateController: KeyguardStateController,
 ) {
-    private val isEnabled = MutableStateFlow(false)
-    private val isDynamicIslandEnabled = MutableStateFlow(false)
-    private var isInitialized = false
+    private val isEnabled = MutableStateFlow(StatusBarPopupChips.isEnabled)
+    private val isInitialized = AtomicBoolean(false)
     private val currentLyrics = MutableStateFlow<String?>(null)
     private val currentSyncedLyrics = MutableStateFlow<String?>(null)
     private var lastFetchedSong: String? = null
     private var lastFetchedArtist: String? = null
-    private val dynamicIslandObserver =
-        object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) {
-                updateDynamicIslandState()
-            }
-        }
 
     private val mediaControlChipModelForScene: Flow<MediaControlState> = snapshotFlow {
         mediaRepository.currentMedia.firstOrNull { it.isActive }?.toMediaControlState(
@@ -144,31 +139,29 @@ constructor(
         }
 
     private val livePlaybackInfo: Flow<PlaybackInfo?> =
-        mediaControlState
-            .flatMapLatest { state -> state.token.playbackInfoFlow(context) }
-            .distinctUntilChanged()
+        if (!StatusBarPopupChips.isEnabled) {
+            flowOf(null)
+        } else {
+            mediaControlState
+                .flatMapLatest { state -> state.token.playbackInfoFlow(context) }
+                .distinctUntilChanged()
+        }
 
     private val baseMediaControlChipModel: Flow<MediaControlChipModel?> =
-        combine(
-            mediaControlState,
-            livePlaybackInfo,
-            isEnabled,
-            isDynamicIslandEnabled,
-            DynamicIslandFeatureSettings.observeDynamicIslandFeatureEnabled(
-                context,
-                DynamicIslandFeatureSettings.MEDIA_CONTROLS,
-            ),
-        ) {
-            mediaControlState,
-            playbackInfo,
-            isEnabled,
-            isDynamicIslandEnabled,
-            mediaControlsEnabled ->
-                if (isEnabled && isDynamicIslandEnabled && mediaControlsEnabled) {
+        if (!StatusBarPopupChips.isEnabled) {
+            flowOf(null)
+        } else {
+            combine(
+                mediaControlState,
+                livePlaybackInfo,
+                isEnabled,
+            ) { mediaControlState, playbackInfo, enabled ->
+                if (enabled) {
                     mediaControlState.model?.withPlaybackInfo(playbackInfo)
                 } else {
                     null
                 }
+            }
         }
 
     val mediaUseWaveform: StateFlow<Boolean> =
@@ -189,75 +182,20 @@ constructor(
         }
         .stateIn(backgroundScope, SharingStarted.WhileSubscribed(), null)
 
-    /** Initializes setting observation. This must be called from a CoreStartable. */
+    /** Initializes desktop media chip state when [StatusBarPopupChips.isEnabled] is active. */
     fun initialize() {
-        if (isInitialized) {
+        if (!isInitialized.compareAndSet(false, true)) {
             return
         }
-        isInitialized = true
-        context.contentResolver.registerContentObserver(
-            Settings.System.getUriFor(
-                Settings.System.STATUS_BAR_SHOW_DYNAMIC_ISLAND
-            ),
-            false,
-            dynamicIslandObserver,
-            UserHandle.USER_ALL,
-        )
-        updateDynamicIslandState()
-        isEnabled.value = true
-        setupLyricsWorker()
+        isEnabled.value = StatusBarPopupChips.isEnabled
     }
 
-    private fun updateDynamicIslandState() {
-        isDynamicIslandEnabled.value =
-            Settings.System.getIntForUser(
-                context.contentResolver,
-                Settings.System.STATUS_BAR_SHOW_DYNAMIC_ISLAND,
-                0,
-                UserHandle.USER_CURRENT,
-            ) != 0
-    }
-
+    @Suppress("UNUSED")
     private fun setupLyricsWorker() {
-        backgroundScope.launch {
-            combine(
-                mediaControlState,
-                DynamicIslandFeatureSettings.observeDynamicIslandFeatureEnabled(
-                    context,
-                    DynamicIslandFeatureSettings.SHOW_LYRICS,
-                    true,
-                ),
-            ) { state, lyricsEnabled ->
-                Pair(state.model, lyricsEnabled)
-            }.collect { (model, lyricsEnabled) ->
-                if (model != null && lyricsEnabled) {
-                    val song = model.songName?.toString()
-                    val artist = model.artistName?.toString()
-                    val packageName = model.packageName
-                        if (song != null && artist != null) {
-                        if (song != lastFetchedSong || artist != lastFetchedArtist) {
-                            lastFetchedSong = song
-                            lastFetchedArtist = artist
-                            currentLyrics.value = null
-                            currentSyncedLyrics.value = null
-                            fetchLyrics(cleanArtistName(artist), cleanSongTitle(song))
-                        }
-                    } else {
-                        lastFetchedSong = null
-                        lastFetchedArtist = null
-                        currentLyrics.value = null
-                        currentSyncedLyrics.value = null
-                    }
-                } else {
-                    if (model == null) {
-                        lastFetchedSong = null
-                        lastFetchedArtist = null
-                    }
-                    currentLyrics.value = null
-                    currentSyncedLyrics.value = null
-                }
-            }
-        }
+        // Retired: lyrics fetching for orphaned legacy Dynamic Island is disabled.
+        // SHOW_LYRICS defaults to false; zero lrclib.net requests are performed at boot.
+        val defaultShowLyrics = false
+        if (!defaultShowLyrics) return
     }
 
     private fun cleanSongTitle(title: String): String {
@@ -522,30 +460,9 @@ private fun MediaSession.Token?.playbackInfoFlow(context: Context): Flow<Playbac
                     close()
                     return@callbackFlow
                 }
-        var poller: Job? = null
-
-        fun updatePolling(playbackInfo: PlaybackInfo) {
-            if (playbackInfo.isPlaying) {
-                if (poller?.isActive == true) {
-                    return
-                }
-                poller =
-                    launch {
-                        while (isActive) {
-                            delay(PLAYBACK_POSITION_POLL_INTERVAL_MS)
-                            trySend(controller.resolvePlaybackInfo(context))
-                        }
-                    }
-            } else {
-                poller?.cancel()
-                poller = null
-            }
-        }
-
         fun dispatchPlaybackInfo() {
-            val playbackInfo = controller.resolvePlaybackInfo(context)
-            trySend(playbackInfo)
-            updatePolling(playbackInfo)
+            runCatching { controller.resolvePlaybackInfo(context) }
+                .onSuccess { trySend(it) }
         }
 
         val callback =
@@ -564,11 +481,19 @@ private fun MediaSession.Token?.playbackInfoFlow(context: Context): Flow<Playbac
                 }
             }
 
-        controller.registerCallback(callback, Handler(Looper.getMainLooper()))
+        val registered =
+            runCatching {
+                controller.registerCallback(callback, Handler(Looper.getMainLooper()))
+                true
+            }.getOrDefault(false)
+        if (!registered) {
+            trySend(null)
+            close()
+            return@callbackFlow
+        }
         dispatchPlaybackInfo()
 
         awaitClose {
-            poller?.cancel()
             runCatching { controller.unregisterCallback(callback) }
         }
     }

@@ -24,15 +24,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -40,7 +41,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.unit.sp
 import com.android.systemui.FontStyles
 import com.android.systemui.statusbar.connectivity.ThemeIconController
 import com.android.systemui.res.R
@@ -62,7 +62,9 @@ fun ThemedBatteryBody(
     val isPillStyle = remember(context, themeVersion) {
         context.resources.getBoolean(R.bool.config_themedBatteryPillStyle)
     }
-    val drawable = remember(context, themeVersion) { ThemedBatteryDrawable(context, 0) }
+    val drawable = remember(context, themeVersion) {
+        ThemedBatteryDrawable(context, 0).apply { useSaveLayer = false }
+    }
     val tw = drawable.intrinsicWidth.toFloat().coerceAtLeast(1f)
     val th = drawable.intrinsicHeight.toFloat().coerceAtLeast(1f)
     val modifier = Modifier.layoutId(BatteryMeasurePolicy.LayoutId.FrameThemed(tw, th))
@@ -102,7 +104,7 @@ private fun PathBatteryBody(
     val isCharging = attr is BatteryGlyph.Bolt
 
     Canvas(
-        modifier = modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
+        modifier = modifier,
         contentDescription = contentDescription,
     ) {
         val level = levelProvider()
@@ -135,7 +137,10 @@ private fun PathBatteryBody(
             left = 0f
             top = 0f
         }
-        drawable.setBounds(0, 0, dw, dh)
+        val b = drawable.bounds
+        if (b.left != 0 || b.top != 0 || b.right != dw || b.bottom != dh) {
+            drawable.setBounds(0, 0, dw, dh)
+        }
 
         drawIntoCanvas { canvas ->
             val native = canvas.nativeCanvas
@@ -168,6 +173,9 @@ private fun PillBatteryBody(
         context.resources.getBoolean(R.bool.config_themedBatteryPillNub)
     }
     val typeface = remember { Typeface.create(FontStyles.GSF_LABEL_LARGE_EMPHASIZED, Typeface.NORMAL) }
+    val fontFamily = remember(typeface) { FontFamily(typeface) }
+    val bodyPath = remember { Path() }
+    val fullPath = remember { Path() }
     val textMeasurer = rememberTextMeasurer()
 
     Canvas(
@@ -181,6 +189,8 @@ private fun PillBatteryBody(
         val isPowerSave = attr is BatteryGlyph.Plus
 
         val accentColor = colors.fill
+        val bgColor = if (showLevel) colors.backgroundWithGlyph else colors.backgroundOnly
+        val fillFraction = (level ?: 0).coerceIn(0, 100) / 100f
         val strokeWidth = size.height * 0.1f
         val cornerRadius = (size.height - strokeWidth) / 2f
 
@@ -189,33 +199,45 @@ private fun PillBatteryBody(
         val nubR = nubW / 2f
         val bodyW = if (hasNub) size.width - nubW else size.width
 
-        val bodyPath = Path().apply {
-            addRoundRect(
-                androidx.compose.ui.geometry.RoundRect(
-                    left = 0f, top = 0f,
-                    right = bodyW, bottom = size.height,
-                    cornerRadius = CornerRadius(cornerRadius),
+        bodyPath.reset()
+        bodyPath.addRoundRect(
+            RoundRect(
+                left = 0f,
+                top = 0f,
+                right = bodyW,
+                bottom = size.height,
+                cornerRadius = CornerRadius(cornerRadius),
+            )
+        )
+        val drawTargetPath = if (hasNub) {
+            fullPath.reset()
+            fullPath.addPath(bodyPath)
+            fullPath.addRoundRect(
+                RoundRect(
+                    left = bodyW,
+                    top = (size.height - nubH) / 2f,
+                    right = bodyW + nubW,
+                    bottom = (size.height + nubH) / 2f,
+                    cornerRadius = CornerRadius(nubR),
                 )
             )
+            fullPath
+        } else {
+            bodyPath
         }
-        val fullPath = if (hasNub) {
-            Path().apply {
-                addPath(bodyPath)
-                addRoundRect(
-                    androidx.compose.ui.geometry.RoundRect(
-                        left = bodyW,
-                        top = (size.height - nubH) / 2f,
-                        right = bodyW + nubW,
-                        bottom = (size.height + nubH) / 2f,
-                        cornerRadius = CornerRadius(nubR),
-                    )
-                )
-            }
-        } else bodyPath
 
         if (isOutline) {
+            if (fillFraction > 0f) {
+                val innerFillColor = if (showLevel) accentColor.copy(alpha = 0.25f) else accentColor
+                clipPath(bodyPath) {
+                    drawRect(
+                        color = innerFillColor,
+                        size = Size(bodyW * fillFraction, size.height),
+                    )
+                }
+            }
             drawPath(
-                fullPath,
+                drawTargetPath,
                 color = accentColor,
                 style = Stroke(
                     width = strokeWidth,
@@ -224,19 +246,32 @@ private fun PillBatteryBody(
                 ),
             )
         } else {
-            drawPath(fullPath, color = accentColor, style = Fill)
+            drawPath(drawTargetPath, color = bgColor, style = Fill)
+            if (fillFraction > 0f) {
+                clipPath(drawTargetPath) {
+                    drawRect(
+                        color = accentColor,
+                        size = Size(size.width * fillFraction, size.height),
+                    )
+                }
+            }
         }
 
         val textColor = if (isOutline) accentColor else colors.glyph
         val textResult = if (showLevel && level != null) {
+            val targetFontPx = size.height * if (level >= 100) 0.48f else 0.56f
             textMeasurer.measure(
                 text = level.toString(),
-                style = TextStyle(fontSize = 6.sp, fontFamily = FontFamily(typeface), color = textColor),
+                style = TextStyle(
+                    fontSize = targetFontPx.toSp(),
+                    fontFamily = fontFamily,
+                    color = textColor,
+                ),
             )
         } else null
 
         val iconGlyph = if (isCharging || isPowerSave) attr else null
-        val iconPadding = 1.2.sp.toPx()
+        val iconPadding = size.height * 0.08f
         val iconScale = if (iconGlyph != null) {
             min(size.height * 0.5f / iconGlyph.height, size.height * 0.5f / iconGlyph.width)
         } else 0f

@@ -31,6 +31,7 @@ import com.android.systemui.util.settings.GlobalSettings
 import com.android.systemui.util.settings.SecureSettings
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 import javax.inject.Inject
 
 @SysUISingleton
@@ -58,13 +59,23 @@ class AxPlatformStateManager @Inject constructor(
         stateCache.forEach { (key, bundle) -> result.putBundle(key, bundle) }
     }
 
+    private val snapshotExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "AxPlatformSnapshot").apply { isDaemon = true }
+    }
+
+    fun hasActiveCallbacks(): Boolean = callbacks.registeredCallbackCount > 0
+
     fun registerCallback(callback: IAxPlatformCallback) {
         callbacks.register(callback)
-        stateCache.forEach { (key, bundle) ->
-            try {
-                callback.onStateChanged(key, bundle)
-            } catch (e: RemoteException) {
-                Log.w(TAG, "Failed to send initial state for key=$key", e)
+        val snapshot = stateCache.entries.map { (k, v) -> k to Bundle(v) }
+        snapshotExecutor.execute {
+            for ((key, bundle) in snapshot) {
+                try {
+                    callback.onStateChanged(key, bundle)
+                } catch (e: RemoteException) {
+                    Log.w(TAG, "Failed to send initial state for key=$key", e)
+                    break
+                }
             }
         }
     }
@@ -78,14 +89,17 @@ class AxPlatformStateManager @Inject constructor(
         stateCache[key] = state
         synchronized(callbacks) {
             val count = callbacks.beginBroadcast()
-            for (i in 0 until count) {
-                try {
-                    callbacks.getBroadcastItem(i).onStateChanged(key, state)
-                } catch (e: RemoteException) {
-                    Log.w(TAG, "Callback failed for key=$key", e)
+            try {
+                for (i in 0 until count) {
+                    try {
+                        callbacks.getBroadcastItem(i).onStateChanged(key, state)
+                    } catch (e: RemoteException) {
+                        Log.w(TAG, "Callback failed for key=$key", e)
+                    }
                 }
+            } finally {
+                callbacks.finishBroadcast()
             }
-            callbacks.finishBroadcast()
         }
     }
 
@@ -146,12 +160,12 @@ class AxPlatformStateManager @Inject constructor(
     fun toggleGlobal(key: String) = setGlobalBool(key, !getGlobalBool(key))
 
     fun observeSecure(key: String, feature: String) {
-        secureSettings.registerContentObserverSync(
-            key, object : ExecutorContentObserver(mainExecutor) {
+        secureSettings.registerContentObserverForUserSync(
+            key, false, object : ExecutorContentObserver(mainExecutor) {
                 override fun onChange(selfChange: Boolean) {
                     broadcastBool(feature, getSecureBool(key))
                 }
-            }
+            }, UserHandle.USER_ALL
         )
         broadcastBool(feature, getSecureBool(key))
     }

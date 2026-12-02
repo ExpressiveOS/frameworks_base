@@ -22,9 +22,11 @@ internal class NeonStyleRenderer(
     private val settings: PulseSettingsRepository
 ) : PulseStyleRenderer {
 
+    private val glowBlurFilter = BlurMaskFilter(12f, BlurMaskFilter.Blur.NORMAL)
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
+        maskFilter = glowBlurFilter
     }
 
     private val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -80,7 +82,6 @@ internal class NeonStyleRenderer(
             corePaint.color = Color.argb(255, 255, 255, 255)
 
             glowPaint.color = Color.argb(180, r, g, b)
-            glowPaint.maskFilter = BlurMaskFilter(12f, BlurMaskFilter.Blur.NORMAL)
         }
     }
 
@@ -93,7 +94,7 @@ internal class NeonStyleRenderer(
     }
 
     override fun draw(canvas: Canvas, viewWidth: Int, viewHeight: Int) {
-        val count = barRects.size
+        val count = minOf(barRects.size, currentHeights.size)
 
         for (i in 0 until count) {
             val rect = barRects[i]

@@ -16,10 +16,12 @@
 
 package com.android.systemui.display
 
+import android.content.Context
 import android.database.ContentObserver
 import android.os.UserHandle
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Main
+import com.android.systemui.settings.UserTracker
 import com.android.systemui.util.settings.SecureSettings
 import java.util.concurrent.Executor
 import javax.inject.Inject
@@ -31,6 +33,7 @@ import kotlinx.coroutines.flow.asStateFlow
 class VehicleMotionCuesSettings @Inject constructor(
     private val secureSettings: SecureSettings,
     @Main private val mainExecutor: Executor,
+    private val userTracker: UserTracker,
 ) {
     companion object {
         const val KEY_ENABLED = "vehicle_motion_cues"
@@ -61,6 +64,13 @@ class VehicleMotionCuesSettings @Inject constructor(
             }
         }
 
+    private val userChangedCallback =
+        object : UserTracker.Callback {
+            override fun onUserChanged(newUser: Int, userContext: Context) {
+                refresh()
+            }
+        }
+
     private var initialized = false
 
     fun init() {
@@ -79,32 +89,34 @@ class VehicleMotionCuesSettings @Inject constructor(
         secureSettings.registerContentObserverForUserSync(
             KEY_DOT_COUNT, false, settingsObserver, UserHandle.USER_ALL,
         )
+        userTracker.addCallback(userChangedCallback, mainExecutor)
     }
 
     fun setEnabled(enabled: Boolean) {
-        secureSettings.putIntForUser(KEY_ENABLED, if (enabled) 1 else 0, UserHandle.USER_CURRENT)
+        secureSettings.putIntForUser(KEY_ENABLED, if (enabled) 1 else 0, userTracker.userId)
     }
 
     fun setDotSize(value: Float) {
-        secureSettings.putFloatForUser(KEY_DOT_SIZE, value, UserHandle.USER_CURRENT)
+        secureSettings.putFloatForUser(KEY_DOT_SIZE, value, userTracker.userId)
     }
 
     fun setSensitivity(value: Float) {
-        secureSettings.putFloatForUser(KEY_SENSITIVITY, value, UserHandle.USER_CURRENT)
+        secureSettings.putFloatForUser(KEY_SENSITIVITY, value, userTracker.userId)
     }
 
     fun setDotCount(value: Int) {
-        secureSettings.putIntForUser(KEY_DOT_COUNT, value, UserHandle.USER_CURRENT)
+        secureSettings.putIntForUser(KEY_DOT_COUNT, value, userTracker.userId)
     }
 
     private fun refresh() {
+        val userId = userTracker.userId
         _isEnabled.value =
-            secureSettings.getIntForUser(KEY_ENABLED, 0, UserHandle.USER_CURRENT) == 1
+            secureSettings.getIntForUser(KEY_ENABLED, 0, userId) == 1
         _dotSize.value =
-            secureSettings.getFloatForUser(KEY_DOT_SIZE, DEFAULT_DOT_SIZE, UserHandle.USER_CURRENT)
+            secureSettings.getFloatForUser(KEY_DOT_SIZE, DEFAULT_DOT_SIZE, userId)
         _sensitivity.value =
-            secureSettings.getFloatForUser(KEY_SENSITIVITY, DEFAULT_SENSITIVITY, UserHandle.USER_CURRENT)
+            secureSettings.getFloatForUser(KEY_SENSITIVITY, DEFAULT_SENSITIVITY, userId)
         _dotCount.value =
-            secureSettings.getIntForUser(KEY_DOT_COUNT, DEFAULT_DOT_COUNT, UserHandle.USER_CURRENT)
+            secureSettings.getIntForUser(KEY_DOT_COUNT, DEFAULT_DOT_COUNT, userId)
     }
 }

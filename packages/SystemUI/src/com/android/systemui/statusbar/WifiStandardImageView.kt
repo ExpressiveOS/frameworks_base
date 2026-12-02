@@ -50,12 +50,22 @@ class WifiStandardImageView @JvmOverloads constructor(
 
         if (drawableId == 0) {
             visibility = GONE
-            layoutParams = (layoutParams as MarginLayoutParams).apply { marginEnd = 0 }
+            (layoutParams as? MarginLayoutParams)?.let { params ->
+                if (params.marginEnd != 0) {
+                    params.marginEnd = 0
+                    layoutParams = params
+                }
+            }
         } else {
             setImageResource(drawableId)
             visibility = VISIBLE
-            layoutParams = (layoutParams as MarginLayoutParams).apply {
-                marginEnd = resources.getDimensionPixelSize(R.dimen.status_bar_airplane_spacer_width)
+            (layoutParams as? MarginLayoutParams)?.let { params ->
+                val targetMargin =
+                    resources.getDimensionPixelSize(R.dimen.status_bar_airplane_spacer_width)
+                if (params.marginEnd != targetMargin) {
+                    params.marginEnd = targetMargin
+                    layoutParams = params
+                }
             }
         }
     }

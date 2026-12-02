@@ -127,9 +127,17 @@ public class SyncTile extends QSTileImpl<BooleanState> {
             mSyncObserverHandle = ContentResolver.addStatusChangeListener(
                     ContentResolver.SYNC_OBSERVER_TYPE_SETTINGS, mSyncObserver);
         } else {
-            ContentResolver.removeStatusChangeListener(mSyncObserverHandle);
-            mSyncObserverHandle = null;
+            if (mSyncObserverHandle != null) {
+                ContentResolver.removeStatusChangeListener(mSyncObserverHandle);
+                mSyncObserverHandle = null;
+            }
         }
+    }
+
+    @Override
+    protected void handleDestroy() {
+        handleSetListening(false);
+        super.handleDestroy();
     }
 
     private SyncStatusObserver mSyncObserver = new SyncStatusObserver() {

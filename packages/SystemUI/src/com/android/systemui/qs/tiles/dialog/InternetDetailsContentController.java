@@ -296,19 +296,28 @@ public class InternetDetailsContentController implements AccessPointController.A
             new HotspotController.Callback() {
                 @Override
                 public void onHotspotChanged(boolean enabled, int numDevices) {
-                    mCallback.onHotspotChanged();
+                    mHandler.post(() -> {
+                        final InternetDialogCallback cb = mCallback;
+                        if (cb != null) cb.onHotspotChanged();
+                    });
                 }
 
                 @Override
                 public void onHotspotAvailabilityChanged(boolean available) {
-                    mCallback.onHotspotChanged();
+                    mHandler.post(() -> {
+                        final InternetDialogCallback cb = mCallback;
+                        if (cb != null) cb.onHotspotChanged();
+                    });
                 }
             };
 
     private final INetworkPolicyListener mPolicyListener = new NetworkPolicyManager.Listener() {
         @Override
         public void onRestrictBackgroundChanged(final boolean isDataSaving) {
-            mCallback.onHotspotChanged();
+            mHandler.post(() -> {
+                final InternetDialogCallback cb = mCallback;
+                if (cb != null) cb.onHotspotChanged();
+            });
         }
     };
 
@@ -452,7 +461,6 @@ public class InternetDetailsContentController implements AccessPointController.A
         mKeyguardUpdateMonitor.removeCallback(mKeyguardUpdateCallback);
         mConnectivityManager.unregisterNetworkCallback(mConnectivityManagerNetworkCallback);
         mConnectedWifiInternetMonitor.unregisterCallback();
-        mCallback = null;
         mHotspotController.removeCallback(mHotspotCallback);
         mPolicyManager.unregisterListener(mPolicyListener);
 
@@ -463,6 +471,7 @@ public class InternetDetailsContentController implements AccessPointController.A
                 Log.w(TAG, "Unable to unregister callback for modem state changes : " + e);
             }
         }
+        mCallback = null;
     }
 
     /**

@@ -61,6 +61,7 @@ import java.util.ArrayList;
 import java.util.concurrent.Executor;
 
 import javax.inject.Inject;
+import android.os.RemoteCallbackList;
 
 /**
  * A service which records the device screen and optionally microphone input.
@@ -319,6 +320,7 @@ public class RecordingService extends Service implements ScreenMediaRecorderList
     @Override
     public void onDestroy() {
         mController.removeCallback((ScreenRecordUxController.StateChangeCallback) mBinder);
+        mBinder.destroy();
         super.onDestroy();
     }
 
@@ -688,7 +690,9 @@ public class RecordingService extends Service implements ScreenMediaRecorderList
     private class RecordingServiceBinder extends IRemoteRecording.Stub
             implements ScreenRecordUxController.StateChangeCallback {
 
-        private ArrayList<IRecordingCallback> mCallbackList = new ArrayList<>();
+        private final Object mCallbackLock = new Object();
+        private final RemoteCallbackList<IRecordingCallback> mCallbackList =
+                new RemoteCallbackList<>();
 
         @Override
         public void startRecording() throws RemoteException {
@@ -715,33 +719,55 @@ public class RecordingService extends Service implements ScreenMediaRecorderList
         }
 
         public void addRecordingCallback(IRecordingCallback callback) throws RemoteException {
-            if (!mCallbackList.contains(callback)) {
-                mCallbackList.add(callback);
+            if (callback != null) {
+                mCallbackList.register(callback);
             }
         }
 
         public void removeRecordingCallback(IRecordingCallback callback) throws RemoteException {
-            mCallbackList.remove(callback);
+            if (callback != null) {
+                mCallbackList.unregister(callback);
+            }
+        }
+
+        void destroy() {
+            synchronized (mCallbackLock) {
+                mCallbackList.kill();
+            }
         }
 
         @Override
         public void onRecordingStart() {
-            for (IRecordingCallback callback : mCallbackList) {
+            synchronized (mCallbackLock) {
+                final int count = mCallbackList.beginBroadcast();
                 try {
-                    callback.onRecordingStart();
-                } catch (RemoteException e) {
-                    // do nothing
+                    for (int i = 0; i < count; i++) {
+                        try {
+                            mCallbackList.getBroadcastItem(i).onRecordingStart();
+                        } catch (RemoteException e) {
+                            // Dead remote callback will be cleaned up by RemoteCallbackList
+                        }
+                    }
+                } finally {
+                    mCallbackList.finishBroadcast();
                 }
             }
         }
 
         @Override
         public void onRecordingEnd() {
-            for (IRecordingCallback callback : mCallbackList) {
+            synchronized (mCallbackLock) {
+                final int count = mCallbackList.beginBroadcast();
                 try {
-                    callback.onRecordingEnd();
-                } catch (RemoteException e) {
-                    // do nothing
+                    for (int i = 0; i < count; i++) {
+                        try {
+                            mCallbackList.getBroadcastItem(i).onRecordingEnd();
+                        } catch (RemoteException e) {
+                            // Dead remote callback will be cleaned up by RemoteCallbackList
+                        }
+                    }
+                } finally {
+                    mCallbackList.finishBroadcast();
                 }
             }
         }

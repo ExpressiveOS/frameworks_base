@@ -131,34 +131,34 @@ interface Vote {
     // For internal application to limit display modes to specific ids
     int PRIORITY_SYSTEM_REQUESTED_MODES = 18;
 
+    // User preferred refresh rate for specific apps (strictly below Low Power / Thermal / Proximity)
+    int PRIORITY_USER_PREFERRED = 19;
+
+    // Force display to requested refresh rate in MEMC mode (strictly below Low Power / Thermal / Proximity)
+    int PRIORITY_MEMC = 20;
+
     // PRIORITY_LOW_POWER_MODE_MODES limits display modes to specific refreshRate-vsync pairs if
     // Settings.Global.LOW_POWER_MODE is on.
     // Lower priority that PRIORITY_LOW_POWER_MODE_RENDER_RATE and if discarded (due to other
     // higher priority votes), render rate limit can still apply
-    int PRIORITY_LOW_POWER_MODE_MODES = 19;
+    int PRIORITY_LOW_POWER_MODE_MODES = 21;
 
     // PRIORITY_LOW_POWER_MODE_RENDER_RATE force the render frame rate to [0, 60HZ] if
     // Settings.Global.LOW_POWER_MODE is on.
-    int PRIORITY_LOW_POWER_MODE_RENDER_RATE = 20;
+    int PRIORITY_LOW_POWER_MODE_RENDER_RATE = 22;
 
     // PRIORITY_FLICKER_REFRESH_RATE_SWITCH votes for disabling refresh rate switching. If the
     // higher priority voters' result is a range, it will fix the rate to a single choice.
     // It's used to avoid refresh rate switches in certain conditions which may result in the
     // user seeing the display flickering when the switches occur.
-    int PRIORITY_FLICKER_REFRESH_RATE_SWITCH = 21;
+    int PRIORITY_FLICKER_REFRESH_RATE_SWITCH = 23;
 
     // Force display to [0, 60HZ] if skin temperature is at or above CRITICAL.
-    int PRIORITY_SKIN_TEMPERATURE = 22;
+    int PRIORITY_SKIN_TEMPERATURE = 24;
 
     // The proximity sensor needs the refresh rate to be locked in order to function, so this is
     // set to a high priority.
-    int PRIORITY_PROXIMITY = 23;
-
-    // User preferred refresh rate for specific apps
-    int PRIORITY_USER_PREFERRED = 24;
-
-    // Force display to requested refresh rate in MEMC mode
-    int PRIORITY_MEMC = 25;
+    int PRIORITY_PROXIMITY = 25;
 
     // The Under-Display Fingerprint Sensor (UDFPS) needs the refresh rate to be locked in order
     // to function, so this needs to be the highest priority of all votes.

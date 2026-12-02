@@ -622,11 +622,32 @@ class AxPlatformObservers @Inject constructor(
         })
     }
 
+    private var lastExportedDozeAmount: Float = -1f
+    private var lastDozeExportUptimeMs: Long = 0L
+
     private val dozeCallback = object : StatusBarStateController.StateListener {
         override fun onStateChanged(newState: Int) = exportKeyguardInfo()
-        override fun onDozingChanged(isDozing: Boolean) = exportDozeInfo()
+        override fun onDozingChanged(isDozing: Boolean) {
+            lastExportedDozeAmount = statusBarStateController.dozeAmount
+            lastDozeExportUptimeMs = android.os.SystemClock.uptimeMillis()
+            exportDozeInfo()
+        }
         override fun onPulsingChanged(pulsing: Boolean) = exportDozeInfo()
-        override fun onDozeAmountChanged(linear: Float, eased: Float) = exportDozeInfo()
+        override fun onDozeAmountChanged(linear: Float, eased: Float) {
+            val isEndpoint = linear <= 0f || linear >= 1f
+            if (!isEndpoint && !stateManager.hasActiveCallbacks()) return
+            val now = android.os.SystemClock.uptimeMillis()
+            val delta = kotlin.math.abs(linear - lastExportedDozeAmount)
+            if (isEndpoint && linear != lastExportedDozeAmount) {
+                lastExportedDozeAmount = linear
+                lastDozeExportUptimeMs = now
+                exportDozeInfo()
+            } else if (delta >= 0.1f && now - lastDozeExportUptimeMs >= 100L) {
+                lastExportedDozeAmount = linear
+                lastDozeExportUptimeMs = now
+                exportDozeInfo()
+            }
+        }
     }
 
     private val keyguardCallback = object : KeyguardStateController.Callback {

@@ -9,5 +9,5 @@
     <color name="mobile_data_dialog_checkbox_text">@color/materialColorOnSurface</color>
 
     <!-- Notification counter -->
-    <color name="notification_number_text_color">#ff000000</color>
+    <color name="notification_number_text_color">@color/materialColorOnSurface</color>
 </resources>

@@ -9277,7 +9277,8 @@ public class NotificationManagerService extends SystemService {
                     SmallHash.hash(Objects.hashCode(tag) ^ id));
         }
 
-        if (AxSandboxService.get().isPackageHidden(pkg, userId)) {
+        if (AxSandboxService.get().isPackageHidden(pkg, userId)
+                && (Objects.equals(pkg, opPkg) || isCallerSystemOrPhone())) {
             try {
                 String key = pkg + "|" + (tag != null ? tag : "") + "|" + id;
                 AxSandboxService.get().onHiddenNotificationRemoved(key);
@@ -9379,27 +9380,6 @@ public class NotificationManagerService extends SystemService {
                 callingUid, incomingUserId, true, false, "enqueueNotification", pkg);
         final UserHandle user = UserHandle.of(userId);
 
-        final boolean isHiddenApp = AxSandboxService.get().isPackageHidden(pkg, userId);
-        if (isHiddenApp) {
-            try {
-                String key = pkg + "|" + (tag != null ? tag : "") + "|" + id;
-                Icon appIcon = notification.getSmallIcon();
-                CharSequence title = notification.extras.getCharSequence(Notification.EXTRA_TITLE);
-                CharSequence text = notification.extras.getCharSequence(Notification.EXTRA_TEXT);
-                PendingIntent contentIntent = notification.contentIntent;
-                long postTime = System.currentTimeMillis();
-
-                HiddenNotificationInfo info = new HiddenNotificationInfo(
-                        key, pkg, appIcon, title, text, contentIntent, postTime, userId);
-
-                AxSandboxService.get().onHiddenNotificationPosted(info);
-                Slog.d(TAG, "Redirected notification from hidden app: " + pkg);
-                return true;
-            } catch (Exception e) {
-                Slog.w(TAG, "Failed to redirect hidden app notification: " + pkg, e);
-            }
-        }
-
         // Can throw a SecurityException if the calling uid doesn't have permission to post
         // as "pkg"
         int notificationUid = INVALID_UID;
@@ -9425,6 +9405,30 @@ public class NotificationManagerService extends SystemService {
         notification.overrideAllowlistToken(ALLOWLIST_TOKEN);
 
         checkRestrictedCategories(notification);
+
+        // Only intercept hidden-app notifications AFTER caller identity, uid resolution,
+        // and allowlist token verification have succeeded (CP-P0-04).
+        if (AxSandboxService.get().isPackageHidden(pkg, userId)) {
+            try {
+                String key = pkg + "|" + (tag != null ? tag : "") + "|" + id;
+                Icon appIcon = notification.getSmallIcon();
+                CharSequence title = notification.extras != null
+                        ? notification.extras.getCharSequence(Notification.EXTRA_TITLE) : null;
+                CharSequence text = notification.extras != null
+                        ? notification.extras.getCharSequence(Notification.EXTRA_TEXT) : null;
+                PendingIntent contentIntent = notification.contentIntent;
+                long postTime = System.currentTimeMillis();
+
+                HiddenNotificationInfo info = new HiddenNotificationInfo(
+                        key, pkg, appIcon, title, text, contentIntent, postTime, userId);
+
+                AxSandboxService.get().onHiddenNotificationPosted(info);
+                Slog.d(TAG, "Redirected notification from hidden app: " + pkg);
+                return true;
+            } catch (Exception e) {
+                Slog.w(TAG, "Failed to redirect hidden app notification: " + pkg, e);
+            }
+        }
 
         // Notifications passed to setForegroundService() have FLAG_FOREGROUND_SERVICE,
         // but it's also possible that the app has called notify() with an update to an

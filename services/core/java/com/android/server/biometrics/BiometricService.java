@@ -266,6 +266,7 @@ public class BiometricService extends SystemService {
         // migrating, which is complicated, let's just keep using the existing settings.
         private final boolean mUseLegacyFaceOnlySettings;
         private final boolean mUseFingerprint;
+        private final boolean mUseFace;
         private final boolean mCanUseBiometrics;
 
         // Only used for legacy face-only devices
@@ -342,16 +343,15 @@ public class BiometricService extends SystemService {
 
             mUseFingerprint = context.getPackageManager()
                     .hasSystemFeature(PackageManager.FEATURE_FINGERPRINT);
-            final boolean hasFace = context.getPackageManager()
+            mUseFace = context.getPackageManager()
                     .hasSystemFeature(PackageManager.FEATURE_FACE);
 
             // Use the legacy setting on face-only devices that shipped on or before Q
             mUseLegacyFaceOnlySettings =
                     (Build.VERSION.DEVICE_INITIAL_SDK_INT <= Build.VERSION_CODES.Q
-                    && hasFace && !mUseFingerprint);
+                    && mUseFace && !mUseFingerprint);
 
-
-            mCanUseBiometrics = mUseLegacyFaceOnlySettings || mUseFingerprint;
+            mCanUseBiometrics = mUseLegacyFaceOnlySettings || mUseFingerprint || mUseFace;
 
             addBiometricListenersForMandatoryBiometrics(fingerprintManager, faceManager);
             updateContentObserver();
@@ -362,32 +362,50 @@ public class BiometricService extends SystemService {
 
             if (mUseLegacyFaceOnlySettings) {
                 mContentResolver.registerContentObserver(
-                        FACE_KEYGUARD_ENABLED,
+                        FACE_UNLOCK_KEYGUARD_ENABLED,
                         false /* notifyForDescendants */,
                         this /* observer */,
-                        UserHandle.USER_ALL
-                );
+                        UserHandle.USER_ALL);
                 mContentResolver.registerContentObserver(
-                        FACE_APP_ENABLED,
+                        FACE_UNLOCK_APP_ENABLED,
                         false /* notifyForDescendants */,
                         this /* observer */,
-                        UserHandle.USER_ALL
-                );
-            }
-
-            if (mUseFingerprint) {
+                        UserHandle.USER_ALL);
+            } else {
                 mContentResolver.registerContentObserver(
-                        FINGERPRINT_KEYGUARD_ENABLED,
+                        BIOMETRIC_KEYGUARD_ENABLED,
                         false /* notifyForDescendants */,
                         this /* observer */,
-                        UserHandle.USER_ALL
-                );
+                        UserHandle.USER_ALL);
                 mContentResolver.registerContentObserver(
-                        FINGERPRINT_APP_ENABLED,
+                        BIOMETRIC_APP_ENABLED,
                         false /* notifyForDescendants */,
                         this /* observer */,
-                        UserHandle.USER_ALL
-                );
+                        UserHandle.USER_ALL);
+                if (mUseFace) {
+                    mContentResolver.registerContentObserver(
+                            FACE_KEYGUARD_ENABLED,
+                            false /* notifyForDescendants */,
+                            this /* observer */,
+                            UserHandle.USER_ALL);
+                    mContentResolver.registerContentObserver(
+                            FACE_APP_ENABLED,
+                            false /* notifyForDescendants */,
+                            this /* observer */,
+                            UserHandle.USER_ALL);
+                }
+                if (mUseFingerprint) {
+                    mContentResolver.registerContentObserver(
+                            FINGERPRINT_KEYGUARD_ENABLED,
+                            false /* notifyForDescendants */,
+                            this /* observer */,
+                            UserHandle.USER_ALL);
+                    mContentResolver.registerContentObserver(
+                            FINGERPRINT_APP_ENABLED,
+                            false /* notifyForDescendants */,
+                            this /* observer */,
+                            UserHandle.USER_ALL);
+                }
             }
 
 

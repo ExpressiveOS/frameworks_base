@@ -11,7 +11,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -59,6 +62,7 @@ import com.android.systemui.res.R
 private fun batteryLevelColor(level: Int): Color =
     if (level > 20) IslandTone.POSITIVE.tint else IslandTone.ALERT.tint
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ChargingExpanded(event: IslandEvent.Charging) {
     val tint = IslandTone.POSITIVE.tint
@@ -73,10 +77,12 @@ internal fun ChargingExpanded(event: IslandEvent.Charging) {
                 else stringResource(R.string.ax_dynamic_bar_charging),
                 color = OnCardText,
                 style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(SpaceMd),
+                verticalArrangement = Arrangement.spacedBy(SpaceXs),
             ) {
                 StatusChip("${event.level}%", tint)
                 if (event.isPowerSave) {
@@ -97,6 +103,7 @@ internal fun ChargingExpanded(event: IslandEvent.Charging) {
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BluetoothExpanded(event: IslandEvent.Bluetooth, interactor: IslandActions) {
     val artwork = event.deviceImage
@@ -141,9 +148,9 @@ internal fun BluetoothExpanded(event: IslandEvent.Bluetooth, interactor: IslandA
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(SpaceMd),
+                verticalArrangement = Arrangement.spacedBy(SpaceXs),
             ) {
                 StatusChip(
                     event.deviceTypeLabel.ifEmpty { stringResource(R.string.ax_dynamic_bar_connected) },
@@ -340,18 +347,25 @@ private fun RingerCard(
 
     Surface(
         onClick = onClick,
-        modifier = modifier.semantics { selected = isSelected },
+        modifier = modifier
+            .defaultMinSize(minWidth = SizeButton, minHeight = SizeButton)
+            .semantics { selected = isSelected },
         shape = ShapeLg,
         color = bg,
     ) {
-        // The tile is already inset; the generous padding these used to carry just made it tall.
         Column(
-            modifier = Modifier.padding(vertical = SpaceMd),
+            modifier = Modifier.padding(horizontal = SpaceXs, vertical = SpaceMd),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(SpaceXs),
         ) {
             Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp))
-            Text(label, color = tint, style = MaterialTheme.typography.labelSmall)
+            Text(
+                label,
+                color = tint,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

@@ -31,7 +31,7 @@ import com.android.systemui.res.R
 class ActivityLauncherUtils(private val context: Context) {
 
     companion object {
-        private const val PERSONALIZATIONS_ACTIVITY = "com.android.settings.Settings\$mistifySettingsLayoutActivity"
+        private const val PERSONALIZATIONS_ACTIVITY = "com.android.settings.Settings\$ExpressiveStudioActivity"
         private const val SERVICE_PACKAGE = "org.omnirom.omnijaws"
     }
 
@@ -82,11 +82,7 @@ class ActivityLauncherUtils(private val context: Context) {
     }
 
     fun launchSettingsComponent(className: String) {
-        val intent = if (className == PERSONALIZATIONS_ACTIVITY) {
-            Intent(Intent.ACTION_MAIN)
-        } else {
-            Intent().setComponent(ComponentName("com.android.settings", className))
-        }
+        val intent = Intent().setComponent(ComponentName("com.android.settings", className))
         activityStarter?.startActivity(intent, true)
     }
 
@@ -136,7 +132,11 @@ class ActivityLauncherUtils(private val context: Context) {
             }
             startIntent(intent)
         } catch (e: Exception) {
-            Toast.makeText(context, "Unable to launch QR Scanner", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                context,
+                context.getString(com.android.internal.R.string.noApplications),
+                Toast.LENGTH_SHORT,
+            ).show()
         }
     }
 
@@ -150,6 +150,7 @@ class ActivityLauncherUtils(private val context: Context) {
     }
 
     private fun showNoDefaultAppFoundToast(@StringRes appTypeResId: Int) {
-        Toast.makeText(context, context.getString(appTypeResId) + " not found", Toast.LENGTH_SHORT).show()
+        val message = context.getString(com.android.internal.R.string.noApplications)
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
     }
 }

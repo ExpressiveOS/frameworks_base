@@ -85,7 +85,7 @@ constructor(
             if (volumePanelOnLeft)
                 View.LAYOUT_DIRECTION_RTL
             else
-                View.LAYOUT_DIRECTION_LTR
+                View.LAYOUT_DIRECTION_LOCALE
 
         if (isVolumeDialogVertical) {
             win.setLayout(

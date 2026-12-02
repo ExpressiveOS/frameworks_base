@@ -546,23 +546,17 @@ public class ComputerEngine implements Computer {
             return false;
         }
 
-        String callingPkg = null;
-        int callingPid = Binder.getCallingPid();
-
-        final ActivityManagerInternal ami = getAmInternal();
-        if (ami != null) {
-            callingPkg = ami.getPackageNameByPid(callingPid);
-        }
-
-        if (callingPkg == null || TextUtils.isEmpty(callingPkg)) {
+        final String[] callingPkgs = getPackagesForUidInternal(callingUid, Process.SYSTEM_UID);
+        if (callingPkgs == null || callingPkgs.length == 0) {
             return false;
         }
 
-        if (PACKAGES_SHOULD_NOT_HIDE.contains(callingPkg)) return false;
-
-        if (AxSandboxService.BLACKLISTED_PACKAGES.contains(callingPkg)) return false;
-
-        if (callingPkg.equals(targetPackage)) return false;
+        for (String callingPkg : callingPkgs) {
+            if (TextUtils.isEmpty(callingPkg)) continue;
+            if (PACKAGES_SHOULD_NOT_HIDE.contains(callingPkg)) return false;
+            if (AxSandboxService.BLACKLISTED_PACKAGES.contains(callingPkg)) return false;
+            if (callingPkg.equals(targetPackage)) return false;
+        }
 
         return true;
     }
@@ -586,13 +580,16 @@ public class ComputerEngine implements Computer {
             return SPOOF_INSTALL_DISABLED;
         }
 
-        String callingPkg = null;
-        final ActivityManagerInternal ami = getAmInternal();
-        if (ami != null) {
-            callingPkg = ami.getPackageNameByPid(Binder.getCallingPid());
-        }
-        if (callingPkg == null || AxSandboxService.BLACKLISTED_PACKAGES.contains(callingPkg) || callingPkg.equals(targetPackage)) {
+        final String[] callingPkgs = getPackagesForUidInternal(callingUid, Process.SYSTEM_UID);
+        if (callingPkgs == null || callingPkgs.length == 0) {
             return SPOOF_INSTALL_DISABLED;
+        }
+        for (String callingPkg : callingPkgs) {
+            if (callingPkg == null
+                    || AxSandboxService.BLACKLISTED_PACKAGES.contains(callingPkg)
+                    || callingPkg.equals(targetPackage)) {
+                return SPOOF_INSTALL_DISABLED;
+            }
         }
 
         final PackageStateInternal ps = mSettings.getPackage(targetPackage);
@@ -614,27 +611,16 @@ public class ComputerEngine implements Computer {
         }
 
         final int callingUid = Binder.getCallingUid();
-
-        String callingPackage = null;
-        int callingPid = Binder.getCallingPid();
-        final ActivityManagerInternal ami = getAmInternal();
-        if (ami != null) {
-            callingPackage = ami.getPackageNameByPid(callingPid);
-        }
-
-        if (callingPackage == null || TextUtils.isEmpty(callingPackage)) {
+        final String[] callingPackages = getPackagesForUidInternal(callingUid, Process.SYSTEM_UID);
+        if (callingPackages == null || callingPackages.length == 0) {
             return false;
         }
 
-        boolean isFinsky = callingPackage.contains("com.android.vending");
-
-        if (isFinsky) return true;
-
-        if (packageName == null || TextUtils.isEmpty(packageName)) {
-            return false;
+        for (String callingPackage : callingPackages) {
+            if (TextUtils.isEmpty(callingPackage)) continue;
+            if (VENDING_PACKAGE.equals(callingPackage)) return true;
+            if (callingPackage.equals(packageName)) return false;
         }
-
-        if (callingPackage.contains(packageName)) return false;
 
         if (packageName.contains("youtube")
             || packageName.contains("microg")
@@ -1802,19 +1788,19 @@ public class ComputerEngine implements Computer {
 
             if ("android".equals(p.getPackageName())) {
                 try {
-                    PlayIntegritySpoofService pifService = PlayIntegritySpoofService.getInstance();
-                    if (pifService.isSpoofSignatureEnabled()) {
-                        String[] callingPackages = getPackagesForUid(callingUid);
-                        boolean isGms = false;
-                        if (callingPackages != null) {
-                            for (String pkg : callingPackages) {
-                                if ("com.google.android.gms".equals(pkg)) {
-                                    isGms = true;
-                                    break;
-                                }
+                    String[] callingPackages = getPackagesForUid(callingUid);
+                    boolean isGms = false;
+                    if (callingPackages != null) {
+                        for (String pkg : callingPackages) {
+                            if ("com.google.android.gms".equals(pkg)) {
+                                isGms = true;
+                                break;
                             }
                         }
-                        if (isGms) {
+                    }
+                    if (isGms) {
+                        PlayIntegritySpoofService pifService = PlayIntegritySpoofService.getInstance();
+                        if (pifService.isSpoofSignatureEnabled()) {
                             Signature pifSignature = new Signature(pifService.getRomSignatureBytes());
                             packageInfo.signatures = new Signature[]{pifSignature};
                             packageInfo.signingInfo = new SigningInfo(

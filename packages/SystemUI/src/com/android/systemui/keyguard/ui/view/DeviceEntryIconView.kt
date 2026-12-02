@@ -50,7 +50,7 @@ constructor(
     attrs: AttributeSet?,
     defStyleAttrs: Int = 0,
     logger: TouchHandlingViewLogger? = null,
-    tunerService: TunerService,
+    private val tunerService: TunerService,
 ) : FrameLayout(context, attrs, defStyleAttrs), TunerService.Tunable {
 
     val touchHandlingView: TouchHandlingView =
@@ -80,6 +80,7 @@ constructor(
     private val packageInstalled = Utils.isPackageInstalled(
         context, "org.expressiveos.udfps.icons"
     )
+    private var isTunerRegistered = false
 
     init {
         setupIconStates()
@@ -91,18 +92,33 @@ constructor(
         addBgImageView()
         addIconImageView()
         addTouchHandlingView()
+    }
 
-        tunerService.addTunable(this, UDFPS_ICON)
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (!isTunerRegistered && packageInstalled) {
+            isTunerRegistered = true
+            fingerprintDrawable.register()
+            tunerService.addTunable(this, UDFPS_ICON)
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        if (isTunerRegistered) {
+            tunerService.removeTunable(this)
+            fingerprintDrawable.destroy()
+            isTunerRegistered = false
+        }
     }
 
     override fun onTuningChanged(key: String?, value: String?) {
         when (key) {
             UDFPS_ICON -> {
-                iconView.setImageDrawable(null)
                 animatedIconDrawable = AnimatedStateListDrawable()
                 setupIconStates()
                 setupIconTransitions()
-                iconView.setImageDrawable(animatedIconDrawable) 
+                iconView.setImageDrawable(animatedIconDrawable)
             }
             else -> return
         }

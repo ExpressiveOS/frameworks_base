@@ -17,6 +17,7 @@
 package com.android.systemui.cutoutprogress.ring;
 
 import android.animation.Animator;
+import android.animation.AnimatorSet;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.TimeInterpolator;
 import android.animation.ValueAnimator;
@@ -61,7 +62,7 @@ public final class OverlayAnimationHelper {
     private final View mHost;
 
     private ValueAnimator mFinishAnim;
-    private ValueAnimator mPulseAnim;
+    private Animator mPulseAnim;
     private ValueAnimator mErrorAnim;
     private ValueAnimator mPreviewAnim;
     private Runnable mPreviewDebounce;
@@ -140,17 +141,48 @@ public final class OverlayAnimationHelper {
     }
 
     private void animatePulse(Runnable then) {
-        if (mPulseAnim != null) mPulseAnim.cancel();
-        mPulseAnim = animate(1f, PULSE_MIN_ALPHA, PULSE_DURATION_MS,
-                new AccelerateDecelerateInterpolator(),
-                f -> completionPulseAlpha = f, null);
-        ValueAnimator second = animate(PULSE_MIN_ALPHA, 1f, PULSE_DURATION_MS,
-                new AccelerateDecelerateInterpolator(),
-                f -> completionPulseAlpha = f, then);
-        mPulseAnim.addListener(new AnimatorListenerAdapter() {
-            @Override public void onAnimationEnd(Animator a) { second.start(); }
+        cancel(mPulseAnim);
+        mPulseAnim = null;
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            completionPulseAlpha = 1f;
+            if (then != null) then.run();
+            return;
+        }
+        ValueAnimator first = ValueAnimator.ofFloat(1f, PULSE_MIN_ALPHA);
+        first.setDuration(PULSE_DURATION_MS);
+        first.setInterpolator(new AccelerateDecelerateInterpolator());
+        first.addUpdateListener(a -> {
+            completionPulseAlpha = (float) a.getAnimatedValue();
+            mHost.invalidate();
         });
-        mPulseAnim.start();
+
+        ValueAnimator second = ValueAnimator.ofFloat(PULSE_MIN_ALPHA, 1f);
+        second.setDuration(PULSE_DURATION_MS);
+        second.setInterpolator(new AccelerateDecelerateInterpolator());
+        second.addUpdateListener(a -> {
+            completionPulseAlpha = (float) a.getAnimatedValue();
+            mHost.invalidate();
+        });
+
+        AnimatorSet set = new AnimatorSet();
+        set.playSequentially(first, second);
+        set.addListener(new AnimatorListenerAdapter() {
+            private boolean mCancelled = false;
+
+            @Override
+            public void onAnimationCancel(Animator a) {
+                mCancelled = true;
+            }
+
+            @Override
+            public void onAnimationEnd(Animator a) {
+                if (!mCancelled && then != null) {
+                    then.run();
+                }
+            }
+        });
+        mPulseAnim = set;
+        set.start();
     }
 
     private void endFinish(Runnable onComplete) {
@@ -188,10 +220,12 @@ public final class OverlayAnimationHelper {
             mHost.invalidate();
         });
         mErrorAnim.addListener(new AnimatorListenerAdapter() {
+            private boolean mCancelled = false;
+            @Override public void onAnimationCancel(Animator a) { mCancelled = true; }
             @Override public void onAnimationEnd(Animator a) {
                 isErrorAnimating = false;
                 errorAlpha = 0f;
-                if (onComplete != null) onComplete.run();
+                if (!mCancelled && onComplete != null) onComplete.run();
                 mHost.invalidate();
             }
         });
@@ -290,7 +324,9 @@ public final class OverlayAnimationHelper {
             mHost.invalidate();
         });
         if (onEnd != null) va.addListener(new AnimatorListenerAdapter() {
-            @Override public void onAnimationEnd(Animator a) { onEnd.run(); }
+            private boolean mCancelled = false;
+            @Override public void onAnimationCancel(Animator a) { mCancelled = true; }
+            @Override public void onAnimationEnd(Animator a) { if (!mCancelled) onEnd.run(); }
         });
         va.start();
         return va;
@@ -313,13 +349,15 @@ public final class OverlayAnimationHelper {
             mHost.invalidate();
         });
         if (onEnd != null) va.addListener(new AnimatorListenerAdapter() {
-            @Override public void onAnimationEnd(Animator a) { onEnd.run(); }
+            private boolean mCancelled = false;
+            @Override public void onAnimationCancel(Animator a) { mCancelled = true; }
+            @Override public void onAnimationEnd(Animator a) { if (!mCancelled) onEnd.run(); }
         });
         va.start();
         return va;
     }
 
-    private static void cancel(ValueAnimator va) {
+    private static void cancel(Animator va) {
         if (va != null) va.cancel();
     }
 }

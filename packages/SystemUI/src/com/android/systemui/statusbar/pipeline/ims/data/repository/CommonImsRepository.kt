@@ -45,6 +45,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
@@ -67,8 +68,7 @@ constructor(
     @Application private val context: Context,
 ) : CommonImsRepository {
 
-    private var subIdRepositoryCache: MutableMap<Int, ImsRepository> =
-        mutableMapOf()
+    private val subIdRepositoryCache = ConcurrentHashMap<Int, ImsRepository>()
 
     private val mobileSubscriptionsChangeEvent: Flow<Unit> =
         if (!hasTelephony()) {
@@ -98,7 +98,7 @@ constructor(
         // Remove any connection repository from the cache that isn't in the new set of IDs. They
         // will get garbage collected once their subscribers go away
         val keep = newIds.toSet()
-        subIdRepositoryCache = subIdRepositoryCache.filterKeys { it in keep }.toMutableMap()
+        subIdRepositoryCache.keys.removeIf { it !in keep }
     }
 
     private fun hasTelephony(): Boolean =
@@ -186,8 +186,7 @@ constructor(
         getOrCreateRepoForSubId(subId)
 
     private fun getOrCreateRepoForSubId(subId: Int) =
-        subIdRepositoryCache[subId]
-            ?: createRepositoryForSubId(subId).also { subIdRepositoryCache[subId] = it }
+        subIdRepositoryCache.computeIfAbsent(subId) { createRepositoryForSubId(it) }
 
     private fun createRepositoryForSubId(subId: Int): ImsRepository {
         return imsRepoFactory.build(subId)

@@ -23,6 +23,7 @@ import android.graphics.RectF;
 public final class CircleRingRenderer implements RingViewRenderer {
 
     private final RectF mBounds = new RectF();
+    private final Paint mShineTmpPaint = new Paint();
 
     @Override
     public void updateBounds(RectF bounds) {
@@ -50,9 +51,9 @@ public final class CircleRingRenderer implements RingViewRenderer {
         for (int i = 0; i < segments; i++) {
             float startAngle = -90f + i * (arcDeg + gapDeg);
             if (i == highlight || i == highlight - 1) {
-                Paint tmp = new Paint(shinePaint);
-                tmp.setAlpha((int)(255 * alpha));
-                canvas.drawArc(mBounds, startAngle, arcDeg, false, tmp);
+                mShineTmpPaint.set(shinePaint);
+                mShineTmpPaint.setAlpha((int)(255 * alpha));
+                canvas.drawArc(mBounds, startAngle, arcDeg, false, mShineTmpPaint);
             } else {
                 canvas.drawArc(mBounds, startAngle, arcDeg, false, basePaint);
             }

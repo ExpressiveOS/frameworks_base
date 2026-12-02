@@ -144,6 +144,7 @@ import java.util.Random;
 import java.util.concurrent.Executor;
 
 import javax.inject.Inject;
+import java.util.concurrent.CopyOnWriteArraySet;
 
 /**
  * A view controller used for Media Playback.
@@ -243,10 +244,15 @@ public class MediaControlPanel {
     @Nullable
     private Runnable mOnSuggestionSpaceVisibleRunnable = null;
 
+    private static final CopyOnWriteArraySet<MediaControlPanel> sPulsePanels =
+            new CopyOnWriteArraySet<>();
+    private static volatile PulseAudioBridge sPulseListenerBridge = null;
+
     private final PulseAudioBridge mPulseAudioBridge;
     private final PulseSettingsRepository mPulseSettingsRepository;
     private boolean mPulseAcquired = false;
     private boolean mLastPulseShouldRun = false;
+    private boolean mListening = false;
 
     private final PaintDrawCallback mNoiseDrawCallback =
             new PaintDrawCallback() {
@@ -351,6 +357,7 @@ public class MediaControlPanel {
         mSeekBarViewModel.onDestroy();
         mMediaViewController.onDestroy();
 
+        sPulsePanels.remove(this);
         if (mPulseAcquired) {
             mPulseAudioBridge.release();
             mPulseAcquired = false;
@@ -386,15 +393,9 @@ public class MediaControlPanel {
      * @param listening True when player should be active. Otherwise, false.
      */
     public void setListening(boolean listening) {
+        mListening = listening;
         mSeekBarViewModel.setListening(listening);
-
-        if (!listening && mPulseAcquired) {
-            mPulseAudioBridge.release();
-            mPulseAcquired = false;
-        } else if (listening && mLastPulseShouldRun && !mPulseAcquired) {
-            mPulseAudioBridge.acquire();
-            mPulseAcquired = true;
-        }
+        updatePulseState();
     }
 
     @VisibleForTesting
@@ -505,13 +506,17 @@ public class MediaControlPanel {
         mTurbulenceNoiseController = new TurbulenceNoiseController(turbulenceNoiseView);
 
         vh.getPulseView().attachExternalRenderer(mPulseAudioBridge.getRenderer(), mPulseSettingsRepository);
-        mLastPulseShouldRun = false; 
-
-        mPulseAudioBridge.setOnPulseEnabledChangedListener(() -> {
-            Log.d("PulseDebug", "pulse enabled changed callback fired");
-            mMainExecutor.execute(this::updatePulseState);
-            return Unit.INSTANCE;
-        });
+        mLastPulseShouldRun = false;
+        sPulsePanels.add(this);
+        if (sPulseListenerBridge != mPulseAudioBridge) {
+            sPulseListenerBridge = mPulseAudioBridge;
+            mPulseAudioBridge.setOnPulseEnabledChangedListener(() -> {
+                for (MediaControlPanel panel : sPulsePanels) {
+                    panel.mMainExecutor.execute(panel::updatePulseState);
+                }
+                return Unit.INSTANCE;
+            });
+        }
 
         mColorSchemeTransition = new ColorSchemeTransition(
                 mContext, mMediaViewHolder, mMultiRippleController, mTurbulenceNoiseController);
@@ -936,10 +941,30 @@ public class MediaControlPanel {
             Drawable artwork;
             boolean isArtworkBound;
             Icon artworkIcon = data.getArtwork();
-            Rect bounds = mContext.getSystemService(android.view.WindowManager.class).getCurrentWindowMetrics().getBounds();
-            int screenWidth = bounds.width();
-            int screenHeight = bounds.height();
-            Drawable albumArt = getScaledBackground(artworkIcon, screenWidth, screenHeight);
+            boolean lsMediaArtEnabled = Settings.System.getIntForUser(
+                    mContext.getContentResolver(),
+                    Settings.System.LS_MEDIA_ART_ENABLED,
+                    0,
+                    UserHandle.USER_CURRENT) == 1;
+            com.android.systemui.media.MediaViewController lsMvc =
+                    com.android.systemui.media.MediaViewController.getOrNull();
+            boolean needFullScreenArt = lsMediaArtEnabled
+                    || (lsMvc != null && lsMvc.isExpandedMusicOpen());
+            Drawable albumArt = null;
+            if (artworkIcon != null) {
+                if (needFullScreenArt) {
+                    Rect bounds = mContext.getSystemService(android.view.WindowManager.class)
+                            .getCurrentWindowMetrics().getBounds();
+                    albumArt = getScaledBackground(artworkIcon, bounds.width(), bounds.height());
+                } else if (Settings.Secure.getIntForUser(
+                        mContext.getContentResolver(),
+                        "ax_dynamic_bar_enabled",
+                        1,
+                        UserHandle.USER_CURRENT) == 1) {
+                    int thumbSize = Math.max(Math.max(finalWidth, finalHeight), 256);
+                    albumArt = getScaledBackground(artworkIcon, thumbSize, thumbSize);
+                }
+            }
             WallpaperColors wallpaperColors = getWallpaperColor(artworkIcon);
             boolean darkTheme = false;
             if (wallpaperColors != null) {
@@ -964,6 +989,7 @@ public class MediaControlPanel {
             }
 
             final ColorScheme colorScheme = mutableColorScheme;
+            final Drawable finalAlbumArt = albumArt;
             mMainExecutor.execute(() -> {
                 // Cancel the request if a later one arrived first
                 if (reqId < mArtworkBoundId) {
@@ -972,7 +998,7 @@ public class MediaControlPanel {
                 }
                 mArtworkBoundId = reqId;
 
-                MediaSessionManager.Companion.get().onAlbumArtChanged(albumArt);
+                MediaSessionManager.Companion.get().onAlbumArtChanged(finalAlbumArt);
                 MediaSessionManager.Companion.get().onMediaColorsChanged(colorScheme.getAccent1().getS100());
                 mPulseAudioBridge.onMediaColorsChanged(colorScheme.getAccent1().getS100());
 
@@ -1646,12 +1672,10 @@ public class MediaControlPanel {
 
     private void updatePulseState() {
         if (mMediaViewHolder == null) return;
-        boolean shouldRun = mPulseSettingsRepository.isPulseEnabled()
+        boolean shouldRun = mListening
+                && mPulseSettingsRepository.isPulseEnabled()
                 && mPulseSettingsRepository.isPulseMediaEnabled()
                 && isPlaying();
-
-        if (shouldRun == mLastPulseShouldRun) return;
-        mLastPulseShouldRun = shouldRun;
 
         if (shouldRun && !mPulseAcquired) {
             mPulseAudioBridge.acquire();
@@ -1661,6 +1685,8 @@ public class MediaControlPanel {
             mPulseAcquired = false;
         }
 
+        if (shouldRun == mLastPulseShouldRun) return;
+        mLastPulseShouldRun = shouldRun;
         mMediaViewHolder.getPulseView().setVisibility(shouldRun, true, 300L);
     }
 }

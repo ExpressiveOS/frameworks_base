@@ -21,6 +21,7 @@ import android.database.ContentObserver;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Handler;
+import android.os.UserHandle;
 import android.provider.Settings;
 
 public final class CutoutProgressSettings {
@@ -204,9 +205,29 @@ public final class CutoutProgressSettings {
 
     static final String[] TRUNCATE_MODE_NAMES = { "middle", "start", "end" };
 
+    private static final String[] DETAIL_KEYS = {
+            KEY_RING_COLOR_MODE, KEY_RING_COLOR, KEY_ERROR_COLOR, KEY_FINISH_FLASH_COLOR,
+            KEY_STROKE_WIDTH_DP10, KEY_RING_GAP_X1000, KEY_OPACITY, KEY_CLOCKWISE,
+            KEY_FINISH_STYLE, KEY_FINISH_HOLD_MS, KEY_FINISH_EXIT_MS, KEY_FINISH_USE_FLASH,
+            KEY_COMPLETION_PULSE, KEY_PATH_MODE, KEY_RING_SCALE_X_X1000, KEY_RING_SCALE_Y_X1000,
+            KEY_RING_OFFSET_X_DP10, KEY_RING_OFFSET_Y_DP10, KEY_BG_RING_ENABLED,
+            KEY_BG_RING_COLOR, KEY_BG_RING_OPACITY, KEY_MIN_VIS_ENABLED, KEY_MIN_VIS_MS,
+            KEY_SHOW_COUNT_BADGE, KEY_BADGE_OFFSET_X_DP10, KEY_BADGE_OFFSET_Y_DP10,
+            KEY_BADGE_TEXT_SIZE_SP10, KEY_PERCENT_ENABLED, KEY_PERCENT_SIZE_SP10,
+            KEY_PERCENT_BOLD, KEY_PERCENT_POSITION, KEY_PERCENT_OFFSET_X, KEY_PERCENT_OFFSET_Y,
+            KEY_FILENAME_ENABLED, KEY_FILENAME_SIZE_SP10, KEY_FILENAME_BOLD,
+            KEY_FILENAME_POSITION, KEY_FILENAME_OFFSET_X, KEY_FILENAME_OFFSET_Y,
+            KEY_FILENAME_MAX_CHARS, KEY_FILENAME_TRUNCATE, KEY_PROGRESS_EASING,
+            KEY_CHARGING_RING_ENABLED, KEY_CHARGING_PULSE_ENABLED,
+            KEY_BATTERY_INDICATOR_ENABLED, KEY_MUSIC_RING_ENABLED, KEY_MUSIC_COLOR_MODE,
+            KEY_MUSIC_CUSTOM_COLOR, KEY_MUSIC_OPACITY, KEY_MUSIC_STROKE_WIDTH_DP10,
+            KEY_MUSIC_SHOW_ON_AOD, KEY_MUSIC_CLOCKWISE, KEY_GLOW_ENABLED, KEY_GLOW_RADIUS_DP10
+    };
+
     private final ContentResolver mCr;
     private final Handler mHandler;
-    private ContentObserver mObserver;
+    private ContentObserver mEnabledObserver;
+    private ContentObserver mDetailsObserver;
     private Runnable mCallback;
 
     public CutoutProgressSettings(ContentResolver cr, Handler handler) {
@@ -216,20 +237,43 @@ public final class CutoutProgressSettings {
 
     public void observe(Runnable onChange) {
         mCallback = onChange;
-        mObserver = new ContentObserver(mHandler) {
+        if (mEnabledObserver != null) return;
+        mEnabledObserver = new ContentObserver(mHandler) {
             @Override
             public void onChange(boolean selfChange, Uri uri) {
                 if (mCallback != null) mCallback.run();
             }
         };
         mCr.registerContentObserver(
-                Settings.Secure.CONTENT_URI, true, mObserver);
+                Settings.Secure.getUriFor(KEY_ENABLED), false, mEnabledObserver,
+                UserHandle.USER_ALL);
+    }
+
+    public void setObserveAll(boolean observeAll) {
+        if (observeAll) {
+            if (mDetailsObserver != null) return;
+            mDetailsObserver = new ContentObserver(mHandler) {
+                @Override
+                public void onChange(boolean selfChange, Uri uri) {
+                    if (mCallback != null) mCallback.run();
+                }
+            };
+            for (String key : DETAIL_KEYS) {
+                mCr.registerContentObserver(
+                        Settings.Secure.getUriFor(key), false, mDetailsObserver,
+                        UserHandle.USER_ALL);
+            }
+        } else if (mDetailsObserver != null) {
+            mCr.unregisterContentObserver(mDetailsObserver);
+            mDetailsObserver = null;
+        }
     }
 
     public void stopObserving() {
-        if (mObserver != null) {
-            mCr.unregisterContentObserver(mObserver);
-            mObserver = null;
+        setObserveAll(false);
+        if (mEnabledObserver != null) {
+            mCr.unregisterContentObserver(mEnabledObserver);
+            mEnabledObserver = null;
         }
     }
 
@@ -515,11 +559,11 @@ public final class CutoutProgressSettings {
     }
 
     private int getInt(String key, int def) {
-        return Settings.Secure.getInt(mCr, key, def);
+        return Settings.Secure.getIntForUser(mCr, key, def, UserHandle.USER_CURRENT);
     }
 
     private void putInt(String key, int value) {
-        Settings.Secure.putInt(mCr, key, value);
+        Settings.Secure.putIntForUser(mCr, key, value, UserHandle.USER_CURRENT);
     }
 
     private static int clamp(int v, int lo, int hi) {

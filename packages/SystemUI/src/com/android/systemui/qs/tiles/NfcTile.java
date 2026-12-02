@@ -166,7 +166,11 @@ public class NfcTile extends SecureQSTile<BooleanState> {
 
     private NfcAdapter getAdapter() {
         if (mAdapter == null) {
-            mAdapter = NfcAdapter.getDefaultAdapter(mContext.getApplicationContext());
+            try {
+                mAdapter = NfcAdapter.getDefaultAdapter(mContext.getApplicationContext());
+            } catch (UnsupportedOperationException e) {
+                mAdapter = null;
+            }
         }
         return mAdapter;
     }

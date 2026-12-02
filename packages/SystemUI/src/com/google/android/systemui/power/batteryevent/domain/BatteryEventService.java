@@ -21,6 +21,8 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.os.BatteryManager;
 import android.os.Binder;
 import android.os.Bundle;
@@ -31,6 +33,7 @@ import android.os.IInterface;
 import android.os.Parcel;
 import android.os.RemoteCallbackList;
 import android.os.RemoteException;
+import android.os.UserHandle;
 import android.provider.Settings;
 import android.util.ArraySet;
 import android.util.Log;
@@ -40,17 +43,28 @@ import com.android.settingslib.fuelgauge.BatteryStatus;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 public class BatteryEventService extends Service {
 
     private static final String TAG = "BatteryEventService";
+    private static final boolean DEBUG = Log.isLoggable(TAG, Log.DEBUG);
 
     private static final String ACTION_BATTERY_EVENT =
             "com.google.android.systemui.power.batteryevent.BATTERY_EVENT";
 
     private static final String INTELLIGENCE_PACKAGE =
             "com.google.android.settings.intelligence";
+    private static final String TURBO_PACKAGE =
+            "com.google.android.apps.turbo";
+    private static final String DREAMLINER_PACKAGE =
+            "com.google.android.apps.dreamliner";
+    private static final String DREAMLINER_DREAMS_PACKAGE =
+            "com.google.android.dreamliner";
+
+    private static final int MAX_EVENT_TYPES = 64;
+    private static final int MAX_TARGET_SOCS = 64;
 
     // The binder interface Google's charging screensaver (Dreamliner) binds to. Only the data
     // callback it uses is implemented; the transaction codes match Google's SystemUI.
@@ -82,6 +96,7 @@ public class BatteryEventService extends Service {
     private HandlerThread mHandlerThread;
     private Handler mHandler;
     private Intent mLastBatteryIntent;
+    private String mLastWidgetState;
 
     private final RemoteCallbackList<DataListener> mDataListeners = new RemoteCallbackList<>();
 
@@ -96,11 +111,16 @@ public class BatteryEventService extends Service {
             switch (code) {
                 case TRANSACTION_REGISTER_DATA_CALLBACK: {
                     data.enforceInterface(SERVICE_DESCRIPTOR);
+                    enforceCaller();
                     final IBinder listener = data.readStrongBinder();
                     final Set<String> events = readEventTypes(data);
                     int[] targetSocs = data.createIntArray();
                     if (targetSocs == null) {
                         targetSocs = new int[0];
+                    }
+                    if (targetSocs.length > MAX_TARGET_SOCS) {
+                        throw new IllegalArgumentException(
+                                "Too many targetSocs: " + targetSocs.length);
                     }
                     registerDataListener(listener, events, targetSocs);
                     if (reply != null) {
@@ -110,6 +130,7 @@ public class BatteryEventService extends Service {
                 }
                 case TRANSACTION_UNREGISTER_DATA_CALLBACK: {
                     data.enforceInterface(SERVICE_DESCRIPTOR);
+                    enforceCaller();
                     final IBinder listener = data.readStrongBinder();
                     if (listener != null) {
                         mDataListeners.unregister(new DataListener(listener));
@@ -125,10 +146,46 @@ public class BatteryEventService extends Service {
         }
     };
 
+    /**
+     * Only system/self, Settings Intelligence, Device Health Services (turbo), and Dreamliner
+     * may call this service. Do NOT enforce a platform-signature-only manifest permission because
+     * GMS privileged packages are signed with Google release keys.
+     */
+    private void enforceCaller() {
+        final int uid = Binder.getCallingUid();
+        if (uid == android.os.Process.myUid()
+                || UserHandle.getAppId(uid) == android.os.Process.SYSTEM_UID) {
+            return;
+        }
+        final PackageManager pm = getPackageManager();
+        if (pm != null) {
+            final String[] packages = pm.getPackagesForUid(uid);
+            if (packages != null) {
+                for (String pkg : packages) {
+                    if (!INTELLIGENCE_PACKAGE.equals(pkg)
+                            && !TURBO_PACKAGE.equals(pkg)
+                            && !DREAMLINER_PACKAGE.equals(pkg)
+                            && !DREAMLINER_DREAMS_PACKAGE.equals(pkg)) {
+                        continue;
+                    }
+                    try {
+                        final ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+                        if (ai.isPrivilegedApp() || ai.isSystemApp()) {
+                            return;
+                        }
+                    } catch (PackageManager.NameNotFoundException e) {
+                        // fall through
+                    }
+                }
+            }
+        }
+        throw new SecurityException("uid " + uid + " may not call " + SERVICE_DESCRIPTOR);
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
-        Log.d(TAG, "BatteryEventService created");
+        if (DEBUG) Log.d(TAG, "BatteryEventService created");
         mHandlerThread = new HandlerThread(TAG);
         mHandlerThread.start();
         mHandler = new Handler(mHandlerThread.getLooper());
@@ -137,7 +194,7 @@ public class BatteryEventService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        Log.d(TAG, "BatteryEventService started, intent=" + intent);
+        if (DEBUG) Log.d(TAG, "BatteryEventService started, intent=" + intent);
         notifyWidget();
         return START_STICKY;
     }
@@ -151,7 +208,7 @@ public class BatteryEventService extends Service {
         }
         mDataListeners.kill();
         mHandlerThread.quitSafely();
-        Log.d(TAG, "BatteryEventService destroyed");
+        if (DEBUG) Log.d(TAG, "BatteryEventService destroyed");
     }
 
     @Override
@@ -166,21 +223,24 @@ public class BatteryEventService extends Service {
                 String action = intent.getAction();
                 if (action == null) return;
 
-                int level  = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
-                int scale  = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
-                int status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
-                int percent = (level >= 0 && scale > 0)
-                        ? (int) ((level / (float) scale) * 100) : -1;
-
-                Log.d(TAG, "Battery event: action=" + action
-                        + " level=" + percent + "% status=" + status);
-
                 if (Intent.ACTION_BATTERY_CHANGED.equals(action)) {
                     mLastBatteryIntent = intent;
                     notifyDataListeners();
+                    final BatteryStatus status = new BatteryStatus(intent);
+                    final Set<String> events = getBatteryEvents(status);
+                    final String widgetState = status.level + ":" + status.status + ":"
+                            + status.plugged + ":" + status.chargingStatus + ":" + events;
+                    if (!Objects.equals(widgetState, mLastWidgetState)) {
+                        mLastWidgetState = widgetState;
+                        if (DEBUG) {
+                            Log.d(TAG, "Battery state changed: " + widgetState);
+                        }
+                        notifyWidget();
+                    }
+                } else {
+                    if (DEBUG) Log.d(TAG, "Battery event: action=" + action);
+                    notifyWidget();
                 }
-
-                notifyWidget();
             }
         };
 
@@ -192,26 +252,32 @@ public class BatteryEventService extends Service {
         filter.addAction(Intent.ACTION_BATTERY_OKAY);
         registerReceiver(mBatteryReceiver, filter, null, mHandler);
 
-        Log.d(TAG, "Battery receiver registered");
+        if (DEBUG) Log.d(TAG, "Battery receiver registered");
     }
 
     private void notifyWidget() {
         try {
             Intent notify = new Intent("PNW.batteryStatusChanged");
-            notify.setPackage("com.google.android.settings.intelligence");
+            notify.setPackage(INTELLIGENCE_PACKAGE);
             sendBroadcast(notify);
-            Log.d(TAG, "Notified Intelligence widget");
+            if (DEBUG) Log.d(TAG, "Notified Intelligence widget");
         } catch (Exception e) {
             Log.e(TAG, "Failed to notify widget: " + e);
         }
     }
 
     private static Set<String> readEventTypes(Parcel data) {
-        final Set<String> events = new ArraySet<>();
         final int count = data.readInt();
+        if (count < 0 || count > MAX_EVENT_TYPES) {
+            throw new IllegalArgumentException("Invalid event type count: " + count);
+        }
+        final Set<String> events = new ArraySet<>(count);
         for (int i = 0; i < count; i++) {
             if (data.readInt() != 0) {
-                events.add(data.readString());
+                final String event = data.readString();
+                if (event != null) {
+                    events.add(event);
+                }
             }
         }
         return events;
@@ -308,8 +374,8 @@ public class BatteryEventService extends Service {
             events.add(EVENT_NOT_CHARGING);
         }
         if (batteryStatus.chargingStatus == BatteryManager.CHARGING_POLICY_ADAPTIVE_LONGLIFE
-                && Settings.Secure.getInt(getContentResolver(),
-                        CHARGE_OPTIMIZATION_MODE, 0) == 1) {
+                && Settings.Secure.getIntForUser(getContentResolver(),
+                        CHARGE_OPTIMIZATION_MODE, 0, UserHandle.USER_CURRENT) == 1) {
             events.add(EVENT_CHARGING_LIMIT);
         }
         switch (batteryStatus.getChargingSpeed(this)) {
@@ -331,7 +397,11 @@ public class BatteryEventService extends Service {
         if (!batteryStatus.isPluggedIn()) {
             return -1;
         }
-        final long millis = getSystemService(BatteryManager.class).computeChargeTimeRemaining();
+        final BatteryManager bm = getSystemService(BatteryManager.class);
+        if (bm == null) {
+            return -1;
+        }
+        final long millis = bm.computeChargeTimeRemaining();
         return millis >= 0 ? (int) (millis / 1000) : -1;
     }
 

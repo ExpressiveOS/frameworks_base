@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -41,6 +43,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.android.systemui.axdynamicbar.shared.*
 import kotlinx.coroutines.delay
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AudioRecordingExpanded(
     event: IslandEvent.AudioRecording,
@@ -49,14 +52,18 @@ internal fun AudioRecordingExpanded(
     val context = LocalContext.current
     val style = eventStyleFor(event)
     val isSaved = event.state == RecordingState.SAVED
+    val animationsAllowed = LocalAxAnimationsAllowed.current
 
     var elapsedMs by remember(event.startTimeMs, event.pausedDurationMs) {
         mutableLongStateOf(
             (System.currentTimeMillis() - event.startTimeMs - event.pausedDurationMs).coerceAtLeast(0L)
         )
     }
-    LaunchedEffect(event.startTimeMs, event.state, event.pausedDurationMs) {
-        if (event.state == RecordingState.RECORDING) {
+    LaunchedEffect(event.startTimeMs, event.state, event.pausedDurationMs, animationsAllowed) {
+        elapsedMs =
+            (System.currentTimeMillis() - event.startTimeMs - event.pausedDurationMs)
+                .coerceAtLeast(0L)
+        if (event.state == RecordingState.RECORDING && animationsAllowed) {
             while (true) {
                 delay(1000)
                 elapsedMs =
@@ -107,6 +114,7 @@ internal fun AudioRecordingExpanded(
                 color = style.accent,
                 style = if (isSaved) MaterialTheme.typography.titleSmall else TsValue,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 if (event.appName.isEmpty()) stateWord else "$stateWord · ${event.appName}",
@@ -126,9 +134,10 @@ internal fun AudioRecordingExpanded(
         } else null,
         actions = if (!inline && event.actions.isNotEmpty()) {
             {
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(SpaceSm),
+                    verticalArrangement = Arrangement.spacedBy(SpaceXs),
                 ) { actionButtons() }
             }
         } else null,
@@ -138,13 +147,17 @@ internal fun AudioRecordingExpanded(
 @Composable
 internal fun RowScope.CompactAudioRecordingRow(event: IslandEvent.AudioRecording) {
     val style = eventStyleFor(event)
+    val animationsAllowed = LocalAxAnimationsAllowed.current
     var elapsedMs by remember(event.startTimeMs, event.pausedDurationMs) {
         mutableLongStateOf(
             (System.currentTimeMillis() - event.startTimeMs - event.pausedDurationMs).coerceAtLeast(0L)
         )
     }
-    LaunchedEffect(event.startTimeMs, event.state, event.pausedDurationMs) {
-        if (event.state == RecordingState.RECORDING) {
+    LaunchedEffect(event.startTimeMs, event.state, event.pausedDurationMs, animationsAllowed) {
+        elapsedMs =
+            (System.currentTimeMillis() - event.startTimeMs - event.pausedDurationMs)
+                .coerceAtLeast(0L)
+        if (event.state == RecordingState.RECORDING && animationsAllowed) {
             while (true) {
                 delay(1000)
                 elapsedMs =
@@ -176,10 +189,18 @@ internal fun RowScope.CompactAudioRecordingRow(event: IslandEvent.AudioRecording
             },
             color = OnCardText,
             style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         when (event.state) {
             RecordingState.RECORDING, RecordingState.PAUSED ->
-                Text(formatElapsedTime(elapsedMs), color = SubtleGray, style = MaterialTheme.typography.labelSmall)
+                Text(
+                    formatElapsedTime(elapsedMs),
+                    color = SubtleGray,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             RecordingState.SAVED -> if (event.appName.isNotEmpty()) {
                 Text(
                     event.appName,

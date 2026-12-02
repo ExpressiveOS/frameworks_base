@@ -643,7 +643,36 @@ public class SettingsProvider extends ContentProvider {
         return null;
     }
 
+    private boolean hasPotentialSandboxSpoofRule(String callingPackage, int callingUserId) {
+        synchronized (mLock) {
+            SettingsState userState = mSettingsRegistry.getSettingsLocked(
+                    SETTINGS_TYPE_SECURE, callingUserId, Context.DEVICE_ID_DEFAULT);
+            if (userState != null) {
+                Setting cfg = userState.getSettingLocked(AxSandboxManager.SETTING_SANDBOX_CONFIG);
+                if (cfg != null && !cfg.isNull() && cfg.getValue() != null
+                        && cfg.getValue().contains(callingPackage)) {
+                    return true;
+                }
+            }
+            if (callingUserId != UserHandle.USER_SYSTEM) {
+                SettingsState sysState = mSettingsRegistry.getSettingsLocked(
+                        SETTINGS_TYPE_SECURE, UserHandle.USER_SYSTEM, Context.DEVICE_ID_DEFAULT);
+                if (sysState != null) {
+                    Setting cfg = sysState.getSettingLocked(AxSandboxManager.SETTING_SANDBOX_CONFIG);
+                    if (cfg != null && !cfg.isNull() && cfg.getValue() != null
+                            && cfg.getValue().contains(callingPackage)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
     private String getSpoofedValue(String name) {
+        if (TextUtils.isEmpty(name) || AxSandboxManager.SETTING_SANDBOX_CONFIG.equals(name)) {
+            return null;
+        }
         String callingPackage = getCallingPackage();
         if (callingPackage == null) return null;
 
@@ -652,10 +681,14 @@ public class SettingsProvider extends ContentProvider {
             return null;
         }
 
+        final int callingUserId = UserHandle.getCallingUserId();
+        if (!hasPotentialSandboxSpoofRule(callingPackage, callingUserId)) {
+            return null;
+        }
+
         String settings = null;
         // The lookup is a system-only call: run it as SettingsProvider, not as the app that
         // is reading the setting.
-        final int callingUserId = UserHandle.getCallingUserId();
         final long identity = Binder.clearCallingIdentity();
         try {
             AxSandboxManager sandboxManager =
@@ -940,7 +973,7 @@ public class SettingsProvider extends ContentProvider {
             // Check whether the uri is ringtone cache uri for a specific PhoneAccountHandle,
             // which should be in the form of "content://settings/system/ringtone2_cache_xxxx".
             cacheRingtoneSetting = uri.getPathSegments().get(1)
-                    .replace(Settings.System.RINGTONE2_CACHE, Settings.System.RINGTONE);
+                    .replace(Settings.System.RINGTONE2_CACHE, Settings.System.RINGTONE2);
         } else if (Settings.System.NOTIFICATION_SOUND_CACHE_URI.equals(uri)) {
             cacheRingtoneSetting = Settings.System.NOTIFICATION_SOUND;
         } else if (Settings.System.ALARM_ALERT_CACHE_URI.equals(uri)) {
@@ -2747,11 +2780,10 @@ public class SettingsProvider extends ContentProvider {
                 Manifest.permission.WRITE_DEVICE_CONFIG)
                 == PackageManager.PERMISSION_GRANTED;
         boolean isRoot = Binder.getCallingUid() == Process.ROOT_UID;
-        String callingPackage = resolveCallingPackage();
 
-        if (isRoot || callingPackage.equals("com.google.android.gms")) {
-             return;
-         }
+        if (isRoot) {
+            return;
+        }
 
         // Only the shell user and tests request the allowlist permission; this is used to force
         // the WRITE_ALLOWLISTED_DEVICE_CONFIG path to log any flags that need to be allowlisted.

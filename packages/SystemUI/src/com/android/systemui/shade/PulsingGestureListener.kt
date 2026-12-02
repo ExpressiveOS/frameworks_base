@@ -67,7 +67,7 @@ constructor(
     tunerService: TunerService,
     dumpManager: DumpManager
 ) : GestureDetector.SimpleOnGestureListener(), Dumpable {
-    private val vibrator: Vibrator
+    private val vibrator: Vibrator?
     private var doubleTapEnabled = false
     private var singleTapEnabled = false
     private var doubleTapEnabledNative = false
@@ -75,8 +75,8 @@ constructor(
     private var singleTapVibrate = false
 
     init {
-	vibrator = notificationShadeWindowView.getContext().getSystemService(
-                Context.VIBRATOR_SERVICE) as Vibrator
+        vibrator = notificationShadeWindowView.getContext().getSystemService(
+                Context.VIBRATOR_SERVICE) as? Vibrator
 
         val tunable = Tunable { key: String?, value: String? ->
             when (key) {
@@ -100,7 +100,9 @@ constructor(
             tunable,
             Settings.Secure.DOUBLE_TAP_TO_WAKE,
             Settings.Secure.DOZE_DOUBLE_TAP_GESTURE,
-            Settings.Secure.DOZE_TAP_SCREEN_GESTURE
+            Settings.Secure.DOZE_TAP_SCREEN_GESTURE,
+            Settings.Secure.DOZE_TAP_GESTURE_VIBRATE,
+            Settings.Secure.DOZE_DOUBLE_TAP_GESTURE_VIBRATE,
         )
 
         dumpManager.registerDumpable(this)

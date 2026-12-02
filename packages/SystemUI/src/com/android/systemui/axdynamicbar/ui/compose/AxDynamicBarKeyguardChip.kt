@@ -2,6 +2,7 @@
 
 package com.android.systemui.axdynamicbar.ui.compose
 
+import android.animation.ValueAnimator
 import com.android.systemui.statusbar.chips.ui.model.OngoingActivityChipModel
 import com.android.systemui.statusbar.chips.ui.model.Chronometer
 import com.android.compose.animation.Expandable
@@ -10,6 +11,8 @@ import com.android.systemui.animation.Expandable as SystemUiExpandable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -23,6 +26,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
@@ -35,7 +39,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -43,8 +50,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -75,7 +84,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -93,6 +101,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.withStyle
@@ -182,7 +191,9 @@ fun AxDynamicBarKeyguardChip(
     val isKeyguardExpanded by viewModel.isKeyguardExpanded.collectAsStateWithLifecycle()
     val touchSlop = LocalViewConfiguration.current.touchSlop
     val batteryString by viewModel.batteryString.collectAsStateWithLifecycle()
-    val animationsAllowed by viewModel.animationsAllowed.collectAsStateWithLifecycle()
+    val vmAnimationsAllowed by viewModel.animationsAllowed.collectAsStateWithLifecycle()
+    val animatorsEnabled = ValueAnimator.areAnimatorsEnabled()
+    val animationsAllowed = vmAnimationsAllowed && animatorsEnabled
 
     val motionScheme = MaterialTheme.motionScheme
     val expandableController = rememberExpandableController(color = Color.Transparent, shape = ChipShape)
@@ -195,6 +206,7 @@ fun AxDynamicBarKeyguardChip(
     }
     DisposableEffect(Unit) { onDispose { viewModel.setKeyguardIndicationSuppressed(false) } }
 
+    CompositionLocalProvider(LocalAxAnimationsAllowed provides animationsAllowed) {
     Box(modifier = modifier) {
 
         val expandedVisibleState = remember { MutableTransitionState(false) }
@@ -376,6 +388,7 @@ fun AxDynamicBarKeyguardChip(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -403,30 +416,18 @@ private fun KeyguardChipBody(
     }
     val dynamicMinWidth = if (isMedia) MusicChipMinWidth else 48.dp
     val washColor = accent.copy(alpha = AlphaIconBg)
+    val animationsAllowed = LocalAxAnimationsAllowed.current
+    val chipInteraction = remember { MutableInteractionSource() }
 
-    GlassChip(height = dynamicHeight, blurAlpha = blurAlpha) {
-        Row(
-            modifier = Modifier
-                .height(dynamicHeight)
-                .widthIn(min = dynamicMinWidth, max = 180.dp)
-                .clip(ChipShape)
-                .squishAnimation(toggleCount)
-                .animateContentSize(motionScheme.defaultSpatialSpec())
-                .then(
-                    if (progress != null) {
-                        // Faint content-toned track; the progress itself keeps the event tone.
-                        val trackColor = contentColor.copy(alpha = AlphaTrack)
-                        val barColor = accent
-                        Modifier.drawWithContent {
-                            drawContent()
-                            val barH = SizeStrokeWidth.toPx()
-                            val y = size.height - barH
-                            drawRect(trackColor, Offset(0f, y), Size(size.width, barH))
-                            drawRect(barColor, Offset(0f, y), Size(size.width * progress, barH))
-                        }
-                    } else Modifier
-                )
-                .clickable {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .defaultMinSize(minWidth = SizeButton, minHeight = SizeButton)
+            .clickable(
+                interactionSource = chipInteraction,
+                indication = null,
+                role = Role.Button,
+                onClick = {
                     when (event) {
                         is IslandEvent.Notification ->
                             viewModel.launchNotificationFromKeyguard(event)
@@ -443,8 +444,32 @@ private fun KeyguardChipBody(
                             if (!wasExpanded) toggleCount++
                         }
                     }
-                }
-                .padding(start = if (isMedia) SpaceMd else SpaceSm, end = SpaceMd),
+                },
+            ),
+    ) {
+    GlassChip(height = dynamicHeight, blurAlpha = blurAlpha, modifier = Modifier.squishAnimation(toggleCount)) {
+        Row(
+            modifier = Modifier
+                .heightIn(min = dynamicHeight)
+                .widthIn(min = dynamicMinWidth, max = 220.dp)
+                .clip(ChipShape)
+                .indication(chipInteraction, LocalIndication.current)
+                .animateContentSize(motionScheme.defaultSpatialSpec())
+                .then(
+                    if (progress != null) {
+                        // Faint content-toned track; the progress itself keeps the event tone.
+                        val trackColor = contentColor.copy(alpha = AlphaTrack)
+                        val barColor = accent
+                        Modifier.drawWithContent {
+                            drawContent()
+                            val barH = SizeStrokeWidth.toPx()
+                            val y = size.height - barH
+                            drawRect(trackColor, Offset(0f, y), Size(size.width, barH))
+                            drawRect(barColor, Offset(0f, y), Size(size.width * progress, barH))
+                        }
+                    } else Modifier
+                )
+                .padding(start = if (isMedia) SpaceMd else SpaceSm, end = SpaceMd, top = SpaceXxs, bottom = SpaceXxs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (event is IslandEvent.Media) {
@@ -499,7 +524,9 @@ private fun KeyguardChipBody(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth().basicMarquee(iterations = 1),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(if (animationsAllowed) Modifier.basicMarquee(iterations = 1) else Modifier),
                         )
                         if (ev.artist.isNotBlank()) {
                             Text(
@@ -515,14 +542,27 @@ private fun KeyguardChipBody(
                     }
                 }
                 Spacer(Modifier.width(SpaceXs))
-                Surface(
-                    onClick = { viewModel.togglePlayPause() },
-                    modifier = Modifier.size(MusicPlayPauseSize),
-                    shape = CircleShape,
-                    // Play/pause leads the pair, so it takes the stronger wash with the tone glyph.
-                    color = accent.copy(alpha = AlphaAccent),
+                val playInteraction = remember { MutableInteractionSource() }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = SizeButton, minHeight = SizeButton)
+                        .clickable(
+                            interactionSource = playInteraction,
+                            indication = null,
+                            role = Role.Button,
+                            onClick = { viewModel.togglePlayPause() },
+                        ),
                 ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(MusicPlayPauseSize)) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(MusicPlayPauseSize)
+                            .clip(CircleShape)
+                            // Play/pause leads the pair, so it takes the stronger wash with the tone glyph.
+                            .background(accent.copy(alpha = AlphaAccent), CircleShape)
+                            .indication(playInteraction, LocalIndication.current),
+                    ) {
                         Icon(
                             if (event.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                             contentDescription = stringResource(
@@ -590,7 +630,9 @@ private fun KeyguardChipBody(
                                 color = contentColor.copy(alpha = AlphaSecondary),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = 60.dp).basicMarquee(iterations = 1),
+                                modifier = Modifier
+                                    .widthIn(max = 60.dp)
+                                    .then(if (animationsAllowed) Modifier.basicMarquee(iterations = 1) else Modifier),
                             )
                         }
                     }
@@ -599,7 +641,7 @@ private fun KeyguardChipBody(
 
             if (event !is IslandEvent.Media) {
                 val actionsCtx = LocalContext.current
-                val actions = actionsFor(event, actionsCtx)
+                val actions = remember(event, actionsCtx) { actionsFor(event, actionsCtx) }
                 if (actions.isNotEmpty()) {
                     Spacer(Modifier.width(SpaceXs))
                     actions.forEach { action ->
@@ -636,6 +678,7 @@ private fun KeyguardChipBody(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -666,10 +709,10 @@ private fun KeyguardBatteryChip(
     GlassChip(height = dynamicHeight, blurAlpha = blurAlpha) {
         Row(
             modifier = Modifier
-                .height(dynamicHeight)
+                .heightIn(min = dynamicHeight)
                 .clip(ChipShape)
-                .widthIn(min = 48.dp, max = 180.dp)
-                .padding(horizontal = SpaceMd)
+                .widthIn(min = 48.dp, max = 220.dp)
+                .padding(horizontal = SpaceMd, vertical = SpaceXxs)
                 .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec()),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -709,8 +752,8 @@ private fun KeyguardBatteryChip(
                         style = PillPrimary,
                         color = contentColor.copy(alpha = AlphaSecondary),
                         maxLines = 1,
-                        overflow = TextOverflow.Clip,
-                        modifier = Modifier.basicMarquee(),
+                        overflow = if (animate) TextOverflow.Clip else TextOverflow.Ellipsis,
+                        modifier = if (animate) Modifier.basicMarquee() else Modifier,
                     )
                 }
             } else {
@@ -748,8 +791,10 @@ private fun KeyguardBatteryChip(
                 Text(
                     infoLine,
                     maxLines = 1,
-                    overflow = TextOverflow.Clip,
-                    modifier = Modifier.widthIn(max = 130.dp).basicMarquee(iterations = 1),
+                    overflow = if (animate) TextOverflow.Clip else TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .widthIn(max = 150.dp)
+                        .then(if (animate) Modifier.basicMarquee(iterations = 1) else Modifier),
                 )
             }
         }
@@ -1096,13 +1141,26 @@ private fun ActionButton(
         ActionIcon.SKIP_PREV -> Icons.Filled.SkipPrevious
         ActionIcon.SKIP_NEXT -> Icons.Filled.SkipNext
     }
-    Surface(
-        onClick = onClick,
-        modifier = Modifier.size(size),
-        shape = CircleShape,
-        color = bgColor,
+    val interactionSource = remember { MutableInteractionSource() }
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .defaultMinSize(minWidth = SizeButton, minHeight = SizeButton)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            ),
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(size)) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(bgColor, CircleShape)
+                .indication(interactionSource, LocalIndication.current),
+        ) {
             Icon(
                 imageVector,
                 contentDescription = icon.name,
@@ -1115,13 +1173,16 @@ private fun ActionButton(
 
 @Composable
 private fun MarqueeText(text: String, color: Color, modifier: Modifier) {
+    val animationsAllowed = LocalAxAnimationsAllowed.current
     Text(
         text,
         color = color,
         style = PillPrimary,
         maxLines = 1,
-        overflow = TextOverflow.Clip,
-        modifier = modifier.widthIn(max = 120.dp).basicMarquee(iterations = 1),
+        overflow = if (animationsAllowed) TextOverflow.Clip else TextOverflow.Ellipsis,
+        modifier = modifier
+            .widthIn(max = 120.dp)
+            .then(if (animationsAllowed) Modifier.basicMarquee(iterations = 1) else Modifier),
     )
 }
 
@@ -1132,12 +1193,15 @@ private fun ElapsedTimeText(
     modifier: Modifier,
     pausedDurationMs: Long = 0L,
 ) {
+    val animationsAllowed = LocalAxAnimationsAllowed.current
     var elapsedMs by remember(startTimeMs, pausedDurationMs) {
         mutableLongStateOf(
             (System.currentTimeMillis() - startTimeMs - pausedDurationMs).coerceAtLeast(0L)
         )
     }
-    LaunchedEffect(startTimeMs, pausedDurationMs) {
+    LaunchedEffect(startTimeMs, pausedDurationMs, animationsAllowed) {
+        elapsedMs = (System.currentTimeMillis() - startTimeMs - pausedDurationMs).coerceAtLeast(0L)
+        if (!animationsAllowed) return@LaunchedEffect
         while (true) {
             delay(1000)
             elapsedMs = (System.currentTimeMillis() - startTimeMs - pausedDurationMs)
@@ -1152,6 +1216,7 @@ private fun Modifier.squishAnimation(toggleCount: Int): Modifier {
     val scaleX = remember { Animatable(1f, visibilityThreshold = 0.01f) }
     val scaleY = remember { Animatable(1f, visibilityThreshold = 0.01f) }
     val currentToggleCount by rememberUpdatedState(toggleCount)
+    val animationsAllowed by rememberUpdatedState(LocalAxAnimationsAllowed.current)
 
     LaunchedEffect(Unit) {
         snapshotFlow { currentToggleCount }
@@ -1159,6 +1224,7 @@ private fun Modifier.squishAnimation(toggleCount: Int): Modifier {
             .collectLatest {
                 scaleX.snapTo(1f)
                 scaleY.snapTo(1f)
+                if (!animationsAllowed || !ValueAnimator.areAnimatorsEnabled()) return@collectLatest
                 coroutineScope {
                     launch {
                         scaleX.animateTo(

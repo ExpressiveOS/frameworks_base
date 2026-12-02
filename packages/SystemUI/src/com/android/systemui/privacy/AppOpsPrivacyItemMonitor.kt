@@ -23,8 +23,10 @@ import android.app.ActivityManager
 import android.app.AppOpsManager
 import android.content.Context
 import android.content.PermissionChecker
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.pm.UserInfo
+import android.os.Process
 import android.os.UserHandle
 import com.android.internal.annotations.GuardedBy
 import com.android.internal.annotations.VisibleForTesting
@@ -137,8 +139,8 @@ constructor(
                     if (code in OPS_LOCATION && !locationAvailable) {
                         return
                     }
-                    // Hide incoming chip from sense caller package
-                    if (packageName == "co.aospa.sense") {
+                    // Hide incoming chip only for the platform-signed system sense package
+                    if (isVerifiedSensePackage(uid, packageName)) {
                         return
                     }
                     if (
@@ -397,12 +399,35 @@ constructor(
                 AppOpsManager.OP_RECORD_AUDIO -> PrivacyType.TYPE_MICROPHONE
                 else -> return null
             }
-        // Hide incoming chip from sense caller package
-        if (appOpItem.packageName == "co.aospa.sense") {
+        // Hide incoming chip only for the platform-signed system sense package
+        if (isVerifiedSensePackage(appOpItem.uid, appOpItem.packageName)) {
             return null
         }
         val app = PrivacyApplication(appOpItem.packageName, appOpItem.uid)
         return PrivacyItem(type, app, appOpItem.timeStartedElapsed, appOpItem.isDisabled)
+    }
+
+    private fun isVerifiedSensePackage(uid: Int, packageName: String): Boolean {
+        if (packageName != "co.aospa.sense") {
+            return false
+        }
+        return try {
+            val appInfo =
+                packageManager.getApplicationInfoAsUser(
+                    packageName,
+                    0,
+                    UserHandle.getUserId(uid),
+                )
+            val isSystem =
+                (appInfo.flags and
+                    (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
+            isSystem &&
+                appInfo.uid == uid &&
+                packageManager.checkSignatures(Process.SYSTEM_UID, uid) ==
+                    PackageManager.SIGNATURE_MATCH
+        } catch (_: PackageManager.NameNotFoundException) {
+            false
+        }
     }
 
     private fun onCurrentProfilesChanged() {

@@ -10,7 +10,9 @@ import static android.provider.Settings.System.EXTREME_REFRESH_RATE;
 import static android.provider.Settings.System.REFRESH_RATE_CONFIG_CUSTOM;
 import static android.content.Context.REFRESH_RATE_MANAGER_SERVICE;
 
+import android.Manifest;
 import android.content.Context;
+import android.os.Binder;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.RemoteException;
@@ -35,6 +37,7 @@ import com.android.server.ExpressiveSystemExService;
 public final class DisplayRefreshRateController {
 
     private static final String TAG = "DisplayRefreshRateController";
+    private static final boolean DEBUG = false;
 
     private final Handler mHandler;
     private final ServiceThread mServiceThread;
@@ -74,8 +77,17 @@ public final class DisplayRefreshRateController {
     private DisplayRefreshRateHelper mHelper;
 
     private final class RefreshRateManagerService extends IRefreshRateManagerService.Stub {
+        private void enforceWritePermission(String method) {
+            if (mSystemExService == null) {
+                throw new SecurityException("DisplayRefreshRateController not initialized");
+            }
+            mSystemExService.getContext().enforceCallingOrSelfPermission(
+                    Manifest.permission.WRITE_SECURE_SETTINGS, method);
+        }
+
         @Override
         public void requestMemcRefreshRate(int refreshRate) {
+            enforceWritePermission("requestMemcRefreshRate");
             synchronized (mConfigLock) {
                 if (mRequestedMemcRefreshRate != refreshRate) {
                     logD("requestMemcRefreshRate, refreshRate: " + refreshRate);
@@ -87,6 +99,7 @@ public final class DisplayRefreshRateController {
 
         @Override
         public void clearRequestedMemcRefreshRate() {
+            enforceWritePermission("clearRequestedMemcRefreshRate");
             synchronized (mConfigLock) {
                 if (mRequestedMemcRefreshRate > 0) {
                     logD("clearRequestedMemcRefreshRate");
@@ -98,6 +111,7 @@ public final class DisplayRefreshRateController {
 
         @Override
         public int getRefreshRateForPackage(String packageName) {
+            if (TextUtils.isEmpty(packageName)) return -1;
             synchronized (mConfigLock) {
                 return mAppRefreshRateConfigMap.getOrDefault(packageName, -1);
             }
@@ -105,6 +119,8 @@ public final class DisplayRefreshRateController {
 
         @Override
         public void setRefreshRateForPackage(String packageName, int refreshRate) {
+            enforceWritePermission("setRefreshRateForPackage");
+            if (TextUtils.isEmpty(packageName)) return;
             synchronized (mConfigLock) {
                 if (refreshRate > 0) {
                     logD("setRefreshRateForPackage, packageName: "
@@ -125,6 +141,8 @@ public final class DisplayRefreshRateController {
 
         @Override
         public void unsetRefreshRateForPackage(String packageName) {
+            enforceWritePermission("unsetRefreshRateForPackage");
+            if (TextUtils.isEmpty(packageName)) return;
             synchronized (mConfigLock) {
                 if (mAppRefreshRateConfigMap.containsKey(packageName)) {
                     logD("unsetRefreshRateForPackage, packageName: " + packageName);
@@ -141,24 +159,30 @@ public final class DisplayRefreshRateController {
 
         @Override
         public void setExtremeRefreshRateEnabled(boolean enabled) {
-            synchronized (mConfigLock) {
-                if (mExtremeMode != enabled) {
-                    logD("setExtremeRefreshRateEnabled, enabled: " + enabled);
-                    mExtremeMode = enabled;
-                    Settings.System.putIntForUser(mSystemExService.getContentResolver(), EXTREME_REFRESH_RATE,
-                            enabled ? 1 : 0, UserHandle.USER_CURRENT);
-                    mHandler.post(() -> {
-                        synchronized (mConfigLock) {
-                            if (enabled) {
-                                mRequestedRefreshRate = getMaxAllowedRefreshRate();
-                                notifyRefreshRateChanged();
-                            } else {
-                                updateRefreshRateLocked(
-                                        mSystemExService.getTopFullscreenPackage());
+            enforceWritePermission("setExtremeRefreshRateEnabled");
+            final long ident = Binder.clearCallingIdentity();
+            try {
+                synchronized (mConfigLock) {
+                    if (mExtremeMode != enabled) {
+                        logD("setExtremeRefreshRateEnabled, enabled: " + enabled);
+                        Settings.System.putIntForUser(mSystemExService.getContentResolver(),
+                                EXTREME_REFRESH_RATE, enabled ? 1 : 0, UserHandle.USER_CURRENT);
+                        mExtremeMode = enabled;
+                        mHandler.post(() -> {
+                            synchronized (mConfigLock) {
+                                if (enabled) {
+                                    mRequestedRefreshRate = getMaxAllowedRefreshRate();
+                                    notifyRefreshRateChanged();
+                                } else {
+                                    updateRefreshRateLocked(
+                                            mSystemExService.getTopFullscreenPackage());
+                                }
                             }
-                        }
-                    });
+                        });
+                    }
                 }
+            } finally {
+                Binder.restoreCallingIdentity(ident);
             }
         }
 
@@ -223,9 +247,9 @@ public final class DisplayRefreshRateController {
             final IBinder listenerBinder = listener.asBinder();
             synchronized (mListenerLock) {
                 for (int i = 0; i < mListeners.size(); i++) {
-                    found = true;
                     RefreshRateListener refreshRateListener = mListeners.get(i);
                     if (listenerBinder == refreshRateListener.mListener.asBinder()) {
+                        found = true;
                         RefreshRateListener removed = mListeners.remove(i);
                         IBinder binder = removed.mListener.asBinder();
                         if (binder != null) {
@@ -416,7 +440,10 @@ public final class DisplayRefreshRateController {
             try {
                 refreshRate = Integer.parseInt(splited[1]);
             } catch (NumberFormatException e) {}
-            if (mHelper.isRefreshRateValid(refreshRate)) {
+            if (mHelper == null && mSystemExService != null) {
+                mHelper = DisplayRefreshRateHelper.getInstance(mSystemExService.getContext());
+            }
+            if (mHelper != null && mHelper.isRefreshRateValid(refreshRate)) {
                 mAppRefreshRateConfigMap.put(splited[0], refreshRate);
                 logD("parseSettingsIntoMapLocked, added packageName: "
                         + splited[0] + ", refreshRate: " + refreshRate);
@@ -436,7 +463,7 @@ public final class DisplayRefreshRateController {
     }
 
     private static void logD(String msg) {
-        Slog.d(TAG, msg);
+        if (DEBUG) Slog.d(TAG, msg);
     }
 
     public void dump(PrintWriter pw) {

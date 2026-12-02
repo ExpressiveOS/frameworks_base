@@ -85,7 +85,7 @@ public class TunerServiceImpl extends TunerService {
 
     private final Observer mObserver = new Observer();
     // Map of Uris we listen on to their settings keys.
-    private final ArrayMap<Uri, String> mListeningUris = new ArrayMap<>();
+    private final ConcurrentHashMap<Uri, String> mListeningUris = new ConcurrentHashMap<>();
     // Map of settings keys to the listener.
     private final ConcurrentHashMap<String, Set<Tunable>> mTunableLookup =
             new ConcurrentHashMap<>();
@@ -175,15 +175,15 @@ public class TunerServiceImpl extends TunerService {
     }
 
     private boolean isSystem(String key) {
-        return key.startsWith("system:");
+        return key != null && key.startsWith("system:");
     }
 
     private boolean isGlobal(String key) {
-        return key.startsWith("global:");
+        return key != null && key.startsWith("global:");
     }
 
     private String chomp(String key) {
-        return key.replaceFirst("^(system|global):", "");
+        return key == null ? "" : key.replaceFirst("^(system|global):", "");
     }
 
     @Override
@@ -201,14 +201,18 @@ public class TunerServiceImpl extends TunerService {
 
     @Override
     public void setValue(String setting, String value) {
+        setValueForUser(setting, value, mCurrentUser);
+    }
+
+    private void setValueForUser(String setting, String value, int user) {
         if (isSystem(setting)) {
             Settings.System.putStringForUser(
-                    mContentResolver, chomp(setting), value, mCurrentUser);
+                    mContentResolver, chomp(setting), value, user);
         } else if (isGlobal(setting)) {
             Settings.Global.putStringForUser(
-                    mContentResolver, chomp(setting), value, mCurrentUser);
+                    mContentResolver, chomp(setting), value, user);
         } else {
-            Settings.Secure.putStringForUser(mContentResolver, setting, value, mCurrentUser);
+            Settings.Secure.putStringForUser(mContentResolver, setting, value, user);
         }
     }
 
@@ -310,6 +314,9 @@ public class TunerServiceImpl extends TunerService {
 
     private void reloadSetting(Uri uri) {
         String key = mListeningUris.get(uri);
+        if (key == null) {
+            return;
+        }
         Set<Tunable> tunables = mTunableLookup.get(key);
         if (tunables == null) {
             return;
@@ -348,7 +355,7 @@ public class TunerServiceImpl extends TunerService {
             if (ArrayUtils.contains(RESET_EXCEPTION_LIST, key)) {
                 continue;
             }
-            setValue(key, null);
+            setValueForUser(key, null, user);
         }
     }
 
@@ -403,7 +410,7 @@ public class TunerServiceImpl extends TunerService {
                 int flags, int userId) {
             for (Uri u : uris) {
                 String key = mListeningUris.get(u);
-                if (userId == mUserTracker.getUserId() || isGlobal(key)) {
+                if (key != null && (userId == mUserTracker.getUserId() || isGlobal(key))) {
                     reloadSetting(u);
                 }
             }

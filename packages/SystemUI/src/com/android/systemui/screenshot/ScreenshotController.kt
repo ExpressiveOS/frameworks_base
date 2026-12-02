@@ -194,8 +194,7 @@ internal constructor(
         scrollCaptureExecutor.longScreenshotHolder.foregroundAppName = packageLabel
 
         if (screenshot.type == TAKE_SCREENSHOT_SELECTED_REGION) {
-            startPartialScreenshotActivity(Process.myUserHandle())
-            finisher.accept(null)
+            startPartialScreenshotActivity(Process.myUserHandle(), finisher, requestCallback)
             return
         }
 
@@ -432,21 +431,43 @@ internal constructor(
         }
     }
 
-    private fun startPartialScreenshotActivity(owner: UserHandle) {
-        scrollCaptureExecutor.executeBatchScrollCapture(
-            BitmapScreenshot(context, imageCapture.captureDisplay(display.displayId, null)),
-            {
-                val intent = actionIntentCreator.createLongScreenshotIntent(owner, Uri.EMPTY)
-                val options = ActivityOptions.makeBasic()
-                options.setLaunchDisplayId(context.displayId)
-                context.startActivity(intent, options.toBundle())
+    private fun startPartialScreenshotActivity(
+        owner: UserHandle,
+        finisher: Consumer<Uri?>,
+        requestCallback: TakeScreenshotService.RequestCallback,
+    ) {
+        val displayId = display.displayId
+        bgExecutor.execute {
+            val capturedBitmap = imageCapture.captureDisplay(displayId, null)
+            mainExecutor.execute {
+                if (capturedBitmap == null) {
+                    Log.w(TAG, "Partial screenshot capture returned null (FLAG_SECURE or unavailable)")
+                    Toast.makeText(
+                        context,
+                        R.string.screenshot_failed_to_capture_text,
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    finisher.accept(null)
+                    requestCallback.reportError()
+                    return@execute
+                }
+                scrollCaptureExecutor.executeBatchScrollCapture(
+                    BitmapScreenshot(context, capturedBitmap),
+                    {
+                        val intent = actionIntentCreator.createLongScreenshotIntent(owner, Uri.EMPTY)
+                        val options = ActivityOptions.makeBasic()
+                        options.setLaunchDisplayId(context.displayId)
+                        context.startActivity(intent, options.toBundle())
 
-                statusBarManager.collapsePanels()
-            },
-            { _: Rect, onTransitionEnd: Runnable, _: LongScreenshot ->
-                onTransitionEnd.run()
-            },
-        )
+                        statusBarManager.collapsePanels()
+                    },
+                    { _: Rect, onTransitionEnd: Runnable, _: LongScreenshot ->
+                        onTransitionEnd.run()
+                    },
+                )
+                finisher.accept(null)
+            }
+        }
     }
 
     private fun onScrollButtonClicked(

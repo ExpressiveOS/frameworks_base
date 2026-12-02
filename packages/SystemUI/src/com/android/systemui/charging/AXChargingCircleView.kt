@@ -47,6 +47,9 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.android.systemui.res.R
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReferenceArray
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -88,8 +91,10 @@ class AXChargingCircleView @JvmOverloads constructor(
     private var lowBatteryColor = 0xFFFF3B30.toInt()
     private var percentColor = Color.WHITE
 
-    private var turboLineFrames: MutableList<Bitmap?> = ArrayList()
+    private var turboLineFrames: AtomicReferenceArray<Bitmap?> = AtomicReferenceArray(0)
     private var turboLineResIds: IntArray = IntArray(0)
+    private var decodeExecutor: ExecutorService? = null
+    private val activeAnimators = mutableListOf<Animator>()
 
     private var isAnimating = false
 
@@ -151,23 +156,64 @@ class AXChargingCircleView @JvmOverloads constructor(
         blp.bottomMargin = boltBottomMargin
         boltIcon.layoutParams = blp
 
+        releaseTurboLineRes()
+        val isLow = batteryLevel <= lowBatteryThreshold
+        if (isLow) {
+            turboLineResIds = IntArray(0)
+            return
+        }
+
         val ta = resources.obtainTypedArray(R.array.config_chargingAnimTurboLineFrames)
         val frameCount = ta.length()
         turboLineResIds = IntArray(frameCount) { ta.getResourceId(it, 0) }
         ta.recycle()
 
         if (frameCount > 0) {
-            turboLineFrames = ArrayList<Bitmap?>(frameCount)
-            turboLineResIds.forEach { resId ->
-                val bmp = if (resId != 0) BitmapFactory.decodeResource(resources, resId) else null
-                turboLineFrames.add(bmp)
+            val frames = AtomicReferenceArray<Bitmap?>(frameCount)
+            turboLineFrames = frames
+            val resIds = turboLineResIds
+            val res = resources
+            val executor = Executors.newSingleThreadExecutor { r ->
+                Thread(r, "AXChargingCircleDecode").apply { isDaemon = true }
+            }
+            decodeExecutor = executor
+            executor.execute {
+                for (i in resIds.indices) {
+                    if (Thread.currentThread().isInterrupted) break
+                    val resId = resIds[i]
+                    if (resId != 0) {
+                        try {
+                            frames.set(i, BitmapFactory.decodeResource(res, resId))
+                        } catch (_: Exception) {}
+                    }
+                }
             }
         }
     }
 
     private fun releaseTurboLineRes() {
-        turboLineFrames.forEach { it?.recycle() }
-        turboLineFrames.clear()
+        decodeExecutor?.shutdownNow()
+        decodeExecutor = null
+        turboLineView.setImageBitmap(null)
+        val len = turboLineFrames.length()
+        for (i in 0 until len) {
+            turboLineFrames.set(i, null)
+        }
+        turboLineFrames = AtomicReferenceArray(0)
+    }
+
+    private fun cancelActiveAnimators() {
+        val copy = ArrayList(activeAnimators)
+        activeAnimators.clear()
+        copy.forEach { it.cancel() }
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        cancelActiveAnimators()
+        isAnimating = false
+        circleView.release()
+        releaseTurboLineRes()
     }
 
     fun startAnimation(onAnimationEnd: Runnable? = null) {
@@ -197,9 +243,10 @@ class AXChargingCircleView @JvmOverloads constructor(
 
     private fun animateTurboLine() {
         val frameCount = turboLineResIds.size
+        if (frameCount <= 0) return
         val lineDuration = frameCount * TURBO_LINE_FRAME_DURATION_MS
         var lastIndex = -1
-        ValueAnimator.ofInt(0, frameCount - 1).apply {
+        val lineAnim = ValueAnimator.ofInt(0, frameCount - 1).apply {
             duration = lineDuration
             startDelay = TURBO_LINE_START_DELAY_MS
             interpolator = null
@@ -207,15 +254,24 @@ class AXChargingCircleView @JvmOverloads constructor(
                 val idx = it.animatedValue as Int
                 if (idx != lastIndex) {
                     lastIndex = idx
-                    turboLineFrames.getOrNull(idx)?.takeIf { bmp -> !bmp.isRecycled }?.let { bmp ->
-                        turboLineView.setImageBitmap(bmp)
-                        turboLineView.visibility = VISIBLE
+                    if (idx in 0 until turboLineFrames.length()) {
+                        turboLineFrames.get(idx)?.takeIf { bmp -> !bmp.isRecycled }?.let { bmp ->
+                            turboLineView.setImageBitmap(bmp)
+                            turboLineView.visibility = VISIBLE
+                        }
                     }
                 }
             }
             addListener(object : AnimatorListenerAdapter() {
+                private var cancelled = false
+
+                override fun onAnimationCancel(animation: Animator) {
+                    cancelled = true
+                }
+
                 override fun onAnimationEnd(animation: Animator) {
-                    ObjectAnimator.ofFloat(turboLineView, "alpha", 1f, 0f).apply {
+                    if (cancelled) return
+                    val fadeAnim = ObjectAnimator.ofFloat(turboLineView, "alpha", 1f, 0f).apply {
                         duration = (batteryLevel * TURBO_LINE_FADE_MS_PER_LEVEL).toLong()
                         addListener(object : AnimatorListenerAdapter() {
                             override fun onAnimationEnd(animation: Animator) {
@@ -223,19 +279,24 @@ class AXChargingCircleView @JvmOverloads constructor(
                                 releaseTurboLineRes()
                             }
                         })
-                    }.start()
+                    }
+                    activeAnimators.add(fadeAnim)
+                    fadeAnim.start()
                 }
             })
-        }.start()
+        }
+        activeAnimators.add(lineAnim)
+        lineAnim.start()
     }
 
     private fun startCirclePhase(onAnimationEnd: Runnable?, isLow: Boolean) {
+        cancelActiveAnimators()
         circleView.show(batteryLevel, isLow)
 
         circleView.scaleX = SCALE_IN_FROM
         circleView.scaleY = SCALE_IN_FROM
         circleView.alpha = 0f
-        ObjectAnimator.ofPropertyValuesHolder(
+        val circleIn = ObjectAnimator.ofPropertyValuesHolder(
             circleView,
             PropertyValuesHolder.ofFloat("scaleX", SCALE_IN_FROM, 1f),
             PropertyValuesHolder.ofFloat("scaleY", SCALE_IN_FROM, 1f),
@@ -243,12 +304,14 @@ class AXChargingCircleView @JvmOverloads constructor(
         ).apply {
             duration = SCALE_IN_DURATION_MS
             interpolator = OvershootInterpolator(1.2f)
-        }.start()
+        }
+        activeAnimators.add(circleIn)
+        circleIn.start()
 
         textRow.alpha = 0f
         textRow.scaleX = SCALE_IN_FROM
         textRow.scaleY = SCALE_IN_FROM
-        ObjectAnimator.ofPropertyValuesHolder(
+        val textIn = ObjectAnimator.ofPropertyValuesHolder(
             textRow,
             PropertyValuesHolder.ofFloat("scaleX", SCALE_IN_FROM, 1f),
             PropertyValuesHolder.ofFloat("scaleY", SCALE_IN_FROM, 1f),
@@ -257,11 +320,13 @@ class AXChargingCircleView @JvmOverloads constructor(
             duration = SCALE_IN_DURATION_MS
             startDelay = TEXT_SCALE_IN_DELAY_MS
             interpolator = OvershootInterpolator(1.2f)
-        }.start()
+        }
+        activeAnimators.add(textIn)
+        textIn.start()
 
         if (boltIcon.visibility == VISIBLE) {
             val progressDuration = (batteryLevel * PROGRESS_STEP_DELAY_MS).toLong()
-            AnimatorSet().apply {
+            val boltIn = AnimatorSet().apply {
                 playTogether(
                     ObjectAnimator.ofFloat(boltIcon, "scaleX", 0f, 1f),
                     ObjectAnimator.ofFloat(boltIcon, "scaleY", 0f, 1f),
@@ -270,26 +335,37 @@ class AXChargingCircleView @JvmOverloads constructor(
                 duration = 300L
                 startDelay = progressDuration
                 interpolator = android.view.animation.OvershootInterpolator(2f)
-            }.start()
+            }
+            activeAnimators.add(boltIn)
+            boltIn.start()
         }
 
         val totalDuration = (batteryLevel * PROGRESS_STEP_DELAY_MS).toLong() + HOLD_BEFORE_DISMISS_MS
-        ObjectAnimator.ofFloat(textRow, "alpha", 1f, 0f).apply {
+        val dismissAnim = ObjectAnimator.ofFloat(textRow, "alpha", 1f, 0f).apply {
             duration = 300L
             startDelay = totalDuration
             addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
+                private var finished = false
+
+                private fun finishOnce() {
+                    if (finished) return
+                    finished = true
                     isAnimating = false
                     circleView.release()
+                    releaseTurboLineRes()
                     onAnimationEnd?.run()
+                }
+
+                override fun onAnimationEnd(animation: Animator) {
+                    finishOnce()
                 }
                 override fun onAnimationCancel(animation: Animator) {
-                    isAnimating = false
-                    circleView.release()
-                    onAnimationEnd?.run()
+                    finishOnce()
                 }
             })
-        }.start()
+        }
+        activeAnimators.add(dismissAnim)
+        dismissAnim.start()
     }
 
     fun animationInProgress(): Boolean = isAnimating
@@ -380,11 +456,8 @@ class AXChargingCircleView @JvmOverloads constructor(
             if (!initFlag) return
             initFlag = false
             removeCallbacks(progressRunnable)
-            bgBitmap?.recycle()
             bgBitmap = null
-            circleProgressBitmap?.recycle()
             circleProgressBitmap = null
-            fixedEndPointBitmap?.recycle()
             fixedEndPointBitmap = null
             ringPath.reset()
             drawProgress = 0
@@ -392,11 +465,9 @@ class AXChargingCircleView @JvmOverloads constructor(
 
         private fun initRects() {
             val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-            val dm = DisplayMetrics()
-            @Suppress("DEPRECATION")
-            wm.defaultDisplay.getRealMetrics(dm)
-            val screenW = dm.widthPixels
-            val screenH = dm.heightPixels
+            val bounds = wm.currentWindowMetrics.bounds
+            val screenW = bounds.width()
+            val screenH = bounds.height()
             val smallSide = min(screenW, screenH)
             val scale = smallSide.toFloat() / BG_SIZE_PX
 
@@ -470,7 +541,7 @@ class AXChargingCircleView @JvmOverloads constructor(
             }
 
             ringPathPaint?.let { paint ->
-                canvas.saveLayer(null, paint)
+                canvas.saveLayer(circleRectDst, paint)
                 circleProgressBitmap?.let { bmp ->
                     circleRectSrc?.let { src -> canvas.drawBitmap(bmp, src, circleRectDst, null) }
                 }

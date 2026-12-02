@@ -16,6 +16,7 @@
 
 package com.android.systemui
 
+import android.app.ActivityTaskManager
 import android.app.Service
 import android.content.Intent
 import android.content.res.Configuration
@@ -29,22 +30,25 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.TextView
+import android.window.TaskFpsCallback
 import androidx.core.graphics.ColorUtils
 import com.android.systemui.dagger.qualifiers.Main
 import com.android.systemui.keyguard.WakefulnessLifecycle
 import com.android.systemui.res.R
+import com.android.systemui.shared.system.TaskStackChangeListener
+import com.android.systemui.shared.system.TaskStackChangeListeners
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
 import javax.inject.Inject
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 class FPSInfoService @Inject constructor(
@@ -53,14 +57,20 @@ class FPSInfoService @Inject constructor(
 ) : Service() {
 
     private lateinit var coroutineScope: CoroutineScope
-    private lateinit var windowManager: WindowManager
+    private var windowManager: WindowManager? = null
     private lateinit var fpsInfoView: TextView
-    private lateinit var configuration: Configuration
+    private var lastOrientation: Int = Configuration.ORIENTATION_UNDEFINED
+    private var initFailed = false
 
     private var fpsReadJob: Job? = null
     private var observerRegistered = false
-    private val fileMap = mutableMapOf<String, RandomAccessFile>()
+    private var taskStackRegistered = false
+    private var sysfsFile: RandomAccessFile? = null
+    private var useSysfs = false
     private var fpsNodePath: String = ""
+
+    private var activeTaskId: Int = -1
+    private var fpsCallbackRegistered = false
 
     private val layoutParams = WindowManager.LayoutParams(
         WindowManager.LayoutParams.WRAP_CONTENT,
@@ -73,6 +83,27 @@ class FPSInfoService @Inject constructor(
         PixelFormat.TRANSLUCENT,
     ).apply {
         gravity = Gravity.TOP or Gravity.START
+        privateFlags = privateFlags or WindowManager.LayoutParams.PRIVATE_FLAG_TRUSTED_OVERLAY
+    }
+
+    private val taskFpsCallback = object : TaskFpsCallback() {
+        override fun onFpsReported(fps: Float) {
+            val rounded = if (fps.isFinite() && fps >= 0f) fps.roundToInt() else 0
+            handler.post {
+                if (::fpsInfoView.isInitialized && fpsInfoView.parent != null) {
+                    fpsInfoView.text = getString(R.string.fps_text_placeholder, rounded)
+                    fpsInfoView.visibility = View.VISIBLE
+                }
+            }
+        }
+    }
+
+    private val taskStackChangeListener = object : TaskStackChangeListener {
+        override fun onTaskStackChanged() {
+            if (!useSysfs && isDeviceAwake()) {
+                refreshTrackedTaskFps()
+            }
+        }
     }
 
     private val wakefulnessObserver = object : WakefulnessLifecycle.Observer {
@@ -89,8 +120,15 @@ class FPSInfoService @Inject constructor(
         super.onCreate()
         coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-        windowManager = getSystemService(WindowManager::class.java)!!
-        configuration = resources.configuration
+        val wm = getSystemService(WindowManager::class.java)
+        if (wm == null) {
+            Log.e(TAG, "WindowManager unavailable")
+            initFailed = true
+            stopSelf()
+            return
+        }
+        windowManager = wm
+        lastOrientation = resources.configuration.orientation
         layoutParams.y = getTopInset()
 
         fpsInfoView = TextView(this).apply {
@@ -102,91 +140,163 @@ class FPSInfoService @Inject constructor(
         }
 
         fpsNodePath = getString(R.string.config_fpsInfoSysNode)
-        val file = File(fpsNodePath)
-        if (!file.exists() || !file.canRead()) {
-            Log.e(TAG, "Sysfs node $fpsNodePath does not exist or is not readable")
-            stopSelf()
-        } else {
-            try {
-                fileMap[fpsNodePath] = RandomAccessFile(fpsNodePath, "r")
-            } catch (e: IOException) {
-                Log.e(TAG, "Failed to open FPS node: ${e.message}")
-                stopSelf()
+        if (fpsNodePath.isNotBlank()) {
+            val file = File(fpsNodePath)
+            if (file.exists() && file.canRead()) {
+                try {
+                    sysfsFile = RandomAccessFile(fpsNodePath, "r")
+                    useSysfs = true
+                } catch (e: IOException) {
+                    Log.w(TAG, "Sysfs node $fpsNodePath unreadable, using TaskFpsCallback: ${e.message}")
+                    useSysfs = false
+                }
             }
         }
     }
 
-    override fun onStartCommand(intent: Intent?, startId: Int, flags: Int): Int {
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (initFailed) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (!observerRegistered) {
             wakefulnessLifecycle.addObserver(wakefulnessObserver)
             observerRegistered = true
         }
-        startReading()
-        return START_STICKY
+        if (isDeviceAwake()) {
+            startReading()
+        }
+        return START_NOT_STICKY
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
-        if (configuration.orientation != newConfig.orientation) {
+        super.onConfigurationChanged(newConfig)
+        if (initFailed) return
+        if (lastOrientation != newConfig.orientation) {
+            lastOrientation = newConfig.orientation
             layoutParams.y = getTopInset()
-            if (fpsInfoView.parent != null)
-                windowManager.updateViewLayout(fpsInfoView, layoutParams)
-        }
-        configuration = newConfig
-    }
-
-    private fun getTopInset(): Int = windowManager.currentWindowMetrics
-        .windowInsets.getInsets(WindowInsets.Type.statusBars()).top
-
-    private fun startReading() {
-        fpsReadJob?.cancel()
-        if (fpsInfoView.parent == null) windowManager.addView(fpsInfoView, layoutParams)
-        fpsReadJob = coroutineScope.launch {
-            while (isActive) {
-                val fps = measureFps()
-                handler.post {
-                    fpsInfoView.text = getString(R.string.fps_text_placeholder, fps)
-                    fpsInfoView.visibility = View.VISIBLE
-                }
-                delay(FPS_MEASURE_INTERVAL_DEFAULT)
+            if (::fpsInfoView.isInitialized && fpsInfoView.parent != null) {
+                runCatching { windowManager?.updateViewLayout(fpsInfoView, layoutParams) }
             }
         }
+    }
+
+    private fun isDeviceAwake(): Boolean {
+        val state = wakefulnessLifecycle.wakefulness
+        return state == WakefulnessLifecycle.WAKEFULNESS_AWAKE ||
+            state == WakefulnessLifecycle.WAKEFULNESS_WAKING
+    }
+
+    private fun getTopInset(): Int {
+        val wm = windowManager ?: return 0
+        return wm.currentWindowMetrics
+            .windowInsets.getInsets(WindowInsets.Type.statusBars()).top
+    }
+
+    private fun startReading() {
+        if (initFailed || !::fpsInfoView.isInitialized) return
+        val wm = windowManager ?: return
+        if (fpsInfoView.parent == null) {
+            runCatching { wm.addView(fpsInfoView, layoutParams) }
+        }
+        if (useSysfs) {
+            fpsReadJob?.cancel()
+            fpsReadJob = coroutineScope.launch {
+                while (isActive) {
+                    val fps = measureSysfsFps()
+                    handler.post {
+                        if (fpsInfoView.parent != null) {
+                            fpsInfoView.text = getString(R.string.fps_text_placeholder, fps)
+                            fpsInfoView.visibility = View.VISIBLE
+                        }
+                    }
+                    delay(FPS_MEASURE_INTERVAL_DEFAULT)
+                }
+            }
+        } else {
+            if (!taskStackRegistered) {
+                TaskStackChangeListeners.getInstance().registerTaskStackListener(taskStackChangeListener)
+                taskStackRegistered = true
+            }
+            refreshTrackedTaskFps()
+        }
+    }
+
+    private fun refreshTrackedTaskFps() {
+        coroutineScope.launch {
+            val focusedTaskId = runCatching {
+                ActivityTaskManager.getService().focusedRootTaskInfo?.taskId ?: -1
+            }.getOrDefault(-1)
+            handler.post {
+                if (!isDeviceAwake() || !::fpsInfoView.isInitialized || fpsInfoView.parent == null) {
+                    return@post
+                }
+                if (focusedTaskId < 0) return@post
+                if (focusedTaskId == activeTaskId && fpsCallbackRegistered) return@post
+                unregisterTaskFpsCallbackLocked()
+                val wm = windowManager ?: return@post
+                runCatching {
+                    wm.registerTaskFpsCallback(focusedTaskId, mainExecutor, taskFpsCallback)
+                    activeTaskId = focusedTaskId
+                    fpsCallbackRegistered = true
+                }.onFailure { e ->
+                    Log.w(TAG, "registerTaskFpsCallback($focusedTaskId) failed: ${e.message}")
+                    activeTaskId = -1
+                    fpsCallbackRegistered = false
+                }
+            }
+        }
+    }
+
+    private fun unregisterTaskFpsCallbackLocked() {
+        if (fpsCallbackRegistered) {
+            runCatching { windowManager?.unregisterTaskFpsCallback(taskFpsCallback) }
+            fpsCallbackRegistered = false
+        }
+        activeTaskId = -1
     }
 
     private fun stopReading() {
         fpsReadJob?.cancel()
         fpsReadJob = null
+        if (taskStackRegistered) {
+            TaskStackChangeListeners.getInstance().unregisterTaskStackListener(taskStackChangeListener)
+            taskStackRegistered = false
+        }
+        unregisterTaskFpsCallbackLocked()
         removeFpsViewIfNeeded()
     }
 
     private fun removeFpsViewIfNeeded() {
-        if (fpsInfoView.parent != null) {
-            windowManager.removeViewImmediate(fpsInfoView)
+        if (::fpsInfoView.isInitialized && fpsInfoView.parent != null) {
+            runCatching { windowManager?.removeViewImmediate(fpsInfoView) }
         }
     }
 
-    private fun measureFps(): Int {
-        val file = fileMap[fpsNodePath] ?: return -1
-        val measuredFps: String
-        try {
+    private fun measureSysfsFps(): Int {
+        val file = sysfsFile ?: return 0
+        val measuredFps: String? = try {
             file.seek(0L)
-            measuredFps = file.readLine()
+            file.readLine()
         } catch (e: IOException) {
-            Log.e(TAG, "IOException while accessing FPS node, ${e.message}")
-            return -1
+            null
         }
+        if (measuredFps.isNullOrBlank()) return 0
         val fpsValue = measuredFps.trim().let {
-            if (it.contains(": ")) it.split("\\s+".toRegex())[1] else it
+            if (it.contains(": ")) it.split("\\s+".toRegex()).getOrNull(1) ?: it else it
         }.toFloatOrNull()
-        return fpsValue?.roundToInt() ?: -1
+        return fpsValue?.roundToInt() ?: 0
     }
 
     override fun onDestroy() {
         stopReading()
-        coroutineScope.cancel()
-        fileMap.values.forEach {
-            try { it.close() } catch (_: IOException) {}
+        if (::coroutineScope.isInitialized) {
+            coroutineScope.cancel()
         }
-        fileMap.clear()
+        try {
+            sysfsFile?.close()
+        } catch (_: IOException) {}
+        sysfsFile = null
         if (observerRegistered) {
             wakefulnessLifecycle.removeObserver(wakefulnessObserver)
             observerRegistered = false

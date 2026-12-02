@@ -141,11 +141,13 @@ private fun parseLrc(lrcText: String): List<LyricLine> {
     lrcText.split("\n").forEach { lineStr ->
         val match = pattern.matchEntire(lineStr.trim())
         if (match != null) {
-            val min = match.groupValues[1].toLong()
-            val sec = match.groupValues[2].toLong()
-            val frac = match.groupValues[3].takeIf { it.isNotEmpty() }?.toLong() ?: 0L
-            val fracMs = if (match.groupValues[3].length == 3) frac else frac * 10L
-            val timestampMs = (min * 60 + sec) * 1000L + fracMs
+            val min = match.groupValues[1].toLongOrNull() ?: return@forEach
+            val sec = match.groupValues[2].toLongOrNull() ?: return@forEach
+            val fracStr = match.groupValues[3]
+            val fracMs =
+                if (fracStr.isEmpty()) 0L
+                else fracStr.padEnd(3, '0').take(3).toLongOrNull() ?: 0L
+            val timestampMs = (min * 60L + sec) * 1000L + fracMs
             val text = match.groupValues[4].trim()
             if (text.isNotEmpty() || lines.isNotEmpty()) { // Skip initial empty lines
                 lines.add(LyricLine(timestampMs, text))

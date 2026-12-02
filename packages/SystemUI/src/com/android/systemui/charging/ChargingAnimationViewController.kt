@@ -55,6 +55,7 @@ constructor(
 
     private var shouldShowAnimation: Boolean = false
     private var animationShownThisChargingSession: Boolean = false
+    private var isMonitoring: Boolean = false
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -80,16 +81,34 @@ constructor(
 
     init {
         INSTANCE = this
-        
-        try {
-            ScrimUtils.get()?.addListener(this)
-        } catch (e: Exception) {
-            Log.e(TAG, "Error adding ScrimUtils listener", e)
-        }
-        
         observeSettings()
-        registerBatteryReceiver()
-        queryInitialBatteryState()
+        updateMonitoringState(currentSettings.isEnabled)
+    }
+
+    private fun updateMonitoringState(enabled: Boolean) {
+        if (enabled && !isMonitoring) {
+            isMonitoring = true
+            try {
+                ScrimUtils.get()?.addListener(this)
+            } catch (e: Exception) {
+                Log.e(TAG, "Error adding ScrimUtils listener", e)
+            }
+            registerBatteryReceiver()
+            queryInitialBatteryState()
+        } else if (!enabled && isMonitoring) {
+            isMonitoring = false
+            try {
+                context.unregisterReceiver(batteryReceiver)
+            } catch (_: Exception) { }
+            try {
+                ScrimUtils.get()?.removeListener(this)
+            } catch (e: Exception) {
+                Log.e(TAG, "Error removing ScrimUtils listener", e)
+            }
+            shouldShowAnimation = false
+            animationShownThisChargingSession = false
+            chargingView.hide()
+        }
     }
 
     fun getChargingView(): FrameLayout = chargingView
@@ -103,6 +122,7 @@ constructor(
                 }
                 .collect { settings ->
                     currentSettings = settings
+                    updateMonitoringState(settings.isEnabled)
                     updateViewWithSettings(settings)
                 }
         }
@@ -131,7 +151,7 @@ constructor(
                 addAction(Intent.ACTION_POWER_CONNECTED)
                 addAction(Intent.ACTION_POWER_DISCONNECTED)
             }
-            context.registerReceiver(batteryReceiver, filter)
+            context.registerReceiver(batteryReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } catch (e: Exception) {
             Log.e(TAG, "Error registering battery receiver", e)
         }
@@ -160,7 +180,7 @@ constructor(
         isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
                      status == BatteryManager.BATTERY_STATUS_FULL
         
-        batteryLevel = (level * 100 / scale).coerceIn(0, 100)
+        batteryLevel = if (scale > 0) (level * 100 / scale).coerceIn(0, 100) else 0
         chargingView.batteryLevel = batteryLevel
         
         if (!wasChargingBefore && isCharging) {
@@ -281,12 +301,7 @@ constructor(
     }
 
     fun cleanup() {
-        try {
-            context.unregisterReceiver(batteryReceiver)
-            ScrimUtils.get()?.removeListener(this)
-        } catch (e: Exception) {
-            Log.e(TAG, "Error during cleanup", e)
-        }
+        updateMonitoringState(false)
         settingsJob?.cancel()
         scope.cancel()
     }

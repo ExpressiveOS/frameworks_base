@@ -497,9 +497,16 @@ public class ThemeEngineManagerService extends SystemService {
         return null;
     }
 
+    private static final int MAX_ICON_SIZE = 512;
+
+    private static int clampIconDensity(int density) {
+        int size = density > 0 ? density : 192;
+        return Math.max(1, Math.min(size, MAX_ICON_SIZE));
+    }
+
     @NonNull
     private Bitmap drawableToBitmap(@NonNull Drawable drawable, int density, boolean clearTint) {
-        int size = density > 0 ? density : 192;
+        int size = clampIconDensity(density);
 
         if (clearTint) {
             drawable.setColorFilter(null);
@@ -517,6 +524,8 @@ public class ThemeEngineManagerService extends SystemService {
 
         int width = drawable.getIntrinsicWidth() > 0 ? drawable.getIntrinsicWidth() : size;
         int height = drawable.getIntrinsicHeight() > 0 ? drawable.getIntrinsicHeight() : size;
+        width = Math.max(1, Math.min(width, MAX_ICON_SIZE));
+        height = Math.max(1, Math.min(height, MAX_ICON_SIZE));
 
         Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);
@@ -632,16 +641,58 @@ public class ThemeEngineManagerService extends SystemService {
     }
 
     @NonNull
+    private static final String[] ICON_PACK_ACTIONS = {
+        "org.adw.launcher.THEMES",
+        "com.novalauncher.THEME",
+        "com.gau.go.launcherex.theme",
+        "com.anddoes.launcher.THEME",
+        "com.teslacoilsw.launcher.THEME",
+        "com.dlto.atom.launcher.THEME",
+    };
+
+    private void enforcePackageQueryPermission(String method) {
+        if (mContext.checkCallingOrSelfPermission(
+                        android.Manifest.permission.QUERY_ALL_PACKAGES)
+                        != PackageManager.PERMISSION_GRANTED
+                && mContext.checkCallingOrSelfPermission(
+                        android.Manifest.permission.WRITE_SECURE_SETTINGS)
+                        != PackageManager.PERMISSION_GRANTED) {
+            throw new SecurityException(
+                    method + " requires QUERY_ALL_PACKAGES or WRITE_SECURE_SETTINGS");
+        }
+    }
+
     private List<String> scanInstalledIconPacks() {
-        List<String> result = new ArrayList<>();
+        Set<String> candidates = new java.util.LinkedHashSet<>();
         PackageManager pm = mContext.getPackageManager();
-        List<ApplicationInfo> apps = pm.getInstalledApplications(PackageManager.GET_META_DATA);
-        for (ApplicationInfo app : apps) {
+        for (String action : ICON_PACK_ACTIONS) {
             try {
-                Resources res = pm.getResourcesForApplication(app);
-                int filterId = res.getIdentifier("appfilter", "xml", app.packageName);
+                List<android.content.pm.ResolveInfo> infos = pm.queryIntentActivities(
+                        new Intent(action), PackageManager.MATCH_ALL);
+                for (android.content.pm.ResolveInfo info : infos) {
+                    if (info.activityInfo != null && info.activityInfo.packageName != null) {
+                        candidates.add(info.activityInfo.packageName);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        for (ApplicationInfo app : pm.getInstalledApplications(0)) {
+            if (app.packageName != null) {
+                String lower = app.packageName.toLowerCase(java.util.Locale.ROOT);
+                if (lower.contains("iconpack") || lower.contains("icon_pack")
+                        || lower.contains("icon.pack") || lower.contains("theme")) {
+                    candidates.add(app.packageName);
+                }
+            }
+        }
+        List<String> result = new ArrayList<>();
+        for (String pkg : candidates) {
+            try {
+                Resources res = pm.getResourcesForApplication(pkg);
+                int filterId = res.getIdentifier("appfilter", "xml", pkg);
                 if (filterId != 0) {
-                    result.add(app.packageName);
+                    result.add(pkg);
                 }
             } catch (Exception ignored) {
             }
@@ -662,6 +713,7 @@ public class ThemeEngineManagerService extends SystemService {
             }
             if (drawableName == null) return null;
 
+            density = clampIconDensity(density);
             String cacheKey = "iconpack:" + component.flattenToShortString() + ":" + density;
             Bitmap cached = mBitmapCache.get(cacheKey);
             if (cached != null) return cached;
@@ -714,6 +766,7 @@ public class ThemeEngineManagerService extends SystemService {
             String drawableName = packMap.get(cn);
             if (drawableName == null) return null;
 
+            density = clampIconDensity(density);
             String cacheKey = "perapp:" + cn.flattenToShortString()
                     + ":" + iconPackPkg + ":" + density;
             Bitmap cached = mBitmapCache.get(cacheKey);
@@ -751,7 +804,10 @@ public class ThemeEngineManagerService extends SystemService {
                 } else {
                     mPerAppIconPacks.remove(packageName);
                 }
-                persistPerAppIconPacks();
+                // Persist synchronously before notifyThemeChangedInternal -> loadThemeConfig()
+                // so loadThemeConfig() does not wipe the in-memory map back to stale JSON (CP-P1-02).
+                mHandler.removeCallbacks(mPersistPerAppRunnable);
+                persistPerAppIconPacksNow();
                 notifyThemeChangedInternal(CATEGORY_ICON_PACK);
             } finally {
                 Binder.restoreCallingIdentity(ident);
@@ -771,16 +827,23 @@ public class ThemeEngineManagerService extends SystemService {
 
         @Override
         public List<String> getInstalledIconPacks() {
-            if (mInstalledIconPacksCache == null) {
-                mInstalledIconPacksCache = scanInstalledIconPacks();
+            enforcePackageQueryPermission("getInstalledIconPacks");
+            final long ident = Binder.clearCallingIdentity();
+            try {
+                if (mInstalledIconPacksCache == null) {
+                    mInstalledIconPacksCache = scanInstalledIconPacks();
+                }
+                return new ArrayList<>(mInstalledIconPacksCache);
+            } finally {
+                Binder.restoreCallingIdentity(ident);
             }
-            return new ArrayList<>(mInstalledIconPacksCache);
         }
 
         @Override
         public Bitmap getSystemThemeIconDrawable(String resourceName, int density) {
             if (resourceName == null) return null;
 
+            density = clampIconDensity(density);
             String cacheKey = "theme:" + resourceName + ":" + density;
             Bitmap cached = mBitmapCache.get(cacheKey);
             if (cached != null) return cached;
@@ -882,7 +945,13 @@ public class ThemeEngineManagerService extends SystemService {
 
         @Override
         public List<String> getAvailableOverlays(String category) {
-            return scanOverlaysByCategory(category);
+            enforcePackageQueryPermission("getAvailableOverlays");
+            final long ident = Binder.clearCallingIdentity();
+            try {
+                return scanOverlaysByCategory(category);
+            } finally {
+                Binder.restoreCallingIdentity(ident);
+            }
         }
     }
 

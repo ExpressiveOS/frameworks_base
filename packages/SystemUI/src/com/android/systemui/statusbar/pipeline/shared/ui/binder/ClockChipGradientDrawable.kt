@@ -100,7 +100,7 @@ class ClockChipGradientDrawable(
 
         val rad = _angleDeg * (PI / 180.0)
 
-        val len = (abs(w * cos(rad)) + abs(h * sin(rad))).toFloat() / 2f
+        val len = (abs(w * sin(rad)) + abs(h * cos(rad))).toFloat() / 2f
 
         val cx = w / 2f
         val cy = h / 2f

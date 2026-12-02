@@ -21,6 +21,7 @@ import android.content.pm.PackageManager;
 import android.os.BatteryUsageStats;
 import android.os.Process;
 import android.os.UidBatteryConsumer;
+import android.util.SparseArray;
 
 import androidx.annotation.NonNull;
 
@@ -31,6 +32,7 @@ import java.util.List;
 class BatteryConsumerInfoHelper {
 
     private static final String SYSTEM_SERVER_PACKAGE_NAME = "android";
+    private static final SparseArray<String> SYSTEM_UID_LABELS = buildSystemUidLabels();
 
     public static class BatteryConsumerInfo {
         public String id;
@@ -46,6 +48,11 @@ class BatteryConsumerInfoHelper {
     public static BatteryConsumerInfo makeBatteryConsumerInfo(
             @NonNull BatteryUsageStats batteryUsageStats, String batteryConsumerId,
             PackageManager packageManager) {
+        if (batteryUsageStats == null || batteryConsumerId == null) {
+            BatteryConsumerInfo info = new BatteryConsumerInfo();
+            info.id = batteryConsumerId;
+            return info;
+        }
         BatteryConsumerData.ConsumerType consumerType = BatteryConsumerData.getConsumerType(
                 batteryConsumerId);
         switch (consumerType) {
@@ -67,7 +74,7 @@ class BatteryConsumerInfoHelper {
         return info;
     }
 
-    private static BatteryConsumerInfo makeBatteryConsumerInfo(
+    static BatteryConsumerInfo makeBatteryConsumerInfo(
             UidBatteryConsumer uidBatteryConsumer, PackageManager packageManager) {
         BatteryConsumerInfo info = new BatteryConsumerInfo();
         info.consumerType = BatteryConsumerData.ConsumerType.UID_BATTERY_CONSUMER;
@@ -139,21 +146,27 @@ class BatteryConsumerInfoHelper {
         return info;
     }
 
-    private static CharSequence makeSystemUidLabel(int uid) {
+    private static SparseArray<String> buildSystemUidLabels() {
+        SparseArray<String> labels = new SparseArray<>();
         for (Field field : Process.class.getDeclaredFields()) {
             final int modifiers = field.getModifiers();
             if (Modifier.isStatic(modifiers) && Modifier.isFinal(modifiers)
                     && field.getType().equals(int.class) && field.getName().endsWith("_UID")) {
                 try {
-                    if (uid == field.getInt(null)) {
-                        String label = field.getName();
-                        return label.substring(0, label.lastIndexOf("_UID"));
+                    int uid = field.getInt(null);
+                    if (labels.indexOfKey(uid) < 0) {
+                        String name = field.getName();
+                        labels.put(uid, name.substring(0, name.lastIndexOf("_UID")));
                     }
                 } catch (IllegalAccessException ignored) {
                 }
             }
         }
-        return null;
+        return labels;
+    }
+
+    private static CharSequence makeSystemUidLabel(int uid) {
+        return SYSTEM_UID_LABELS.get(uid);
     }
 
     private static BatteryConsumerInfo makeAggregateBatteryConsumerInfo(

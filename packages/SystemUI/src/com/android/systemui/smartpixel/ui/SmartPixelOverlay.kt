@@ -78,7 +78,8 @@ class SmartPixelOverlay @Inject constructor(
         params.privateFlags = params.privateFlags or
             LayoutParams.PRIVATE_FLAG_TRUSTED_OVERLAY
 
-        windowManager.addView(view, params)
+        val added = runCatching { windowManager.addView(view, params) }.isSuccess
+        if (!added) return
         controller.init()
         controller.updateConfig(settings.percent.value)
 
@@ -89,7 +90,7 @@ class SmartPixelOverlay @Inject constructor(
     private fun hideOverlay() {
         viewController?.destroy()
         filterView?.let { view ->
-            windowManager.removeViewImmediate(view)
+            runCatching { windowManager.removeViewImmediate(view) }
         }
         filterView = null
         viewController = null

@@ -853,6 +853,7 @@ public final class BatteryService extends SystemService {
 
         if (force || translatedChargingPolicy != mLastChargingPolicy) {
             mLastChargingPolicy = translatedChargingPolicy;
+            mHandler.post(this::notifyChargingPolicyChanged);
         }
 
         mOemCharger = mHasOemCharger && isOemCharger();

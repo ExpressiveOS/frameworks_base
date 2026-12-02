@@ -23,20 +23,19 @@ import android.service.notification.NotificationListenerService.RankingMap
 import android.service.notification.StatusBarNotification
 import android.widget.FrameLayout
 
+import com.android.internal.util.ContrastColorUtil
 import com.android.settingslib.Utils
-
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.statusbar.NotificationListener
 import com.android.systemui.util.ScrimUtils
-import com.android.internal.util.ContrastColorUtil
 
+import javax.inject.Inject
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
-import javax.inject.Inject
 
 @SysUISingleton
-class EdgeLightViewController 
-@Inject 
+class EdgeLightViewController
+@Inject
 constructor(
     private val context: Context,
     private val listener: NotificationListener,
@@ -47,13 +46,15 @@ constructor(
     private val settingsRepo = EdgeLightSettingsRepository(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private val wallpaperManager = context.getSystemService(WallpaperManager::class.java)!!
+    private val wallpaperManager = context.getSystemService(WallpaperManager::class.java)
 
     private var currentSettings = settingsRepo.currentSettings()
 
-    private var job: Job? = null
+    private var settingsJob: Job? = null
 
     private var isDozing = false
+    private var isKeyguardShowing = false
+    private var isNotifHandlerRegistered = false
 
     private var lastNotificationKey: String? = null
     private var lastNotificationText: CharSequence? = null
@@ -65,7 +66,7 @@ constructor(
         INSTANCE = this
 
         ScrimUtils.get().addListener(this)
-        updateView()
+        observeSettings()
     }
 
     fun getEdgeLightView(): FrameLayout = edgeLightView
@@ -74,29 +75,49 @@ constructor(
         when (currentSettings.colorMode) {
             COLOR_MODE_ACCENT -> Utils.getColorAccentDefaultColor(context)
             COLOR_MODE_CUSTOM -> currentSettings.customColor
-            COLOR_MODE_WALLPAPER -> wallpaperManager.getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
-                    ?.primaryColor?.toArgb() ?: Utils.getColorAccentDefaultColor(context)
+            COLOR_MODE_WALLPAPER -> wallpaperManager
+                ?.getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
+                ?.primaryColor?.toArgb() ?: Utils.getColorAccentDefaultColor(context)
             COLOR_MODE_NOTIFICATION -> lastNotifColor
             COLOR_MODE_RAINBOW -> EdgeLightView.COLOR_RAINBOW
             else -> Utils.getColorAccentDefaultColor(context)
         }
 
-    private fun updateView() {
-        job?.cancel()
-        job = scope.launch {
-            currentSettings = settingsRepo.settingsFlow.first()
-            if (!currentSettings.isEnabled) {
-                edgeLightView.pulseRunning = false
-                edgeLightView.visible = false
-            } else {
-                edgeLightView.paintColor = getColor()
-                edgeLightView.userPulseCount = currentSettings.pulseCount
-                edgeLightView.userStrokeWidth = currentSettings.strokeWidth
-                edgeLightView.edgeStyle = currentSettings.edgeStyle
-                edgeLightView.animationEffect = currentSettings.animationEffect
-                edgeLightView.userSpread = currentSettings.spread
-                edgeLightView.userIntensity = currentSettings.intensity
+    private fun observeSettings() {
+        settingsJob?.cancel()
+        settingsJob = scope.launch {
+            settingsRepo.settingsFlow.collect { settings ->
+                currentSettings = settings
+                applyCurrentSettings()
             }
+        }
+    }
+
+    private fun applyCurrentSettings() {
+        if (!currentSettings.isEnabled) {
+            edgeLightView.pulseRunning = false
+            edgeLightView.visible = false
+            updateNotificationHandlerRegistration()
+            return
+        }
+        edgeLightView.paintColor = getColor()
+        edgeLightView.userPulseCount = currentSettings.pulseCount
+        edgeLightView.userStrokeWidth = currentSettings.strokeWidth
+        edgeLightView.edgeStyle = currentSettings.edgeStyle
+        edgeLightView.animationEffect = currentSettings.animationEffect
+        edgeLightView.userSpread = currentSettings.spread
+        edgeLightView.userIntensity = currentSettings.intensity
+        updateNotificationHandlerRegistration()
+    }
+
+    private fun updateNotificationHandlerRegistration() {
+        val shouldRegister = currentSettings.isEnabled && isKeyguardShowing
+        if (shouldRegister && !isNotifHandlerRegistered) {
+            listener.addNotificationHandler(this)
+            isNotifHandlerRegistered = true
+        } else if (!shouldRegister && isNotifHandlerRegistered) {
+            listener.removeNotificationHandler(this)
+            isNotifHandlerRegistered = false
         }
     }
 
@@ -105,7 +126,7 @@ constructor(
                 || currentSettings.colorMode != COLOR_MODE_NOTIFICATION) return
 
         val currentKey = sbn.key
-        val currentText = sbn.notification.extras.getCharSequence(Notification.EXTRA_TEXT)
+        val currentText = sbn.notification?.extras?.getCharSequence(Notification.EXTRA_TEXT)
         val now = System.currentTimeMillis()
 
         if (currentKey == lastNotificationKey &&
@@ -130,28 +151,31 @@ constructor(
     }
 
     override fun onDozingChanged(dozing: Boolean) {
-        if (!currentSettings.isEnabled) return
         isDozing = dozing
-        if (!isDozing) {
+        if (!currentSettings.isEnabled || !isDozing) {
             edgeLightView.pulseRunning = false
             edgeLightView.visible = false
         }
     }
 
     override fun onKeyguardShowingChanged(showing: Boolean) {
-        if (!currentSettings.isEnabled) return
-        if (!showing) {
+        isKeyguardShowing = showing
+        if (!showing || !currentSettings.isEnabled) {
             edgeLightView.pulseRunning = false
             edgeLightView.visible = false
-            listener.removeNotificationHandler(this)
+            updateNotificationHandlerRegistration()
         } else {
-            listener.addNotificationHandler(this)
-            updateView()
+            updateNotificationHandlerRegistration()
+            edgeLightView.paintColor = getColor()
         }
     }
 
+    override fun onUserChanged() {
+        currentSettings = settingsRepo.currentSettings()
+        applyCurrentSettings()
+    }
+
     override fun onKeyguardFadingAwayChanged(fadingAway: Boolean) {
-        if (!currentSettings.isEnabled) return
         if (fadingAway) {
             edgeLightView.pulseRunning = false
             edgeLightView.visible = false
@@ -159,7 +183,6 @@ constructor(
     }
 
     override fun onKeyguardGoingAwayChanged(goingAway: Boolean) {
-        if (!currentSettings.isEnabled) return
         if (goingAway) {
             edgeLightView.pulseRunning = false
             edgeLightView.visible = false
@@ -169,14 +192,13 @@ constructor(
     override fun setPulsing(pulsing: Boolean) {
         if (!currentSettings.isEnabled) return
         if (!pulsing) {
-            // The rainbow and effect animators repeat forever; stop them with the pulse, or they
-            // keep invalidating the hidden view for the rest of doze.
             edgeLightView.pulseRunning = false
             edgeLightView.visible = false
             return
         }
         if (!isDozing) return
         edgeLightView.apply {
+            paintColor = getColor()
             visible = true
             pulseRunning = true
         }

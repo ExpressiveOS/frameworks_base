@@ -1536,12 +1536,16 @@ public class NetworkPolicyManagerService extends INetworkPolicyManager.Stub {
                 // update rules for UID, since it might be subject to
                 // global background data policy
                 // Clear the cache for the app
+                // Query PackageManager outside mUidRulesFirstLock to avoid lock-order inversion.
+                final boolean isSys = !archival && isSystemApp(uid);
+                final boolean requestsInternet = !archival && !isSys
+                        && requestsInternetPermission(uid);
                 synchronized (mUidRulesFirstLock) {
                     mInternetPermissionMap.delete(uid);
-                    if (!archival && !hasInternetPermissionUL(uid) && !isSystemApp(uid)) {
+                    if (!archival && !isSys && !hasInternetPermissionUL(uid)) {
                         // The grant can be momentarily missing while an install or update
                         // settles, so decide from what the manifest requests.
-                        if (requestsInternetPermission(uid)) {
+                        if (requestsInternet) {
                             Slog.w(TAG, "ACTION_PACKAGE_ADDED for uid=" + uid
                                     + ", INTERNET requested or package unresolved; not restricting");
                         } else {
@@ -1611,12 +1615,10 @@ public class NetworkPolicyManagerService extends INetworkPolicyManager.Stub {
                             // Add apps that are allowed by default.
                             addDefaultRestrictBackgroundAllowlistUidsUL(userId);
                         } else {
-                            synchronized (mUidRulesFirstLock) {
-                                for (int i = 0; i < mUidPolicy.size(); i++) {
-                                    final int uid = mUidPolicy.keyAt(i);
-                                    if (UserHandle.getUserId(uid) == userId) {
-                                        mUidPolicy.delete(uid);
-                                    }
+                            for (int i = mUidPolicy.size() - 1; i >= 0; i--) {
+                                final int uid = mUidPolicy.keyAt(i);
+                                if (UserHandle.getUserId(uid) == userId) {
+                                    mUidPolicy.removeAt(i);
                                 }
                             }
                         }

@@ -49,10 +49,14 @@ import com.android.systemui.statusbar.quickactions.ui.compose.ChipColors
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 /** ViewModel backing the stopwatch page inside the dynamic island. */
 class StopwatchPopupChipViewModel
@@ -66,53 +70,84 @@ constructor(
     private val keyguardStateController: KeyguardStateController,
 ) : StatusBarPopupChipViewModel, HydratedActivatable() {
 
+    private data class StopwatchCacheKey(val key: String, val postTime: Long, val whenTime: Long)
+    private val snapshotCache = ConcurrentHashMap<StopwatchCacheKey, StopwatchPopupModel>()
+
     override val chip: QuickActionChipModel by
-        callbackFlow {
-                val listener =
-                    object : NotifCollectionListener {
-                        override fun onEntryAdded(entry: NotificationEntry) {
-                            trySend(Unit)
-                        }
+        DynamicIslandFeatureSettings.observeDynamicIslandFeatureEnabled(
+                context,
+                DynamicIslandFeatureSettings.STOPWATCH,
+            )
+            .flatMapLatest { enabled ->
+                if (!enabled) {
+                    snapshotCache.clear()
+                    flowOf(QuickActionChipModel.Hidden(QuickActionChipId.Stopwatch))
+                } else {
+                    callbackFlow {
+                            val trackedKeys = ConcurrentHashMap.newKeySet<String>()
+                            val listener =
+                                object : NotifCollectionListener {
+                                    override fun onEntryAdded(entry: NotificationEntry) {
+                                        if (entry.isStopwatchCandidate()) {
+                                            trackedKeys.add(entry.key)
+                                            trySend(Unit)
+                                        }
+                                    }
 
-                        override fun onEntryUpdated(entry: NotificationEntry) {
-                            trySend(Unit)
-                        }
+                                    override fun onEntryUpdated(entry: NotificationEntry) {
+                                        if (entry.isStopwatchCandidate()) {
+                                            trackedKeys.add(entry.key)
+                                            trySend(Unit)
+                                        } else if (trackedKeys.remove(entry.key)) {
+                                            trySend(Unit)
+                                        }
+                                    }
 
-                        override fun onEntryRemoved(entry: NotificationEntry, reason: Int) {
-                            trySend(Unit)
-                        }
+                                    override fun onEntryRemoved(entry: NotificationEntry, reason: Int) {
+                                        if (trackedKeys.remove(entry.key)) {
+                                            snapshotCache.keys.removeIf { it.key == entry.key }
+                                            trySend(Unit)
+                                        }
+                                    }
+                                }
 
-                        override fun onRankingApplied() {
+                            notifCollection.addCollectionListener(listener)
                             trySend(Unit)
+                            awaitClose {
+                                notifCollection.removeCollectionListener(listener)
+                                snapshotCache.clear()
+                            }
                         }
-                    }
-
-                notifCollection.addCollectionListener(listener)
-                trySend(Unit)
-                awaitClose { notifCollection.removeCollectionListener(listener) }
-            }
-            .map {
-                notifCollection.allNotifs
-                    .asSequence()
-                    .mapNotNull { entry ->
-                        entry.toStopwatchModel(
-                            context = context,
-                            activityStarter = activityStarter,
-                            activityIntentHelper = activityIntentHelper,
-                            lockscreenUserManager = lockscreenUserManager,
-                            keyguardStateController = keyguardStateController,
-                        )
-                    }
-                    .firstOrNull()
-            }
-            .map(::toPopupChipModel)
-            .combine(
-                DynamicIslandFeatureSettings.observeDynamicIslandFeatureEnabled(
-                    context,
-                    DynamicIslandFeatureSettings.STOPWATCH,
-                )
-            ) { model, enabled ->
-                if (enabled) model else QuickActionChipModel.Hidden(QuickActionChipId.Stopwatch)
+                        .map {
+                            val candidates =
+                                notifCollection.allNotifs.filter { it.isStopwatchCandidate() }
+                            withContext(Dispatchers.IO) {
+                                candidates
+                                    .asSequence()
+                                    .mapNotNull { entry ->
+                                        val cacheKey =
+                                            StopwatchCacheKey(
+                                                entry.key,
+                                                entry.sbn.postTime,
+                                                entry.sbn.notification.`when`,
+                                            )
+                                        snapshotCache[cacheKey]
+                                            ?: entry.toStopwatchModel(
+                                                context = context,
+                                                activityStarter = activityStarter,
+                                                activityIntentHelper = activityIntentHelper,
+                                                lockscreenUserManager = lockscreenUserManager,
+                                                keyguardStateController = keyguardStateController,
+                                            )?.also { model ->
+                                                snapshotCache.keys.removeIf { it.key == entry.key }
+                                                snapshotCache[cacheKey] = model
+                                            }
+                                    }
+                                    .firstOrNull()
+                            }
+                        }
+                        .map(::toPopupChipModel)
+                }
             }
             .hydratedStateOf(
                 traceName = "chip",

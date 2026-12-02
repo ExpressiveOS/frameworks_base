@@ -51,9 +51,11 @@ import android.service.notification.StatusBarNotification;
 import android.text.TextUtils;
 import android.util.FloatProperty;
 import android.util.LayoutDirection;
+import android.util.DisplayMetrics;
 import android.util.Log;
-import android.util.Property;
+import android.util.LruCache;
 import android.util.TypedValue;
+import android.util.Property;
 import android.view.ViewDebug;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityEvent;
@@ -78,6 +80,7 @@ import com.android.systemui.util.drawable.DrawableSize;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.text.NumberFormat;
+import java.util.concurrent.ForkJoinPool;
 import java.util.ArrayList;
 import java.util.Arrays;
 
@@ -218,14 +221,13 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
         mBlocked = blocked;
         mSlot = slot;
         mNewIconStyle = useColoredIcons(context);
-        mShowNotificationCount = Settings.System.getIntForUser(context.getContentResolver(),
-            Settings.System.STATUSBAR_NOTIF_COUNT, 0, UserHandle.USER_CURRENT) == 1;
+        mShowNotificationCount = showNotificationCount(context);
         mNumberPain = new Paint();
         mNumberPain.setTextAlign(Paint.Align.CENTER);
         mNumberPain.setColor(context.getColor(R.color.notification_number_text_color));
         mNumberPain.setAntiAlias(true);
         mNumberPain.setTypeface(Typeface.DEFAULT_BOLD);
-        mNumberPain.setTextSize(8 * getResources().getDisplayMetrics().density);
+        updateNumberPaintTextSize();
         setNotification(sbn);
         setScaleType(ScaleType.CENTER);
         mConfiguration = new Configuration(context.getResources().getConfiguration());
@@ -347,6 +349,8 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
         if (nightMode != mNightMode) {
             mNightMode = nightMode;
             initializeDecorColor();
+            mNumberPain.setColor(getContext().getColor(R.color.notification_number_text_color));
+            invalidate();
         }
     }
 
@@ -383,6 +387,14 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
         mSystemIconIntrinsicHeight = res.getDimension(
                 com.android.internal.R.dimen.status_bar_system_icon_intrinsic_size);
         mSystemIconDefaultScale = mSystemIconDesiredHeight / mSystemIconIntrinsicHeight;
+        updateNumberPaintTextSize();
+    }
+
+    private void updateNumberPaintTextSize() {
+        if (mNumberPain == null) return;
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        float spPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 8f, dm);
+        mNumberPain.setTextSize(Math.min(12f * dm.density, spPx));
     }
 
     public void setNotification(StatusBarNotification notification) {
@@ -444,7 +456,10 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
     // settings cache and makes a binder call, so read it once and again only when it changes
     // or the user switches.
     private static volatile boolean sColoredIcons;
+    private static volatile boolean sShowNotifCount;
     private static volatile boolean sColoredIconsTracked;
+    private static final LruCache<String, Drawable.ConstantState> sAppIconCache =
+            new LruCache<>(64);
 
     /** Returns whether the current user has colored status bar icons turned on. */
     public static boolean useColoredIcons(Context context) {
@@ -454,26 +469,40 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
         return sColoredIcons;
     }
 
+    /** Returns whether the current user has notification counts turned on. */
+    public static boolean showNotificationCount(Context context) {
+        if (!sColoredIconsTracked) {
+            trackColoredIcons(context.getApplicationContext());
+        }
+        return sShowNotifCount;
+    }
+
     /**
-     * Re-reads the colored icons setting. Callers that react to it changing call this first,
-     * as their observer can run before the one here.
+     * Re-reads the colored icons and notification count settings. Callers that react to them
+     * changing call this first, as their observer can run before the one here.
      */
     public static void reloadColoredIcons(Context context) {
         sColoredIcons = Settings.System.getIntForUser(context.getContentResolver(),
                 Settings.System.STATUSBAR_COLORED_ICONS, 0, UserHandle.USER_CURRENT) == 1;
+        sShowNotifCount = Settings.System.getIntForUser(context.getContentResolver(),
+                Settings.System.STATUSBAR_NOTIF_COUNT, 0, UserHandle.USER_CURRENT) == 1;
     }
 
     private static synchronized void trackColoredIcons(Context context) {
         if (sColoredIconsTracked) return;
         final Handler handler = new Handler(Looper.getMainLooper());
+        final ContentObserver observer = new ContentObserver(handler) {
+            @Override
+            public void onChange(boolean selfChange) {
+                reloadColoredIcons(context);
+            }
+        };
         context.getContentResolver().registerContentObserver(
                 Settings.System.getUriFor(Settings.System.STATUSBAR_COLORED_ICONS), false,
-                new ContentObserver(handler) {
-                    @Override
-                    public void onChange(boolean selfChange) {
-                        reloadColoredIcons(context);
-                    }
-                }, UserHandle.USER_ALL);
+                observer, UserHandle.USER_ALL);
+        context.getContentResolver().registerContentObserver(
+                Settings.System.getUriFor(Settings.System.STATUSBAR_NOTIF_COUNT), false,
+                observer, UserHandle.USER_ALL);
         context.registerReceiverAsUser(new BroadcastReceiver() {
             @Override
             public void onReceive(Context receiverContext, Intent intent) {
@@ -496,6 +525,9 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
     }
 
     private boolean set(StatusBarIcon icon, boolean force) {
+        if (icon == null) {
+            return false;
+        }
         final boolean iconEquals = mIcon != null && equalIcons(mIcon.icon, icon.icon);
         final boolean levelEquals = iconEquals
                 && mIcon.iconLevel == icon.iconLevel;
@@ -503,9 +535,6 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
                 && mIcon.visible == icon.visible;
         final boolean numberEquals = mIcon != null
                 && mIcon.number == icon.number;
-        if (icon == null) {
-            return false;
-        }
         mIcon = icon.clone();
         setContentDescription(icon.contentDescription);
         if (!iconEquals || force) {
@@ -621,18 +650,44 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
 
     @Nullable
     private Drawable loadDrawable(Context context, StatusBarIcon statusBarIcon) {
-        Drawable icon;
-        String pkgName = statusBarIcon.pkg;
-        try {
-            if (mNewIconStyle && !TextUtils.equals(pkgName, SYSUI_PKG)) {
-                icon = context.getPackageManager().getApplicationIcon(pkgName);
-            } else {
-                icon = getIcon(context, statusBarIcon);
+        final String pkgName = statusBarIcon.pkg;
+        if (mNewIconStyle && !TextUtils.isEmpty(pkgName) && !TextUtils.equals(pkgName, SYSUI_PKG)) {
+            int userId = statusBarIcon.user != null
+                    ? statusBarIcon.user.getIdentifier() : UserHandle.USER_SYSTEM;
+            if (userId == UserHandle.USER_ALL) {
+                userId = UserHandle.USER_SYSTEM;
             }
-        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
-            icon = getIcon(context, statusBarIcon);
+            final int resolvedUserId = userId;
+            final String cacheKey = resolvedUserId + ":" + pkgName;
+            final Drawable.ConstantState cached = sAppIconCache.get(cacheKey);
+            if (cached != null) {
+                return cached.newDrawable(context.getResources()).mutate();
+            }
+            final Context appContext = context.getApplicationContext();
+            ForkJoinPool.commonPool().execute(() -> {
+                try {
+                    android.content.pm.PackageManager pm = appContext.getPackageManager();
+                    android.content.pm.ApplicationInfo appInfo =
+                            pm.getApplicationInfoAsUser(pkgName, 0, resolvedUserId);
+                    Drawable appIcon = pm.getApplicationIcon(appInfo);
+                    if (appIcon != null) {
+                        Drawable.ConstantState cs = appIcon.getConstantState();
+                        if (cs != null) {
+                            sAppIconCache.put(cacheKey, cs);
+                            post(() -> {
+                                if (mNewIconStyle && mIcon != null
+                                        && TextUtils.equals(mIcon.pkg, pkgName)) {
+                                    updateDrawable(false);
+                                }
+                            });
+                        }
+                    }
+                } catch (android.content.pm.PackageManager.NameNotFoundException
+                        | RuntimeException ignored) {
+                }
+            });
         }
-        return icon;
+        return getIcon(context, statusBarIcon);
     }
 
     private Drawable getIcon(Context context, StatusBarIcon statusBarIcon) {
@@ -754,6 +809,9 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
     }
 
     void placeNumber() {
+        if (mIcon == null || mNumberBackground == null) {
+            return;
+        }
         final String str;
         final int tooBig = getContext().getResources().getInteger(
                 R.integer.status_bar_notification_info_maxnum);
@@ -776,13 +834,13 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
         if (dw < mNumberBackground.getMinimumWidth()) {
             dw = mNumberBackground.getMinimumWidth();
         }
-        mNumberX = w-r.right-((dw-r.right-r.left)/2);
+        mNumberX = w - r.right - ((dw - r.right - r.left) / 2);
         int dh = r.top + th + r.bottom;
-        if (dh < mNumberBackground.getMinimumWidth()) {
-            dh = mNumberBackground.getMinimumWidth();
+        if (dh < mNumberBackground.getMinimumHeight()) {
+            dh = mNumberBackground.getMinimumHeight();
         }
-        mNumberY = h-r.bottom-((dh-r.top-th-r.bottom)/2);
-        mNumberBackground.setBounds(w-dw, h-dh, w, h);
+        mNumberY = h - r.bottom - ((dh - r.top - th - r.bottom) / 2);
+        mNumberBackground.setBounds(w - dw, h - dh, w, h);
     }
 
     @Override

@@ -144,6 +144,14 @@ import com.android.systemui.util.policy.PolicyRestriction
 import kotlin.math.roundToInt
 import platform.test.motion.compose.values.MotionTestValueKey
 import platform.test.motion.compose.values.motionTestValues
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -170,7 +178,7 @@ fun BrightnessSlider(
     val view = LocalView.current
     val cr = context.contentResolver
 
-    var hapticsEnabled by remember { mutableStateOf(readEnableHaptics(cr)) }
+    val hapticsEnabled = rememberSliderHapticsEnabled()
     val hasRichSliderPrimitives = rememberHasRichSliderPrimitives(context)
 
     val shapeMode = rememberSliderShapeMode()
@@ -274,32 +282,7 @@ fun BrightnessSlider(
     val hasAutoBrightness = context.resources.getBoolean(
         com.android.internal.R.bool.config_automatic_brightness_available
     )
-    var showAutoBrightness by remember { mutableStateOf(readShowAutoBrightness(cr)) }
-
-    DisposableEffect(Unit) {
-        val observer = object : ContentObserver(null) {
-            override fun onChange(selfChange: Boolean) {
-                context.mainExecutor.execute {
-                    showAutoBrightness = readShowAutoBrightness(cr)
-                    hapticsEnabled = readEnableHaptics(cr)
-                }
-            }
-        }
-
-        cr.registerContentObserver(
-            Settings.Secure.getUriFor(Settings.Secure.QS_SHOW_AUTO_BRIGHTNESS),
-            false, observer, UserHandle.USER_ALL
-        )
-
-        cr.registerContentObserver(
-            Settings.System.getUriFor(Settings.System.QS_BRIGHTNESS_SLIDER_HAPTIC),
-            false, observer, UserHandle.USER_ALL
-        )
-
-        onDispose {
-            cr.unregisterContentObserver(observer)
-        }
-    }
+    val showAutoBrightness = rememberShowAutoBrightness()
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -534,7 +517,7 @@ private fun VolumeSlider(
     val safeMax = if (maxVolume > minVolume) maxVolume else minVolume + 1
     val floatValueRange = minVolume.toFloat()..safeMax.toFloat()
 
-    var hapticsEnabled by remember { mutableStateOf(readEnableHaptics(cr)) }
+    val hapticsEnabled = rememberSliderHapticsEnabled()
     val hasRichSliderPrimitives = rememberHasRichSliderPrimitives(context)
     val showRinger = rememberShowRingerMode()
 
@@ -604,22 +587,8 @@ private fun VolumeSlider(
             Context.RECEIVER_NOT_EXPORTED,
         )
 
-        val hapticsObserver =
-            object : ContentObserver(null) {
-                override fun onChange(selfChange: Boolean) {
-                    context.mainExecutor.execute { hapticsEnabled = readEnableHaptics(cr) }
-                }
-            }
-        cr.registerContentObserver(
-            Settings.System.getUriFor(Settings.System.QS_BRIGHTNESS_SLIDER_HAPTIC),
-            false,
-            hapticsObserver,
-            UserHandle.USER_ALL,
-        )
-
         onDispose {
             runCatching { context.unregisterReceiver(receiver) }
-            runCatching { cr.unregisterContentObserver(hapticsObserver) }
         }
     }
 
@@ -963,44 +932,148 @@ private fun VolumeRingerButton(
     }
 }
 
-@Composable
-fun rememberSliderShapeMode(): Int {
-    val context = LocalContext.current
-    val contentResolver = context.contentResolver
+private object BrightnessSliderSettingsStore {
+    private val lock = Any()
+    @Volatile private var initialized = false
+    private lateinit var appContext: Context
+    private val mainHandler = Handler(Looper.getMainLooper())
 
-    fun readShapeMode(): Int {
-        return try {
+    private val _shapeMode = MutableStateFlow(0)
+    private val _volumeSliderMode = MutableStateFlow(VolumeSliderMode.DEFAULT)
+    private val _showRingerMode = MutableStateFlow(true)
+    private val _showAutoBrightness = MutableStateFlow(true)
+    private val _hapticsEnabled = MutableStateFlow(true)
+
+    private fun readShapeMode(cr: ContentResolver): Int =
+        try {
             Settings.System.getIntForUser(
-                contentResolver, Settings.System.QS_BRIGHTNESS_SLIDER_SHAPE, 0,
-                UserHandle.USER_CURRENT
+                cr,
+                Settings.System.QS_BRIGHTNESS_SLIDER_SHAPE,
+                0,
+                UserHandle.USER_CURRENT,
             )
         } catch (_: Throwable) {
             0
         }
+
+    private fun readVolumeMode(cr: ContentResolver): Int =
+        try {
+            Settings.System.getIntForUser(
+                cr,
+                Settings.System.QS_SHOW_VOLUME_SLIDER,
+                VolumeSliderMode.DEFAULT,
+                UserHandle.USER_CURRENT,
+            ).coerceIn(VolumeSliderMode.OFF, VolumeSliderMode.BELOW)
+        } catch (_: Throwable) {
+            VolumeSliderMode.DEFAULT
+        }
+
+    private fun refreshAll() {
+        val cr = appContext.contentResolver
+        _shapeMode.value = readShapeMode(cr)
+        _volumeSliderMode.value = readVolumeMode(cr)
+        _showRingerMode.value = readShowRingerMode(cr)
+        _showAutoBrightness.value = readShowAutoBrightness(cr)
+        _hapticsEnabled.value = readEnableHaptics(cr)
     }
 
-    var shapeMode by remember { mutableIntStateOf(readShapeMode()) }
-
-    DisposableEffect(contentResolver) {
-        val observer = object : ContentObserver(null) {
-            override fun onChange(selfChange: Boolean) {
-                context.mainExecutor.execute {
-                    shapeMode = readShapeMode()
+    private fun ensureInitialized(context: Context) {
+        if (initialized) return
+        synchronized(lock) {
+            if (initialized) return
+            appContext = context.applicationContext ?: context
+            refreshAll()
+            val cr = appContext.contentResolver
+            val observer =
+                object : ContentObserver(mainHandler) {
+                    override fun onChange(selfChange: Boolean, uri: Uri?) {
+                        when (uri?.lastPathSegment) {
+                            Settings.System.QS_BRIGHTNESS_SLIDER_SHAPE ->
+                                _shapeMode.value = readShapeMode(cr)
+                            Settings.System.QS_SHOW_VOLUME_SLIDER ->
+                                _volumeSliderMode.value = readVolumeMode(cr)
+                            Settings.System.QS_SHOW_RINGER_MODE ->
+                                _showRingerMode.value = readShowRingerMode(cr)
+                            Settings.Secure.QS_SHOW_AUTO_BRIGHTNESS ->
+                                _showAutoBrightness.value = readShowAutoBrightness(cr)
+                            Settings.System.QS_BRIGHTNESS_SLIDER_HAPTIC ->
+                                _hapticsEnabled.value = readEnableHaptics(cr)
+                            else -> refreshAll()
+                        }
+                    }
                 }
+            listOf(
+                    Settings.System.getUriFor(Settings.System.QS_BRIGHTNESS_SLIDER_SHAPE),
+                    Settings.System.getUriFor(Settings.System.QS_SHOW_VOLUME_SLIDER),
+                    Settings.System.getUriFor(Settings.System.QS_SHOW_RINGER_MODE),
+                    Settings.System.getUriFor(Settings.System.QS_BRIGHTNESS_SLIDER_HAPTIC),
+                    Settings.Secure.getUriFor(Settings.Secure.QS_SHOW_AUTO_BRIGHTNESS),
+                )
+                .forEach { uri ->
+                    runCatching {
+                        cr.registerContentObserver(uri, false, observer, UserHandle.USER_ALL)
+                    }
+                }
+            runCatching {
+                appContext.registerReceiver(
+                    object : BroadcastReceiver() {
+                        override fun onReceive(c: Context?, intent: Intent?) {
+                            refreshAll()
+                        }
+                    },
+                    IntentFilter(Intent.ACTION_USER_SWITCHED),
+                    Context.RECEIVER_NOT_EXPORTED,
+                )
             }
-        }
-
-        contentResolver.registerContentObserver(
-            Settings.System.getUriFor(Settings.System.QS_BRIGHTNESS_SLIDER_SHAPE),
-            false, observer, UserHandle.USER_ALL
-        )
-
-        onDispose {
-            contentResolver.unregisterContentObserver(observer)
+            initialized = true
         }
     }
 
-    return shapeMode
+    fun shapeMode(context: Context): StateFlow<Int> {
+        ensureInitialized(context)
+        return _shapeMode.asStateFlow()
+    }
+
+    fun volumeSliderMode(context: Context): StateFlow<Int> {
+        ensureInitialized(context)
+        return _volumeSliderMode.asStateFlow()
+    }
+
+    fun showRingerMode(context: Context): StateFlow<Boolean> {
+        ensureInitialized(context)
+        return _showRingerMode.asStateFlow()
+    }
+
+    fun showAutoBrightness(context: Context): StateFlow<Boolean> {
+        ensureInitialized(context)
+        return _showAutoBrightness.asStateFlow()
+    }
+
+    fun hapticsEnabled(context: Context): StateFlow<Boolean> {
+        ensureInitialized(context)
+        return _hapticsEnabled.asStateFlow()
+    }
+}
+
+@Composable
+private fun rememberShowAutoBrightness(): Boolean {
+    val context = LocalContext.current
+    val value by remember { BrightnessSliderSettingsStore.showAutoBrightness(context) }.collectAsState()
+    return value
+}
+
+@Composable
+private fun rememberSliderHapticsEnabled(): Boolean {
+    val context = LocalContext.current
+    val value by remember { BrightnessSliderSettingsStore.hapticsEnabled(context) }.collectAsState()
+    return value
+}
+
+@Composable
+fun rememberSliderShapeMode(): Int {
+    val context = LocalContext.current
+    val value by remember { BrightnessSliderSettingsStore.shapeMode(context) }.collectAsState()
+    return value
 }
 
 /**
@@ -1014,70 +1087,15 @@ fun rememberSliderShapeMode(): Int {
 @Composable
 private fun rememberVolumeSliderMode(): Int {
     val context = LocalContext.current
-    val contentResolver = context.contentResolver
-
-    fun readMode(): Int {
-        return try {
-            Settings.System.getIntForUser(
-                contentResolver, Settings.System.QS_SHOW_VOLUME_SLIDER,
-                VolumeSliderMode.DEFAULT, UserHandle.USER_CURRENT
-            ).coerceIn(VolumeSliderMode.OFF, VolumeSliderMode.BELOW)
-        } catch (_: Throwable) {
-            VolumeSliderMode.DEFAULT
-        }
-    }
-
-    var mode by remember { mutableIntStateOf(readMode()) }
-
-    DisposableEffect(contentResolver) {
-        val observer = object : ContentObserver(null) {
-            override fun onChange(selfChange: Boolean) {
-                context.mainExecutor.execute {
-                    mode = readMode()
-                }
-            }
-        }
-
-        contentResolver.registerContentObserver(
-            Settings.System.getUriFor(Settings.System.QS_SHOW_VOLUME_SLIDER),
-            false, observer, UserHandle.USER_ALL
-        )
-
-        onDispose {
-            contentResolver.unregisterContentObserver(observer)
-        }
-    }
-
-    return mode
+    val value by remember { BrightnessSliderSettingsStore.volumeSliderMode(context) }.collectAsState()
+    return value
 }
 
 @Composable
 private fun rememberShowRingerMode(): Boolean {
     val context = LocalContext.current
-    val contentResolver = context.contentResolver
-
-    var enabled by remember { mutableStateOf(readShowRingerMode(contentResolver)) }
-
-    DisposableEffect(contentResolver) {
-        val observer = object : ContentObserver(null) {
-            override fun onChange(selfChange: Boolean) {
-                context.mainExecutor.execute {
-                    enabled = readShowRingerMode(contentResolver)
-                }
-            }
-        }
-
-        contentResolver.registerContentObserver(
-            Settings.System.getUriFor(Settings.System.QS_SHOW_RINGER_MODE),
-            false, observer, UserHandle.USER_ALL
-        )
-
-        onDispose {
-            contentResolver.unregisterContentObserver(observer)
-        }
-    }
-
-    return enabled
+    val value by remember { BrightnessSliderSettingsStore.showRingerMode(context) }.collectAsState()
+    return value
 }
 
 private fun Modifier.sliderBackground(
@@ -1394,15 +1412,21 @@ fun BrightnessSliderContainer(
     val horizontalGap = dimensionResource(R.dimen.qs_tile_margin_horizontal)
     val verticalGap = dimensions.backgroundFrameHeight * 2 + 4.dp
 
-    Box(
+    BoxWithConstraints(
         modifier =
             modifier
                 .padding(vertical = { dimensions.verticalPadding.roundToPx() })
                 .fillMaxWidth()
                 .sysuiResTag("brightness_slider")
     ) {
+        val effectiveVolumeMode =
+            if (volumeSliderMode == VolumeSliderMode.BESIDE && maxWidth < 600.dp) {
+                VolumeSliderMode.BELOW
+            } else {
+                volumeSliderMode
+            }
         when {
-            showBrightness && wantsVolume && volumeSliderMode == VolumeSliderMode.BESIDE ->
+            showBrightness && wantsVolume && effectiveVolumeMode == VolumeSliderMode.BESIDE ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth(),
@@ -1414,7 +1438,7 @@ fun BrightnessSliderContainer(
                     Box(modifier = Modifier.weight(1f)) { volumeSlider() }
                 }
 
-            showBrightness && wantsVolume && volumeSliderMode == VolumeSliderMode.BELOW ->
+            showBrightness && wantsVolume && effectiveVolumeMode == VolumeSliderMode.BELOW ->
                 Column(modifier = Modifier.fillMaxWidth()) {
                     brightnessSlider()
 
@@ -1440,7 +1464,7 @@ private object VolumeSliderMode {
     /** Volume slider below the brightness slider. */
     const val BELOW = 3
 
-    const val DEFAULT = BESIDE
+    const val DEFAULT = BELOW
 }
 
 data class ContainerColors(val idleColor: Color, val mirrorColor: Color) {

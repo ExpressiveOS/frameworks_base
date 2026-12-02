@@ -23,6 +23,7 @@ import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.res.R
 import com.android.systemui.statusbar.policy.BatteryController
 import com.android.systemui.statusbar.policy.ConfigurationController
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
 @SysUISingleton
@@ -32,7 +33,7 @@ class AxPlatformFeatureMapper @Inject constructor(
     configurationController: ConfigurationController
 ) : AxPlatformStateManager.LabelProvider {
 
-    private val labelCache = mutableMapOf<String, String>()
+    private val labelCache = ConcurrentHashMap<String, String>()
 
     init {
         configurationController.addCallback(object : ConfigurationController.ConfigurationListener {
@@ -46,7 +47,7 @@ class AxPlatformFeatureMapper @Inject constructor(
         labelCache[feature]?.let { return it }
         val label = when {
             FEATURE_LABEL_RES.containsKey(feature) -> context.getString(FEATURE_LABEL_RES[feature]!!)
-            feature == AxPlatformClient.FEATURE_SMART_PIXELS -> LABEL_SMART_PIXELS
+            feature == AxPlatformClient.FEATURE_SMART_PIXELS -> context.getString(R.string.quick_settings_smart_pixels_label)
             else -> return null
         }
         labelCache[feature] = label

@@ -16,28 +16,43 @@
 
 package com.android.systemui.axdynamicbar.domain
 
+import com.android.systemui.axdynamicbar.model.IslandEvent
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.statusbar.chips.ui.model.MultipleOngoingActivityChipsModel
 import com.android.systemui.statusbar.chips.ui.viewmodel.OngoingActivityChipsRefiner
 import javax.inject.Inject
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 
 @SysUISingleton
 class AxDynamicBarChipsRefiner @Inject constructor(
     private val settings: AxDynamicBarSettings,
+    private val absorptionPolicy: AospChipAbsorptionPolicy,
 ) : OngoingActivityChipsRefiner {
 
     private val _chipsFlow = MutableStateFlow(MultipleOngoingActivityChipsModel())
     val chipsFlow: StateFlow<MultipleOngoingActivityChipsModel> = _chipsFlow.asStateFlow()
 
+    /** Emits whenever Dynamic Bar enablement or per-event toggles change so chips re-refine. */
+    val invalidationFlow: Flow<Unit> =
+        combine(settings.isEnabled, settings.disabledEventTypes) { _, _ -> Unit }
+
     override fun transform(input: MultipleOngoingActivityChipsModel): MultipleOngoingActivityChipsModel {
         _chipsFlow.value = input
         if (!settings.isEnabled.value) return input
 
+        absorptionPolicy.prune(input.active.mapTo(HashSet()) { it.key })
+
         return input.copy(
-            active = input.active.map { chip -> chip.copy(isHidden = true) },
+            active = input.active.map { chip ->
+                val shouldAbsorb =
+                    absorptionPolicy.isAbsorbed(chip) &&
+                        settings.isEventEnabled(IslandEvent.AospChip(chip))
+                if (shouldAbsorb) chip.copy(isHidden = true) else chip
+            },
         )
     }
 }

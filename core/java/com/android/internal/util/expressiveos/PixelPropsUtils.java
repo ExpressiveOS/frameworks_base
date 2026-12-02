@@ -159,9 +159,11 @@ public final class PixelPropsUtils {
         OFFSET_FIELD = offsetField;
     }
 
+    private static final Pattern BUILD_ID_PATTERN =
+            Pattern.compile("([A-Za-z0-9]+\\.\\d+\\.\\d+\\.\\w+)");
+
     public static String getBuildID(String fingerprint) {
-        Pattern pattern = Pattern.compile("([A-Za-z0-9]+\\.\\d+\\.\\d+\\.\\w+)");
-        Matcher matcher = pattern.matcher(fingerprint);
+        Matcher matcher = BUILD_ID_PATTERN.matcher(fingerprint);
 
         if (matcher.find()) {
             return matcher.group(1);
@@ -179,49 +181,18 @@ public final class PixelPropsUtils {
 
     public static void init(Context context) {
         if (sInitialized || Process.isIsolated() || context == null) return;
+        // Settings are read lazily on demand in setProps() only for processes that
+        // actually need them, avoiding 5 Settings IPCs and 5 permanent ContentObservers
+        // per app process launch.
         sInitialized = true;
-        registerSpoofSettingsObserver(context);
     }
 
-    private static void registerSpoofSettingsObserver(Context context) {
-        final ContentResolver cr = context.getContentResolver();
-        final Runnable refresh = () -> {
-            try {
-                sPhotosSpoofEnabled = Settings.Secure.getInt(
-                        cr, Settings.Secure.PI_PHOTOS_SPOOF, 0) == 1;
-                sSnapchatSpoofEnabled = Settings.Secure.getInt(
-                        cr, Settings.Secure.PI_SNAPCHAT_SPOOF, 0) == 1;
-                sPixelPropsSpoofEnabled = Settings.Secure.getInt(
-                        cr, Settings.Secure.PI_PP_SPOOF, 1) == 1;
-                final String rawTargets = Settings.Secure.getString(cr, PI_PP_TARGETS_KEY);
-                sPpTargets = (rawTargets == null || rawTargets.isEmpty())
-                        ? new ArraySet<>(PixelDeviceRepository.DEFAULT_PP_TARGETS)
-                        : new ArraySet<>(Arrays.asList(rawTargets.split(",")));
-                sPpModel = Settings.Secure.getString(cr, PI_PP_MODEL_KEY);
-            } catch (Throwable t) {
-                // Settings provider not ready yet; cache stays at safe defaults
-            }
-        };
+    private static boolean readSecureBool(ContentResolver cr, String key, int def) {
         try {
-            final android.database.ContentObserver observer =
-                    new android.database.ContentObserver(null) {
-                @Override
-                public void onChange(boolean selfChange) { refresh.run(); }
-            };
-            cr.registerContentObserver(
-                    Settings.Secure.getUriFor(Settings.Secure.PI_PHOTOS_SPOOF), false, observer);
-            cr.registerContentObserver(
-                    Settings.Secure.getUriFor(Settings.Secure.PI_SNAPCHAT_SPOOF), false, observer);
-            cr.registerContentObserver(
-                    Settings.Secure.getUriFor(Settings.Secure.PI_PP_SPOOF), false, observer);
-            cr.registerContentObserver(
-                    Settings.Secure.getUriFor(PI_PP_TARGETS_KEY), false, observer);
-            cr.registerContentObserver(
-                    Settings.Secure.getUriFor(PI_PP_MODEL_KEY), false, observer);
+            return Settings.Secure.getInt(cr, key, def) == 1;
         } catch (Throwable t) {
-            // Observer registration failed; cached defaults remain
+            return def == 1;
         }
-        refresh.run();
     }
 
     private static boolean isGoogleCameraPackage(String packageName) {
@@ -229,8 +200,10 @@ public final class PixelPropsUtils {
                 || customGoogleCameraPackages.contains(packageName);
     }
 
-    private static void applyAppSpecificProps(String packageName) {
+    private static void applyAppSpecificProps(Context context, String packageName) {
         if (packageName.equals(PACKAGE_PHOTOS)) {
+            sPhotosSpoofEnabled = readSecureBool(
+                    context.getContentResolver(), Settings.Secure.PI_PHOTOS_SPOOF, 0);
             if (sPhotosSpoofEnabled) {
                 sPixelXLProps.forEach(PixelPropsUtils::setPropValue);
             }
@@ -238,6 +211,8 @@ public final class PixelPropsUtils {
         }
 
         if (packageName.equals(PACKAGE_SNAPCHAT)) {
+            sSnapchatSpoofEnabled = readSecureBool(
+                    context.getContentResolver(), Settings.Secure.PI_SNAPCHAT_SPOOF, 0);
             if (sSnapchatSpoofEnabled) {
                 sPixelXLProps.forEach(PixelPropsUtils::setPropValue);
             }
@@ -245,7 +220,7 @@ public final class PixelPropsUtils {
     }
 
     public static void setProps(Context context) {
-        if (Process.isIsolated()) {
+        if (Process.isIsolated() || context == null) {
             if (DEBUG) Log.d(TAG, "Skipping setProps in isolated process");
             return;
         }
@@ -258,37 +233,54 @@ public final class PixelPropsUtils {
         }
 
         sProcessName = processName;
+        sInitialized = true;
 
-        init(context);
-
-        Map<String, Object> propsToChange = new HashMap<>();
-
-        propsToChangeGeneric.forEach((k, v) -> setPropValue(k, v));
+        // Avoid Unsafe/reflection writes on every launch when Build already reports user/release-keys.
+        if (!"user".equals(Build.TYPE)) {
+            setPropValue("TYPE", "user");
+        }
+        if (!"release-keys".equals(Build.TAGS)) {
+            setPropValue("TAGS", "release-keys");
+        }
 
         sIsExcluded = isGoogleCameraPackage(packageName);
 
-        final Set<String> ppTargets;
-        if (sPpTargets == null) {
-            // Pre-assign sentinel so a partial failure doesn't leave sPpTargets null
-            sPpTargets = new ArraySet<>(PixelDeviceRepository.DEFAULT_PP_TARGETS);
-            try {
-                final android.content.ContentResolver cr = context.getContentResolver();
-                final String raw = Settings.Secure.getString(cr, PI_PP_TARGETS_KEY);
-                if (raw != null && !raw.isEmpty()) {
-                    sPpTargets = new ArraySet<>(Arrays.asList(raw.split(",")));
+        boolean shouldApplyPixelProps = false;
+        if (!sIsExcluded && !sIsMainlineDevice) {
+            final ContentResolver cr = context.getContentResolver();
+            sPixelPropsSpoofEnabled = readSecureBool(cr, Settings.Secure.PI_PP_SPOOF, 1);
+            if (sPixelPropsSpoofEnabled) {
+                if (sPpTargets == null) {
+                    // Pre-assign sentinel so a partial failure doesn't leave sPpTargets null
+                    sPpTargets = new ArraySet<>(PixelDeviceRepository.DEFAULT_PP_TARGETS);
+                    try {
+                        final String raw = Settings.Secure.getString(cr, PI_PP_TARGETS_KEY);
+                        if (raw != null && !raw.isEmpty()) {
+                            sPpTargets = new ArraySet<>(Arrays.asList(raw.split(",")));
+                        }
+                    } catch (Throwable t) {
+                        // sPpTargets already holds the safe default; no retry next call
+                    }
                 }
-                final String model = Settings.Secure.getString(cr, PI_PP_MODEL_KEY);
-                if (model != null && !model.isEmpty()) sPpModel = model;
-            } catch (Throwable t) {
-                // sPpTargets already holds the safe default; no retry next call
+                if (sPpTargets.contains(packageName)) {
+                    if (sPpModel == null) {
+                        try {
+                            final String model = Settings.Secure.getString(cr, PI_PP_MODEL_KEY);
+                            if (model != null && !model.isEmpty()) {
+                                sPpModel = model;
+                            }
+                        } catch (Throwable t) {
+                            // Fall back to default codename
+                        }
+                    }
+                    shouldApplyPixelProps = true;
+                }
             }
         }
-        ppTargets = sPpTargets;
 
-        if (!sIsExcluded
-                && ppTargets.contains(packageName)
-                && !sIsMainlineDevice
-                && sPixelPropsSpoofEnabled) {
+        Map<String, Object> propsToChange = shouldApplyPixelProps ? new HashMap<>() : null;
+
+        if (shouldApplyPixelProps) {
 
             // Resolve model profile from cache, falling back to hardcoded defaults
             final boolean isTablet = isDeviceTablet(context);
@@ -373,7 +365,7 @@ public final class PixelPropsUtils {
             setPropValue("FINGERPRINT", sDeviceFingerprint);
             return;
         }
-        applyAppSpecificProps(packageName);
+        applyAppSpecificProps(context, packageName);
     }
 
     private static boolean isDeviceTablet(Context context) {
@@ -457,7 +449,7 @@ public final class PixelPropsUtils {
     }
 
     public static boolean isPackageGoogle(String pkg) {
-        return pkg != null && pkg.toLowerCase().contains("google");
+        return PACKAGE_GMS.equals(pkg);
     }
 
     private static Set<String> getLauncherPkgs() {
@@ -527,20 +519,9 @@ public final class PixelPropsUtils {
         }
     }
 
-    /** True when one of the caller uid's packages is a Google system app. */
+    /** True when the caller uid belongs to the preinstalled GMS system package. */
     private static boolean isSystemGoogleUid(int callingUid) {
-        try {
-            final String[] pkgs = ActivityThread.getPackageManager().getPackagesForUid(callingUid);
-            if (pkgs == null) return false;
-            for (String pkg : pkgs) {
-                if (isPackageGoogle(pkg) && isSystemAppWithUid(pkg, callingUid)) {
-                    return true;
-                }
-            }
-        } catch (Exception e) {
-            dlog("isSystemGoogleUid: failed for uid " + callingUid + ": " + e.getMessage());
-        }
-        return false;
+        return isSystemAppWithUid(PACKAGE_GMS, callingUid);
     }
 
     public static boolean isSystemLauncherInternal(String callerPackage) {
@@ -559,12 +540,12 @@ public final class PixelPropsUtils {
 
     public static boolean shouldBypassManageActivityTaskPermission(Context context) {
         final int callingUid = Binder.getCallingUid();
-        return isSystemLauncher(callingUid) || isSystemGoogleUid(callingUid);
+        return isSystemLauncher(callingUid);
     }
 
     public static boolean shouldBypassMonitorInputPermission(Context context) {
         final int callingUid = Binder.getCallingUid();
-        return shouldBypassTaskPermission(callingUid) || isSystemGoogleUid(callingUid);
+        return shouldBypassTaskPermission(callingUid);
     }
 
     // Whitelist of package names to bypass FGS type validation

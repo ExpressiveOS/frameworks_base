@@ -736,11 +736,20 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
         updateThemeOverlays(forceReload);
     }
 
+    private double getUiModeContrast() {
+        UiModeManager uiModeManager = mUiModeManagerProvider.forUser(mUserTracker.getUserHandle());
+        if (uiModeManager != null) {
+            return uiModeManager.getContrast();
+        }
+        return mUiModeManager != null ? mUiModeManager.getContrast() : 0.0;
+    }
+
     private void fetchCustomThemeSettings() {
         final String overlayPackageJson = mSecureSettings.getStringForUser(
                 Settings.Secure.THEME_CUSTOMIZATION_OVERLAY_PACKAGES,
                 mUserTracker.getUserId());
         if (TextUtils.isEmpty(overlayPackageJson)) {
+            mContrast = getUiModeContrast();
             mChromaBoost = 0.0;
             mIsFidelityEnabled = false;
             mChromaAccent1 = 0.0;
@@ -756,7 +765,9 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
         }
         try {
             JSONObject object = new JSONObject(overlayPackageJson);
-            mContrast = object.optDouble("_contrast_level", 0.0);
+            mContrast = object.has("_contrast_level")
+                    ? object.optDouble("_contrast_level", getUiModeContrast())
+                    : getUiModeContrast();
             mChromaBoost = object.optDouble("_chroma_boost", 0.0);
             mIsFidelityEnabled = object.optBoolean("_fidelity_enabled", false);
             mChromaAccent1 = object.optDouble("_chroma_accent1", 0.0);
@@ -1065,6 +1076,9 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
      * @param managedProfiles List of managed profiles for this user.
      */
     private boolean colorSchemeIsApplied(Set<UserHandle> managedProfiles) {
+        if (mColorScheme == null || mDarkColorScheme == null || mLightColorScheme == null) {
+            return false;
+        }
         final ArraySet<UserHandle> allProfiles = new ArraySet<>(managedProfiles);
         allProfiles.add(UserHandle.SYSTEM);
         for (UserHandle userHandle : allProfiles) {
@@ -1116,8 +1130,10 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
         if (!TextUtils.isEmpty(overlayPackageJson)) {
             try {
                 JSONObject object = new JSONObject(overlayPackageJson);
-                
-                mContrast = object.optDouble("_contrast_level", 0.0);
+
+                mContrast = object.has("_contrast_level")
+                        ? object.optDouble("_contrast_level", getUiModeContrast())
+                        : getUiModeContrast();
                 mChromaBoost = object.optDouble("_chroma_boost", 0.0);
 
                 for (String category : ThemeOverlayApplier.THEME_CATEGORIES) {
@@ -1192,6 +1208,12 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
                     + currentUser);
             mActivityManager.setThemeOverlayReady(currentUser);
         };
+
+        if (!forceUpdate && colorSchemeIsApplied(managedProfiles)) {
+            Log.d(TAG, "Skipping overlay creation. Theme was already: " + mColorScheme);
+            onCompleteCallback.run();
+            return;
+        }
 
         if (DEBUG) {
             Log.d(TAG, "Applying overlays: " + categoryToPackage.keySet().stream()

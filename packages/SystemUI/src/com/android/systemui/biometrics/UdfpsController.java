@@ -54,6 +54,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.Trace;
+import android.os.UserHandle;
 import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.provider.Settings;
@@ -133,6 +134,7 @@ import kotlinx.coroutines.CoroutineScope;
 import java.io.PrintWriter;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Executor;
 
@@ -514,6 +516,9 @@ public class UdfpsController implements DozeReceiver, Dumpable {
          * Debug to run setIgnoreDisplayTouches
          */
         public void debugSetIgnoreDisplayTouches(boolean ignoreTouch) {
+            if (UdfpsController.this.mFingerprintManager == null || mSensorProps == null) {
+                return;
+            }
             final long requestId = (mOverlay != null) ? mOverlay.getRequestId() : 0L;
             UdfpsController.this.mFingerprintManager.setIgnoreDisplayTouches(
                     requestId, mSensorProps.sensorId, ignoreTouch);
@@ -528,8 +533,12 @@ public class UdfpsController implements DozeReceiver, Dumpable {
      */
     public void updateOverlayParams(@NonNull FingerprintSensorPropertiesInternal sensorProps,
             @NonNull UdfpsOverlayParams overlayParams) {
-        if (mSensorProps.sensorId != sensorProps.sensorId) {
+        final boolean sensorChanged = mSensorProps == null
+                || mSensorProps.sensorId != sensorProps.sensorId
+                || mSensorProps.sensorType != sensorProps.sensorType;
+        if (sensorChanged) {
             mSensorProps = sensorProps;
+            updateDisableSmartPixelsFlag();
             Log.w(TAG, "updateUdfpsParams | sensorId has changed");
         }
 
@@ -541,6 +550,13 @@ public class UdfpsController implements DozeReceiver, Dumpable {
             } else {
                 redrawOverlay();
             }
+        }
+
+        if (sensorChanged && com.android.internal.util.expressiveos.Utils.isPackageInstalled(
+                mContext, "org.expressiveos.udfps.animations")) {
+            updateUdfpsAnimation();
+        } else if (mUdfpsAnimation != null) {
+            mUdfpsAnimation.updatePosition(mOverlayParams);
         }
     }
 
@@ -828,7 +844,14 @@ public class UdfpsController implements DozeReceiver, Dumpable {
         mSystemClock = systemClock;
         mLatencyTracker = latencyTracker;
         mActivityTransitionAnimator = activityTransitionAnimator;
-        mSensorProps = findFirstUdfps();
+        FingerprintSensorPropertiesInternal udfpsProps = findFirstUdfps();
+        mSensorProps = udfpsProps != null ? udfpsProps : new FingerprintSensorPropertiesInternal(
+                -1 /* sensorId */,
+                SensorProperties.STRENGTH_CONVENIENCE,
+                0 /* maxEnrollmentsPerUser */,
+                new ArrayList<>() /* componentInfo */,
+                FingerprintSensorProperties.TYPE_UNKNOWN,
+                false /* resetLockoutRequiresHardwareAuthToken */);
 
         mBiometricExecutor = biometricsExecutor;
         mPrimaryBouncerInteractor = primaryBouncerInteractor;
@@ -868,7 +891,9 @@ public class UdfpsController implements DozeReceiver, Dumpable {
         mDeviceEntryFaceAuthInteractor = deviceEntryFaceAuthInteractor;
 
         final UdfpsOverlayController mUdfpsOverlayController = new UdfpsOverlayController();
-        mFingerprintManager.setUdfpsOverlayController(mUdfpsOverlayController);
+        if (mFingerprintManager != null) {
+            mFingerprintManager.setUdfpsOverlayController(mUdfpsOverlayController);
+        }
 
         final IntentFilter filter = new IntentFilter();
         filter.addAction(Intent.ACTION_CLOSE_SYSTEM_DIALOGS);
@@ -886,7 +911,7 @@ public class UdfpsController implements DozeReceiver, Dumpable {
         mUseMtkGhbmDimming = mContext.getResources().getBoolean(
             com.android.systemui.res.R.bool.config_udfpsMtkGhbmDimming);
 
-        mDisableSmartPixels = mContext.getResources().getBoolean(com.android.systemui.res.R.bool.config_disableSmartPixelsOnUDFPS);
+        updateDisableSmartPixelsFlag();
 
         if (com.android.internal.util.expressiveos.Utils.isPackageInstalled(mContext,
                 "org.expressiveos.udfps.animations")) {
@@ -895,14 +920,28 @@ public class UdfpsController implements DozeReceiver, Dumpable {
         }
     }
 
+    private void updateDisableSmartPixelsFlag() {
+        mDisableSmartPixels = mContext.getResources().getBoolean(
+                com.android.systemui.res.R.bool.config_disableSmartPixelsOnUDFPS)
+                || (mSensorProps != null && mSensorProps.isOpticalUdfps());
+    }
+
     private void updateUdfpsAnimation() {
+        final boolean wasKeyguard = mUdfpsAnimation != null && mUdfpsAnimation.isKeyguard();
         if (mUdfpsAnimation != null) {
             mUdfpsAnimation.removeAnimation();
             mUdfpsAnimation = null;
         }
+        if (mSensorProps == null || !mSensorProps.isAnyUdfpsType()) {
+            return;
+        }
         mUdfpsAnimation = new UdfpsAnimation(mContext, mWindowManager, mSensorProps, mAuthController);
-        if (mUdfpsAnimation != null) {
-            mUdfpsAnimation.updatePosition();
+        mUdfpsAnimation.updatePosition(mOverlayParams);
+        if (wasKeyguard || (mOverlay != null
+                && (mOverlay.getRequestReason() == REASON_AUTH_KEYGUARD
+                        || mKeyguardStateController.isShowing()
+                        || mStatusBarStateController.isDozing()))) {
+            mUdfpsAnimation.setIsKeyguard(true);
         }
     }
 
@@ -910,7 +949,7 @@ public class UdfpsController implements DozeReceiver, Dumpable {
         if (!mSmartPixelsFlag) {
             mSmartPixelsEnabled = Settings.Secure.getIntForUser(
                     mContext.getContentResolver(), Settings.Secure.SMART_PIXEL_FILTER_ENABLED,
-                    0, mContext.getUserId()) != 0;
+                    0, UserHandle.USER_CURRENT) != 0;
         }
     }
 
@@ -918,7 +957,7 @@ public class UdfpsController implements DozeReceiver, Dumpable {
         if (mSmartPixelsEnabled) {
             Settings.Secure.putIntForUser(mContext.getContentResolver(),
                     Settings.Secure.SMART_PIXEL_FILTER_ENABLED,
-                    0, mContext.getUserId());
+                    0, UserHandle.USER_CURRENT);
         }
     }
 
@@ -926,7 +965,7 @@ public class UdfpsController implements DozeReceiver, Dumpable {
         if (mSmartPixelsEnabled) {
             Settings.Secure.putIntForUser(mContext.getContentResolver(),
                     Settings.Secure.SMART_PIXEL_FILTER_ENABLED,
-                    1, mContext.getUserId());
+                    1, UserHandle.USER_CURRENT);
         }
     }
 
@@ -950,8 +989,15 @@ public class UdfpsController implements DozeReceiver, Dumpable {
 
     @Nullable
     private FingerprintSensorPropertiesInternal findFirstUdfps() {
-        for (FingerprintSensorPropertiesInternal props :
-                mFingerprintManager.getSensorPropertiesInternal()) {
+        if (mFingerprintManager == null) {
+            return null;
+        }
+        List<FingerprintSensorPropertiesInternal> sensorProps =
+                mFingerprintManager.getSensorPropertiesInternal();
+        if (sensorProps == null) {
+            return null;
+        }
+        for (FingerprintSensorPropertiesInternal props : sensorProps) {
             if (props.isAnyUdfpsType()) {
                 return props;
             }
@@ -983,6 +1029,9 @@ public class UdfpsController implements DozeReceiver, Dumpable {
         mOverlay = overlay;
         final int requestReason = overlay.getRequestReason();
 
+        if (mDisableSmartPixels) {
+            isSmartPixelsEnabled();
+        }
         if (mUdfpsAnimation != null) {
             mUdfpsAnimation.setIsKeyguard(
                     requestReason == REASON_AUTH_KEYGUARD
@@ -1049,6 +1098,13 @@ public class UdfpsController implements DozeReceiver, Dumpable {
             Log.v(TAG, "hideUdfpsOverlay | removing window: " + removed);
         } else {
             Log.v(TAG, "hideUdfpsOverlay | the overlay is already hidden");
+        }
+
+        if (mDisableSmartPixels && mSmartPixelsFlag) {
+            if (mSmartPixelsEnabled) {
+                enableSmartPixels();
+            }
+            mSmartPixelsFlag = false;
         }
 
         if (mKeyguardCallbackRegistered) {

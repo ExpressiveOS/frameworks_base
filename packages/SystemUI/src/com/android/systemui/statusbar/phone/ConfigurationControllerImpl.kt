@@ -62,9 +62,13 @@ constructor(@Assisted private val context: Context) :
     }
 
     private inline fun forEachListener(block: (ConfigurationListener) -> Unit) {
-        // Avoid concurrent modification exception
+        // Avoid concurrent modification exception and skip listeners removed mid-dispatch
         val snapshot = synchronized(listeners) { listeners.toList() }
-        snapshot.filterNotNull().forEach(block)
+        snapshot.filterNotNull().forEach { listener ->
+            if (synchronized(listeners) { listeners.contains(listener) }) {
+                block(listener)
+            }
+        }
     }
 
     override fun notifyThemeChanged() {

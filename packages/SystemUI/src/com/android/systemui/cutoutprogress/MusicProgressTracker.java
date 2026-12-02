@@ -23,7 +23,6 @@ import android.media.MediaMetadata;
 import android.media.session.PlaybackState;
 import android.os.Handler;
 import android.os.SystemClock;
-import android.view.Choreographer;
 
 import com.android.systemui.util.MediaSessionManagerHelper;
 
@@ -36,14 +35,21 @@ public final class MusicProgressTracker {
         void onAlbumArtChanged(Drawable art);
     }
 
+    private static final long INTERACTIVE_TICK_MS = 300L;
+    private static final long AOD_TICK_MS = 1_000L;
     private static final long RESYNC_INTERVAL_MS = 2_000L;
     private static final float MIN_SPEED = 0.01f;
 
     private final MediaSessionManagerHelper mHelper;
     private final Callbacks mCallbacks;
-    private final Choreographer mChoreographer;
+    private final Handler mMainHandler;
 
+    private boolean mStarted = false;
     private boolean mIsPlaying = false;
+    private boolean mScreenOn = true;
+    private boolean mDozing = false;
+    private boolean mShowOnAod = false;
+
     private long mPositionAtSync = 0L;
     private long mElapsedAtSync = 0L;
     private float mPlaybackSpeed = 1f;
@@ -53,7 +59,7 @@ public final class MusicProgressTracker {
     private String mLastTrackId = null;
     private Bitmap mLastArtBitmap = null;
 
-    private boolean mFrameScheduled = false;
+    private boolean mTickScheduled = false;
 
     private final MediaSessionManagerHelper.MediaMetadataListener mListener =
             new MediaSessionManagerHelper.MediaMetadataListener() {
@@ -68,41 +74,68 @@ public final class MusicProgressTracker {
                 }
             };
 
-    private final Choreographer.FrameCallback mFrameCallback = frameTimeNs -> {
-        mFrameScheduled = false;
-        if (mIsPlaying && mDurationMs > 0) {
+    private final Runnable mTickRunnable = () -> {
+        mTickScheduled = false;
+        if (shouldTick()) {
             dispatchInterpolatedProgress();
-            scheduleFrame();
+            scheduleTick();
         }
     };
 
-    public MusicProgressTracker(MediaSessionManagerHelper helper, Callbacks callbacks) {
+    public MusicProgressTracker(MediaSessionManagerHelper helper, Handler mainHandler,
+            Callbacks callbacks) {
         mHelper = helper;
+        mMainHandler = mainHandler;
         mCallbacks = callbacks;
-        mChoreographer = Choreographer.getInstance();
     }
 
     public void start() {
+        if (mStarted) return;
+        mStarted = true;
         mHelper.addMediaMetadataListener(mListener);
         handleMetadataChanged();
         handlePlaybackStateChanged();
     }
 
     public void stop() {
+        if (!mStarted) return;
+        mStarted = false;
         mHelper.removeMediaMetadataListener(mListener);
-        stopFrames();
+        stopTicks();
         mIsPlaying = false;
         mLastTrackId = null;
         mLastArtBitmap = null;
     }
 
+    public void setActiveState(boolean screenOn, boolean dozing, boolean showOnAod) {
+        mScreenOn = screenOn;
+        mDozing = dozing;
+        mShowOnAod = showOnAod;
+        if (shouldTick()) {
+            dispatchInterpolatedProgress();
+            scheduleTick();
+        } else {
+            stopTicks();
+        }
+    }
+
+    private boolean shouldTick() {
+        if (!mStarted || !mIsPlaying || mDurationMs <= 0) return false;
+        if (mScreenOn && !mDozing) return true;
+        return mDozing && mShowOnAod;
+    }
+
+    private long currentTickIntervalMs() {
+        return (mDozing && mShowOnAod) ? AOD_TICK_MS : INTERACTIVE_TICK_MS;
+    }
+
     private void handleMetadataChanged() {
         MediaMetadata md = mHelper.getCurrentMediaMetadata();
 
-        long dur  = md != null ? md.getLong(MediaMetadata.METADATA_KEY_DURATION) : -1L;
+        long dur = md != null ? md.getLong(MediaMetadata.METADATA_KEY_DURATION) : -1L;
         mDurationMs = dur > 0 ? dur : -1L;
 
-        String title = strOrEmpty(md != null ? md.getString(MediaMetadata.METADATA_KEY_TITLE)  : null);
+        String title = strOrEmpty(md != null ? md.getString(MediaMetadata.METADATA_KEY_TITLE) : null);
         String artist = strOrEmpty(md != null ? md.getString(MediaMetadata.METADATA_KEY_ARTIST) : null);
         String newId = title + "|" + artist;
         if (!newId.equals(mLastTrackId)) {
@@ -116,6 +149,11 @@ public final class MusicProgressTracker {
             mCallbacks.onAlbumArtChanged(
                     art != null ? new BitmapDrawable(null, art) : null);
         }
+        if (shouldTick()) {
+            scheduleTick();
+        } else {
+            stopTicks();
+        }
     }
 
     private void handlePlaybackStateChanged() {
@@ -127,7 +165,12 @@ public final class MusicProgressTracker {
             if (!mIsPlaying) {
                 mIsPlaying = true;
                 mCallbacks.onMusicPlayingChanged(true);
-                scheduleFrame();
+            }
+            if (shouldTick()) {
+                dispatchInterpolatedProgress();
+                scheduleTick();
+            } else {
+                stopTicks();
             }
         } else {
             if (mDurationMs > 0 && ps != null) {
@@ -137,7 +180,7 @@ public final class MusicProgressTracker {
                 mIsPlaying = false;
                 mCallbacks.onMusicPlayingChanged(false);
             }
-            stopFrames();
+            stopTicks();
         }
     }
 
@@ -154,7 +197,7 @@ public final class MusicProgressTracker {
         if (mDurationMs <= 0) return;
 
         long nowMs = SystemClock.elapsedRealtime();
-        long pos = mPositionAtSync + (long)((nowMs - mElapsedAtSync) * mPlaybackSpeed);
+        long pos = mPositionAtSync + (long) ((nowMs - mElapsedAtSync) * mPlaybackSpeed);
 
         if (nowMs - mLastResyncMs >= RESYNC_INTERVAL_MS) {
             PlaybackState ps = mHelper.getMediaControllerPlaybackState();
@@ -167,16 +210,16 @@ public final class MusicProgressTracker {
         mCallbacks.onMusicProgress(fraction(pos, mDurationMs));
     }
 
-    private void scheduleFrame() {
-        if (!mFrameScheduled && mIsPlaying && mDurationMs > 0) {
-            mFrameScheduled = true;
-            mChoreographer.postFrameCallback(mFrameCallback);
+    private void scheduleTick() {
+        if (!mTickScheduled && shouldTick()) {
+            mTickScheduled = true;
+            mMainHandler.postDelayed(mTickRunnable, currentTickIntervalMs());
         }
     }
 
-    private void stopFrames() {
-        mChoreographer.removeFrameCallback(mFrameCallback);
-        mFrameScheduled = false;
+    private void stopTicks() {
+        mMainHandler.removeCallbacks(mTickRunnable);
+        mTickScheduled = false;
     }
 
     private static float fraction(long posMs, long durMs) {

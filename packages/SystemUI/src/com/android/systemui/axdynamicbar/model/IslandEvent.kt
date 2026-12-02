@@ -1,6 +1,7 @@
 package com.android.systemui.axdynamicbar.model
 
 import android.app.Notification
+import android.app.PendingIntent
 import android.app.RemoteInput
 import android.graphics.drawable.Drawable
 import android.net.Uri
@@ -41,6 +42,8 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
         get() = DEFAULT_BEHAVIOR
 
     open fun withoutDrawables(): IslandEvent = this
+
+    open fun priorityAt(nowMs: Long): Int = priority
 
     data class AospChip(
         val active: OngoingActivityChipModel.Active,
@@ -202,6 +205,7 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
         /** Album cover when available (notif largeIcon or metadata fallback). */
         val albumArt: Drawable? = null,
         val actions: List<NotificationAction> = emptyList(),
+        val tapAction: PendingIntent? = null,
     ) : IslandEvent(priority = 42, id = "now_playing") {
         override fun withoutDrawables() = copy(appIcon = null, albumArt = null)
     }
@@ -332,10 +336,15 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
         val createdAt: Long = System.currentTimeMillis(),
     ) : IslandEvent(priority = NOTIFICATION_STALE_PRIORITY, id = "notification_${sbn.key}") {
         override val priority: Int
-            get() =
-                if (System.currentTimeMillis() - createdAt < NOTIFICATION_DECAY_MS)
-                    NOTIFICATION_FRESH_PRIORITY
-                else NOTIFICATION_STALE_PRIORITY
+            get() = priorityAt(System.currentTimeMillis())
+
+        override fun priorityAt(nowMs: Long): Int =
+            if (nowMs - createdAt < NOTIFICATION_DECAY_MS)
+                NOTIFICATION_FRESH_PRIORITY
+            else NOTIFICATION_STALE_PRIORITY
+
+        override fun withoutDrawables() =
+            copy(appIcon = null, senderIcon = null, notificationImage = null)
     }
 
     companion object {

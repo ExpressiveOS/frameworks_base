@@ -148,6 +148,7 @@ public class ImageWallpaper extends WallpaperService {
         private final Object mSurfaceLock = new Object();
 
         private Bitmap mCachedProcessedBitmap = null;
+        private Bitmap mCachedSourceBitmap = null;
         private int mCachedEffectHash = 0;
 
         CanvasEngine() {
@@ -214,12 +215,39 @@ public class ImageWallpaper extends WallpaperService {
 
         @Override
         public void onDestroy() {
+            if (mPendingDimUpdate != null) {
+                mDimHandler.removeCallbacks(mPendingDimUpdate);
+                mPendingDimUpdate = null;
+            }
+            mDimHandler.removeCallbacksAndMessages(null);
+            clearCachedProcessedBitmap();
             Context context = getDisplayContext();
             if (context != null) {
                 DisplayManager displayManager = context.getSystemService(DisplayManager.class);
                 if (displayManager != null) displayManager.unregisterDisplayListener(this);
             }
             mColorExtractor.cleanUp();
+        }
+
+        private void clearCachedProcessedBitmap() {
+            if (mCachedProcessedBitmap != null
+                    && mCachedProcessedBitmap != mBitmap
+                    && mCachedProcessedBitmap != mCachedSourceBitmap
+                    && !mCachedProcessedBitmap.isRecycled()) {
+                mCachedProcessedBitmap.recycle();
+            }
+            mCachedProcessedBitmap = null;
+            mCachedSourceBitmap = null;
+        }
+
+        private static void recycleIfIntermediate(
+                Bitmap candidate, Bitmap source, Bitmap cached) {
+            if (candidate != null
+                    && candidate != source
+                    && candidate != cached
+                    && !candidate.isRecycled()) {
+                candidate.recycle();
+            }
         }
 
         @Override
@@ -296,11 +324,129 @@ public class ImageWallpaper extends WallpaperService {
         @VisibleForTesting
         void drawFrameOnCanvas(Bitmap bitmap) {
             Trace.beginSection("ImageWallpaper.CanvasEngine#drawFrame");
+            if (bitmap == null || bitmap.isRecycled()) {
+                Trace.endSection();
+                return;
+            }
             Surface surface = mSurfaceHolder.getSurface();
             Canvas canvas = null;
             Bitmap processedBitmap = null;
             Bitmap tempBitmap = null;
-            
+
+            // Run all wallpaper effects off-canvas before acquiring the SurfaceFlinger lock.
+            try {
+                int effectHash = computeEffectHash();
+                if (mCachedProcessedBitmap != null
+                        && !mCachedProcessedBitmap.isRecycled()
+                        && mCachedSourceBitmap == bitmap
+                        && effectHash == mCachedEffectHash) {
+                    processedBitmap = mCachedProcessedBitmap;
+                } else {
+                    clearCachedProcessedBitmap();
+                    processedBitmap = WallpaperUtils.resizeAndCompress(bitmap, getDisplayContext());
+                    if (processedBitmap == null) {
+                        processedBitmap = bitmap;
+                    }
+
+                    boolean isLockScreen = isLockScreenWallpaper();
+
+                    // Apply blur effect
+                    int blurType = SystemProperties.getInt("persist.sys.wallpaper.blur_enabled", 0);
+                    if (shouldApplyEffect(blurType, isLockScreen)) {
+                        int blurStyle = SystemProperties.getInt("persist.sys.wallpaper.blur_type", 0);
+                        int userBlurRadius;
+                        switch (blurStyle) {
+                            case 1: // Frosted glass
+                                userBlurRadius = 50;
+                                break;
+                            default: // Glass
+                                userBlurRadius = 9;
+                                break;
+                        }
+                        tempBitmap = WallpaperUtils.getBlurredBitmap(
+                                processedBitmap, userBlurRadius, getDisplayContext());
+                        if (tempBitmap != null && tempBitmap != processedBitmap) {
+                            recycleIfIntermediate(processedBitmap, bitmap, mCachedProcessedBitmap);
+                            processedBitmap = tempBitmap;
+                            tempBitmap = null;
+                        }
+                    }
+
+                    int effectType = SystemProperties.getInt("persist.sys.wallpaper.effect_type", 0);
+                    int effectTarget = SystemProperties.getInt("persist.sys.wallpaper.effect_target", 0);
+
+                    if (effectType != 0 && shouldApplyEffect(effectTarget, isLockScreen)) {
+                        switch (effectType) {
+                            case 1:
+                                tempBitmap = WallpaperUtils.getFilmGrain(processedBitmap, getDisplayContext());
+                                break;
+                            case 2:
+                                tempBitmap = WallpaperUtils.getChromaticAberrationEffect(processedBitmap);
+                                break;
+                            case 3:
+                                float vignetteIntensity = SystemProperties.getInt("persist.sys.wallpaper.vignette_intensity", 50) / 100f;
+                                tempBitmap = WallpaperUtils.getVignetteEffect(processedBitmap, vignetteIntensity);
+                                break;
+                            case 4:
+                                int pixelationSize = SystemProperties.getInt("persist.sys.wallpaper.pixelation_size", 8);
+                                tempBitmap = WallpaperUtils.getPixelationEffect(processedBitmap, pixelationSize);
+                                break;
+                            case 5:
+                                float saturation = SystemProperties.getInt("persist.sys.wallpaper.saturation_level", 100) / 100f;
+                                tempBitmap = WallpaperUtils.getSaturationEffect(processedBitmap, saturation);
+                                break;
+                            case 6:
+                                tempBitmap = WallpaperUtils.getSepiaEffect(processedBitmap);
+                                break;
+                            case 7:
+                                tempBitmap = WallpaperUtils.getSharpenEffect(processedBitmap);
+                                break;
+                            case 8:
+                                tempBitmap = WallpaperUtils.getGrayscaleEffect(processedBitmap);
+                                break;
+                            case 9:
+                                tempBitmap = WallpaperUtils.getNegativeEffect(processedBitmap);
+                                break;
+                            case 10:
+                                tempBitmap = WallpaperUtils.getRadialBlurEffect(processedBitmap);
+                                break;
+                            case 11:
+                                int posterizeLevels = SystemProperties.getInt("persist.sys.wallpaper.posterize_levels", 8);
+                                tempBitmap = WallpaperUtils.getPosterizeEffect(processedBitmap, posterizeLevels);
+                                break;
+                        }
+
+                        if (tempBitmap != null && tempBitmap != processedBitmap) {
+                            recycleIfIntermediate(processedBitmap, bitmap, mCachedProcessedBitmap);
+                            processedBitmap = tempBitmap;
+                            tempBitmap = null;
+                        }
+                    }
+
+                    // Apply dimming effect
+                    int dimType = SystemProperties.getInt("persist.sys.wallpaper.dim_enabled", 0);
+                    if (shouldApplyEffect(dimType, isLockScreen)) {
+                        int dimLevel = SystemProperties.getInt("persist.sys.wallpaper.dim_level", 10);
+                        tempBitmap = WallpaperUtils.getDimmedBitmap(processedBitmap, dimLevel);
+                        if (tempBitmap != null && tempBitmap != processedBitmap) {
+                            recycleIfIntermediate(processedBitmap, bitmap, mCachedProcessedBitmap);
+                            processedBitmap = tempBitmap;
+                            tempBitmap = null;
+                        }
+                    }
+
+                    mCachedProcessedBitmap = processedBitmap;
+                    mCachedSourceBitmap = bitmap;
+                    mCachedEffectHash = effectHash;
+                }
+            } catch (RuntimeException e) {
+                Log.w(TAG, "Failed to process wallpaper effects, drawing raw bitmap", e);
+                recycleIfIntermediate(tempBitmap, bitmap, mCachedProcessedBitmap);
+                tempBitmap = null;
+                recycleIfIntermediate(processedBitmap, bitmap, mCachedProcessedBitmap);
+                processedBitmap = bitmap;
+            }
+
             try {
                 canvas = mWideColorGamut
                         ? surface.lockHardwareWideColorGamutCanvas()
@@ -312,124 +458,20 @@ public class ImageWallpaper extends WallpaperService {
             if (canvas != null) {
                 try {
                     Rect dest = mSurfaceHolder.getSurfaceFrame();
-
-                    int effectHash = computeEffectHash();
-                    if (mCachedProcessedBitmap != null
-                            && !mCachedProcessedBitmap.isRecycled()
-                            && effectHash == mCachedEffectHash) {
-                        processedBitmap = mCachedProcessedBitmap;
-                    } else {
-                        if (mCachedProcessedBitmap != null
-                                && mCachedProcessedBitmap != bitmap
-                                && !mCachedProcessedBitmap.isRecycled()) {
-                            mCachedProcessedBitmap.recycle();
-                            mCachedProcessedBitmap = null;
-                        }
-                        processedBitmap = WallpaperUtils.resizeAndCompress(bitmap, getDisplayContext());
-                    
-                        boolean isLockScreen = isLockScreenWallpaper();
-                    
-                        // Apply blur effect
-                        int blurType = SystemProperties.getInt("persist.sys.wallpaper.blur_enabled", 0);
-                        if (shouldApplyEffect(blurType, isLockScreen)) {
-                            int blurStyle = SystemProperties.getInt("persist.sys.wallpaper.blur_type", 0);
-                            int userBlurRadius;
-                            switch (blurStyle) {
-                                case 1: // Frosted glass
-                                    userBlurRadius = 50;
-                                    break;
-                                default: // Glass
-                                    userBlurRadius = 9;
-                                    break;
-                            }
-                            tempBitmap = WallpaperUtils.getBlurredBitmap(processedBitmap, userBlurRadius, getDisplayContext());
-                            if (tempBitmap != processedBitmap) {
-                                processedBitmap.recycle();
-                                processedBitmap = tempBitmap;
-                                tempBitmap = null;
-                            }
-                        }
-
-                        int effectType = SystemProperties.getInt("persist.sys.wallpaper.effect_type", 0);
-                        int effectTarget = SystemProperties.getInt("persist.sys.wallpaper.effect_target", 0);
-                    
-                        if (effectType != 0 && shouldApplyEffect(effectTarget, isLockScreen)) {
-                            switch (effectType) {
-                                case 1:
-                                    tempBitmap = WallpaperUtils.getFilmGrain(processedBitmap, getDisplayContext());
-                                    break;
-                                case 2:
-                                    tempBitmap = WallpaperUtils.getChromaticAberrationEffect(processedBitmap);
-                                    break;
-                                case 3:
-                                    float vignetteIntensity = SystemProperties.getInt("persist.sys.wallpaper.vignette_intensity", 50) / 100f;
-                                    tempBitmap = WallpaperUtils.getVignetteEffect(processedBitmap, vignetteIntensity);
-                                    break;
-                                case 4:
-                                    int pixelationSize = SystemProperties.getInt("persist.sys.wallpaper.pixelation_size", 8);
-                                    tempBitmap = WallpaperUtils.getPixelationEffect(processedBitmap, pixelationSize);
-                                    break;
-                                case 5:
-                                    float saturation = SystemProperties.getInt("persist.sys.wallpaper.saturation_level", 100) / 100f;
-                                    tempBitmap = WallpaperUtils.getSaturationEffect(processedBitmap, saturation);
-                                    break;
-                                case 6:
-                                    tempBitmap = WallpaperUtils.getSepiaEffect(processedBitmap);
-                                    break;
-                                case 7:
-                                    tempBitmap = WallpaperUtils.getSharpenEffect(processedBitmap);
-                                    break;
-                                case 8:
-                                    tempBitmap = WallpaperUtils.getGrayscaleEffect(processedBitmap);
-                                    break;
-                                case 9:
-                                    tempBitmap = WallpaperUtils.getNegativeEffect(processedBitmap);
-                                    break;
-                                case 10:
-                                    tempBitmap = WallpaperUtils.getRadialBlurEffect(processedBitmap);
-                                    break;
-                                case 11:
-                                    int posterizeLevels = SystemProperties.getInt("persist.sys.wallpaper.posterize_levels", 8);
-                                    tempBitmap = WallpaperUtils.getPosterizeEffect(processedBitmap, posterizeLevels);
-                                    break;
-                            }
-                        
-                            if (tempBitmap != null && tempBitmap != processedBitmap) {
-                                processedBitmap.recycle();
-                                processedBitmap = tempBitmap;
-                                tempBitmap = null;
-                            }
-                        }
-                    
-                        // Apply dimming effect
-                        int dimType = SystemProperties.getInt("persist.sys.wallpaper.dim_enabled", 0);
-                        if (shouldApplyEffect(dimType, isLockScreen)) {
-                            int dimLevel = SystemProperties.getInt("persist.sys.wallpaper.dim_level", 10);
-                            tempBitmap = WallpaperUtils.getDimmedBitmap(processedBitmap, dimLevel);
-                            if (tempBitmap != processedBitmap) {
-                                processedBitmap.recycle();
-                                processedBitmap = tempBitmap;
-                                tempBitmap = null;
-                            }
-                        }
-
-                        mCachedProcessedBitmap = processedBitmap;
-                        mCachedEffectHash = effectHash;
+                    Bitmap toDraw = (processedBitmap != null && !processedBitmap.isRecycled())
+                            ? processedBitmap : bitmap;
+                    if (!toDraw.isRecycled()) {
+                        canvas.drawBitmap(toDraw, null, dest, null);
+                        mDrawn = true;
                     }
-
-                    canvas.drawBitmap(processedBitmap, null, dest, null);
-                    mDrawn = true;
                 } finally {
-                    if (processedBitmap != null
-                            && processedBitmap != bitmap
-                            && processedBitmap != mCachedProcessedBitmap) {
-                        processedBitmap.recycle();
-                    }
-                    if (tempBitmap != null) {
-                        tempBitmap.recycle();
-                    }
+                    recycleIfIntermediate(processedBitmap, bitmap, mCachedProcessedBitmap);
+                    recycleIfIntermediate(tempBitmap, bitmap, mCachedProcessedBitmap);
                     surface.unlockCanvasAndPost(canvas);
                 }
+            } else {
+                recycleIfIntermediate(processedBitmap, bitmap, mCachedProcessedBitmap);
+                recycleIfIntermediate(tempBitmap, bitmap, mCachedProcessedBitmap);
             }
             Trace.endSection();
         }
@@ -554,6 +596,8 @@ public class ImageWallpaper extends WallpaperService {
             } else {
                 // at this point, loading is done correctly.
                 loadSuccess = true;
+                // Invalidate processed cache before recycling the previous source bitmap
+                clearCachedProcessedBitmap();
                 // recycle the previously loaded bitmap
                 if (mBitmap != null) {
                     Trace.beginSection("WPMS.mBitmap.recycle");

@@ -16,9 +16,10 @@
 
 package com.android.systemui.keyguard.ui.binder
 
+import android.app.ActivityThread
 import android.os.VibrationEffect
+import android.os.Vibrator
 import com.android.systemui.Flags
-import com.android.systemui.statusbar.VibratorHelper
 import kotlin.time.Duration.Companion.milliseconds
 
 object KeyguardBottomAreaVibrations {
@@ -39,12 +40,23 @@ object KeyguardBottomAreaVibrations {
     private const val SmallVibrationScale = 0.3f
     private const val BigVibrationScale = 0.6f
 
-    val vibratorHelper: VibratorHelper? = null
-    val areAllPrimitivesSupported = vibratorHelper?.areAllPrimitivesSupported(
-            VibrationEffect.Composition.PRIMITIVE_TICK,
-            VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
-            VibrationEffect.Composition.PRIMITIVE_QUICK_FALL
-        ) ?: false
+    @Volatile
+    private var cachedPrimitivesSupported: Boolean? = null
+
+    val areAllPrimitivesSupported: Boolean
+        get() {
+            cachedPrimitivesSupported?.let { return it }
+            val app = ActivityThread.currentApplication() ?: return false
+            val vibrator = app.getSystemService(Vibrator::class.java)
+            val supported =
+                vibrator?.areAllPrimitivesSupported(
+                    VibrationEffect.Composition.PRIMITIVE_TICK,
+                    VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
+                    VibrationEffect.Composition.PRIMITIVE_QUICK_FALL,
+                ) ?: false
+            cachedPrimitivesSupported = supported
+            return supported
+        }
 
     val ShakeAlt = VibrationEffect.createPredefined(VibrationEffect.EFFECT_DOUBLE_CLICK)
     val Shake =

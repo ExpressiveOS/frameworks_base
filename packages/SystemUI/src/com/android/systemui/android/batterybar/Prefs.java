@@ -33,7 +33,7 @@ public class Prefs {
     }
 
     public static void setLastBatteryLevel(Context context, int level) {
-        edit(context).putInt(LAST_BATTERY_LEVEL, level).commit();
+        edit(context).putInt(LAST_BATTERY_LEVEL, level).apply();
     }
 
     public static int getLastBatteryLevel(Context context) {

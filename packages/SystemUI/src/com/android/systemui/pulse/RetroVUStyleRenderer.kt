@@ -128,7 +128,10 @@ internal class RetroVUStyleRenderer(
     }
 
     override fun draw(canvas: Canvas, viewWidth: Int, viewHeight: Int) {
-        val count = barRects.size
+        if (segmentPaints.size < segmentCount) {
+            createSegmentColors()
+        }
+        val count = minOf(barRects.size, currentHeights.size, segmentRects.size)
         if (count <= 0) return
 
         val unlitSegments = (0.5f * segmentCount).toInt()
@@ -136,7 +139,7 @@ internal class RetroVUStyleRenderer(
         for (i in 0 until count) {
             val rect = barRects[i]
             val target = targetHeights.getOrElse(i) { 2f }
-            val current = currentHeights.getOrElse(i) { 2f }
+            val current = currentHeights[i]
 
             var h = current + smoothing * (target - current)
             if (h < 2f) h = 2f
@@ -147,8 +150,9 @@ internal class RetroVUStyleRenderer(
 
             val heightPercent = if (maxH > 0f) h / maxH else 0f
             val litSegments = (heightPercent * segmentCount).toInt()
+            val segCount = minOf(segmentCount, segmentRects[i].size, segmentPaints.size)
 
-            for (seg in 0 until segmentCount) {
+            for (seg in 0 until segCount) {
                 val segRect = segmentRects[i][seg]
 
                 if (seg <= litSegments) {

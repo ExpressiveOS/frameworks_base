@@ -16,6 +16,7 @@
 
 package com.android.systemui.privacy
 
+import android.content.Context
 import android.database.ContentObserver
 import android.location.flags.Flags.locationIndicatorsOutline
 import android.os.Handler
@@ -29,6 +30,7 @@ import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Main
 import com.android.systemui.dump.DumpManager
 import com.android.systemui.res.R
+import com.android.systemui.settings.UserTracker
 import com.android.systemui.util.asIndenting
 import com.android.systemui.util.concurrency.DelayableExecutor
 import com.android.systemui.util.settings.SecureSettings
@@ -45,6 +47,7 @@ constructor(
     private val secureSettings: SecureSettings,
     @Main handler: Handler,
     dumpManager: DumpManager,
+    private val userTracker: UserTracker,
 ) : Dumpable {
 
     @VisibleForTesting
@@ -89,14 +92,33 @@ constructor(
     var mediaProjectionAvailable = isMediaProjectionEnabled()
         private set
 
+    private fun refreshAndNotify() {
+        val newMicCamera = isMicCameraEnabled()
+        val newLocation = isLocationEnabled()
+        val newMediaProjection = isMediaProjectionEnabled()
+        if (micCameraAvailable != newMicCamera) {
+            micCameraAvailable = newMicCamera
+            callbacks.forEach { it.get()?.onFlagMicCameraChanged(micCameraAvailable) }
+        }
+        if (locationAvailable != newLocation) {
+            locationAvailable = newLocation
+            callbacks.forEach { it.get()?.onFlagLocationChanged(locationAvailable) }
+        }
+        if (mediaProjectionAvailable != newMediaProjection) {
+            mediaProjectionAvailable = newMediaProjection
+            callbacks.forEach { it.get()?.onFlagMediaProjectionChanged(mediaProjectionAvailable) }
+        }
+    }
+
     private val settingsObserver = object : ContentObserver(handler) {
         override fun onChange(selfChange: Boolean) {
-            micCameraAvailable = isMicCameraEnabled()
-            locationAvailable = isLocationEnabled()
-            mediaProjectionAvailable = isMediaProjectionEnabled()
-            callbacks.forEach { it.get()?.onFlagMicCameraChanged(micCameraAvailable) }
-            callbacks.forEach { it.get()?.onFlagLocationChanged(locationAvailable) }
-            callbacks.forEach { it.get()?.onFlagMediaProjectionChanged(mediaProjectionAvailable) }
+            refreshAndNotify()
+        }
+    }
+
+    private val userTrackerCallback = object : UserTracker.Callback {
+        override fun onUserChanged(newUser: Int, userContext: Context) {
+            refreshAndNotify()
         }
     }
 
@@ -104,16 +126,17 @@ constructor(
         dumpManager.registerNormalDumpable(TAG, this)
         secureSettings.registerContentObserverForUserSync(
             Settings.Secure.ENABLE_LOCATION_PRIVACY_INDICATOR,
-            settingsObserver, UserHandle.USER_CURRENT
+            settingsObserver, UserHandle.USER_ALL
         )
         secureSettings.registerContentObserverForUserSync(
             Settings.Secure.ENABLE_CAMERA_PRIVACY_INDICATOR,
-            settingsObserver, UserHandle.USER_CURRENT
+            settingsObserver, UserHandle.USER_ALL
         )
         secureSettings.registerContentObserverForUserSync(
             Settings.Secure.ENABLE_PROJECTION_PRIVACY_INDICATOR,
-            settingsObserver, UserHandle.USER_CURRENT
+            settingsObserver, UserHandle.USER_ALL
         )
+        userTracker.addCallback(userTrackerCallback, uiExecutor)
     }
 
     private fun isMicCameraEnabled(): Boolean {

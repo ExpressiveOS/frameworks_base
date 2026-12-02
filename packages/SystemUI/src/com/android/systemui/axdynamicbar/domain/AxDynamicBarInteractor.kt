@@ -15,6 +15,7 @@ import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.haptics.slider.compose.ui.SliderHapticsViewModel
 import com.android.systemui.plugins.ActivityStarter
 import com.android.systemui.plugins.statusbar.StatusBarStateController
+import com.android.systemui.power.domain.interactor.PowerInteractor
 import com.android.systemui.shade.data.repository.ShadeRepository
 import com.android.systemui.shade.domain.interactor.ShadeInteractor
 import com.android.systemui.statusbar.KeyguardIndicationController
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 @SysUISingleton
@@ -53,6 +55,7 @@ constructor(
     private val zenModeController: ZenModeController,
     private val globalSettings: GlobalSettings,
     private val audioManager: AudioManager,
+    private val powerInteractor: PowerInteractor,
 ) : IslandActions {
     private val _uiState = MutableStateFlow(IslandUiState())
     val uiState: StateFlow<IslandUiState> = _uiState.asStateFlow()
@@ -77,6 +80,16 @@ constructor(
     private val _isPanelExpanded = MutableStateFlow(false)
     
     val isPanelExpanded: StateFlow<Boolean> = _isPanelExpanded.asStateFlow()
+
+    private val _isIslandExpanded = MutableStateFlow(false)
+    val isIslandExpanded: StateFlow<Boolean> = _isIslandExpanded.asStateFlow()
+
+    fun setIslandExpanded(expanded: Boolean) {
+        _isIslandExpanded.value = expanded
+        if (!expanded) {
+            repository.torch.clearSliderRetention()
+        }
+    }
     
     val qsExpansion: StateFlow<Float> = shadeInteractor.qsExpansion
     
@@ -152,15 +165,30 @@ constructor(
         }
 
         applicationScope.launch {
+            val awakeAndVisible =
+                combine(
+                    powerInteractor.isInteractive,
+                    _isDozing,
+                    _isPanelExpanded,
+                    qsExpansion.map { it > 0f }.distinctUntilChanged(),
+                ) { interactive, dozing, panelExpanded, qsOpen ->
+                    interactive && !dozing && !panelExpanded && !qsOpen
+                }.distinctUntilChanged()
+
             combine(
                 _uiState.map { state ->
-                    state.shouldShow &&
-                        state.events.any { it is IslandEvent.Media && it.isPlaying && it.duration > 0L }
-                },
-                _isPanelExpanded,
-                qsExpansion.map { it > 0f },
-            ) { mediaActive, panelExpanded, qsOpen ->
-                mediaActive && !panelExpanded && !qsOpen
+                    val playingMedia =
+                        state.shouldShow &&
+                            state.events.any {
+                                it is IslandEvent.Media && it.isPlaying && it.duration > 0L
+                            }
+                    playingMedia to (state.topEvent is IslandEvent.Media)
+                }.distinctUntilChanged(),
+                awakeAndVisible,
+                _isIslandExpanded,
+                settings.chipStyle,
+            ) { (mediaActive, topIsMedia), visible, expanded, chipStyle ->
+                mediaActive && visible && (expanded || (chipStyle == 1 && topIsMedia))
             }.distinctUntilChanged().collect { needsPolling ->
                 if (needsPolling) repository.media.startProgressPolling()
                 else repository.media.stopProgressPolling()
@@ -272,95 +300,96 @@ constructor(
                         !(!onKeyguard && e is IslandEvent.KeyguardIndication)
                 }
 
-                val current = _uiState.value
+                _uiState.update { current ->
+                    val hasNewEvents = events.any { e -> current.events.none { it.id == e.id } }
 
-                val hasNewEvents = events.any { e -> current.events.none { it.id == e.id } }
-
-                val userInitiatedRefresh =
-                    events.any { e ->
-                        e is IslandEvent.Torch &&
-                            current.events.firstOrNull { it.id == e.id }?.let { it != e } == true
-                    }
-
-                val hasSignificantChange =
-                    !hasNewEvents &&
+                    val userInitiatedRefresh =
                         events.any { e ->
-                            val old =
-                                current.events.firstOrNull { it.id == e.id } ?: return@any false
-                            when {
-                                e is IslandEvent.Media && old is IslandEvent.Media ->
-                                    e.track != old.track || e.artist != old.artist
-                                else -> false
-                            }
+                            e is IslandEvent.Torch &&
+                                current.events.firstOrNull { it.id == e.id }?.let { it != e } == true
                         }
 
-                val newState =
-                    when {
-                        events.isEmpty() -> IslandState.HIDDEN
-                        panelBlocking || statusBlocking -> IslandState.HIDDEN
-                        else -> IslandState.CHIP
-                    }
-
-                val prevPinnedId =
-                    current.events.getOrNull(current.pinnedEventIndex)?.id
-
-                val pinnedIndex =
-                    when {
-                        hasNewEvents -> {
-                            val currentIds = current.events.map { it.id }.toSet()
-                            events.indexOfFirst { it.id !in currentIds }.coerceAtLeast(0)
-                        }
-                        hasSignificantChange -> {
-                            val idx =
-                                events.indexOfFirst { e ->
-                                    val old =
-                                        current.events.firstOrNull { it.id == e.id }
-                                            ?: return@indexOfFirst false
-                                    when {
-                                        e is IslandEvent.Media && old is IslandEvent.Media ->
-                                            e.track != old.track || e.artist != old.artist
-                                        else -> false
-                                    }
+                    val hasSignificantChange =
+                        !hasNewEvents &&
+                            events.any { e ->
+                                val old =
+                                    current.events.firstOrNull { it.id == e.id } ?: return@any false
+                                when {
+                                    e is IslandEvent.Media && old is IslandEvent.Media ->
+                                        e.track != old.track || e.artist != old.artist
+                                    else -> false
                                 }
-                            if (idx >= 0) idx
-                            else resolveByIdOrFallback(prevPinnedId, events, current)
-                        }
-                        userInitiatedRefresh -> 0
-                        else -> resolveByIdOrFallback(prevPinnedId, events, current)
-                    }
-                val shouldReset = hasNewEvents || userInitiatedRefresh || hasSignificantChange
+                            }
 
-                _uiState.value =
-                    IslandUiState(
+                    val newState =
+                        when {
+                            events.isEmpty() -> IslandState.HIDDEN
+                            panelBlocking || statusBlocking -> IslandState.HIDDEN
+                            else -> IslandState.CHIP
+                        }
+
+                    val prevPinnedId =
+                        current.events.getOrNull(current.pinnedEventIndex)?.id
+
+                    val pinnedIndex =
+                        when {
+                            hasNewEvents -> {
+                                val currentIds = current.events.map { it.id }.toSet()
+                                events.indexOfFirst { it.id !in currentIds }.coerceAtLeast(0)
+                            }
+                            hasSignificantChange -> {
+                                val idx =
+                                    events.indexOfFirst { e ->
+                                        val old =
+                                            current.events.firstOrNull { it.id == e.id }
+                                                ?: return@indexOfFirst false
+                                        when {
+                                            e is IslandEvent.Media && old is IslandEvent.Media ->
+                                                e.track != old.track || e.artist != old.artist
+                                            else -> false
+                                        }
+                                    }
+                                if (idx >= 0) idx
+                                else resolveByIdOrFallback(prevPinnedId, events, current)
+                            }
+                            userInitiatedRefresh -> 0
+                            else -> resolveByIdOrFallback(prevPinnedId, events, current)
+                        }
+                    val shouldReset = hasNewEvents || userInitiatedRefresh || hasSignificantChange
+
+                    current.copy(
                         events = events,
                         islandState = newState,
                         pinnedEventIndex = pinnedIndex,
                         manuallyHidden = if (shouldReset) false else current.manuallyHidden,
                         forceVisible = false,
-                        notificationAlert = current.notificationAlert,
                     )
+                }
             }
         }
     }
 
     fun cycleNext() {
-        val current = _uiState.value
-        if (current.events.size <= 1) return
-        val next = (current.pinnedEventIndex + 1) % current.events.size
-        _uiState.value = current.copy(pinnedEventIndex = next)
+        _uiState.update { current ->
+            if (current.events.size <= 1) current
+            else current.copy(pinnedEventIndex = (current.pinnedEventIndex + 1) % current.events.size)
+        }
     }
 
     fun cyclePrev() {
-        val current = _uiState.value
-        if (current.events.size <= 1) return
-        val prev = (current.pinnedEventIndex - 1 + current.events.size) % current.events.size
-        _uiState.value = current.copy(pinnedEventIndex = prev)
+        _uiState.update { current ->
+            if (current.events.size <= 1) current
+            else current.copy(
+                pinnedEventIndex = (current.pinnedEventIndex - 1 + current.events.size) % current.events.size
+            )
+        }
     }
 
     fun pinEventAt(index: Int) {
-        val current = _uiState.value
-        if (index < 0 || index >= current.events.size) return
-        _uiState.value = current.copy(pinnedEventIndex = index)
+        _uiState.update { current ->
+            if (index < 0 || index >= current.events.size) current
+            else current.copy(pinnedEventIndex = index)
+        }
     }
 
     override fun dismissEvent(event: IslandEvent) {
@@ -370,18 +399,17 @@ constructor(
             dismissedEventIds.add(event.id)
         }
 
-        val current = _uiState.value
-        val updatedEvents = current.events.filter { it.id != event.id }
-        val newIndex =
-            current.pinnedEventIndex.coerceAtMost((updatedEvents.size - 1).coerceAtLeast(0))
-
-        _uiState.value =
+        _uiState.update { current ->
+            val updatedEvents = current.events.filter { it.id != event.id }
+            val newIndex =
+                current.pinnedEventIndex.coerceAtMost((updatedEvents.size - 1).coerceAtLeast(0))
             current.copy(
                 events = updatedEvents,
                 pinnedEventIndex = newIndex,
                 islandState =
                     if (updatedEvents.isEmpty()) IslandState.HIDDEN else current.islandState,
             )
+        }
 
         when (event) {
             is IslandEvent.AudioRecording ->
@@ -394,7 +422,10 @@ constructor(
                 repository.smartspace.clearSportsEvent(event.key, event.team1Name, event.team2Name)
                 repository.notification.clearSportsEvent(event.key, event.team1Name, event.team2Name)
             }
-            is IslandEvent.NowPlaying -> repository.smartspace.dismissNowPlaying()
+            is IslandEvent.NowPlaying -> {
+                repository.smartspace.dismissNowPlaying()
+                repository.notification.clearNowPlaying()
+            }
             is IslandEvent.PromotedOngoing ->
                 repository.notification.clearPromotedOngoing(event.sbn.key)
             is IslandEvent.Media -> repository.media.clear()
@@ -490,9 +521,9 @@ constructor(
         }
         notifAlertJob?.cancel()
         notifAlertJob = null
-        val current = _uiState.value
-        if (current.notificationAlert != null) {
-            _uiState.value = current.copy(notificationAlert = null)
+        _uiState.update { current ->
+            if (current.notificationAlert != null) current.copy(notificationAlert = null)
+            else current
         }
     }
 
@@ -501,10 +532,11 @@ constructor(
         val category = notification.sbn.notification?.category
         if (category == Notification.CATEGORY_CALL || category == Notification.CATEGORY_ALARM) return false
         val zenMode = zenModeController.zen
-        if (zenMode == Global.ZEN_MODE_NO_INTERRUPTIONS ||
-            zenMode == Global.ZEN_MODE_ALARMS) return true
-        val ringerMode = audioManager.ringerMode
-        return ringerMode == AudioManager.RINGER_MODE_SILENT
+        // Do NOT suppress visual HUN alerts in RINGER_MODE_SILENT: PeekAxDynamicBarSuppressor
+        // suppresses AOSP PEEK HUNs whenever AxDynamicBar is active, so suppressing here too
+        // creates a total visual-HUN black hole in Silent mode.
+        return zenMode == Global.ZEN_MODE_NO_INTERRUPTIONS ||
+            zenMode == Global.ZEN_MODE_ALARMS
     }
 
     private fun showNotificationAlert(
@@ -512,31 +544,32 @@ constructor(
     ) {
         if (panelBlocking || statusBlocking || _isOnKeyguard.value) return
         if (shouldSuppressForDndOrRinger(notification)) return
-        val current = _uiState.value
-        val existingAlert = current.notificationAlert
-        if (existingAlert != null &&
-            existingAlert.isActiveCall() &&
-            !notification.isActiveCall()
-        ) return
 
         val hasProgress = notification.progress >= 0 || notification.isProgressIndeterminate
-        val isSameKey = existingAlert != null && existingAlert.sbn.key == notification.sbn.key
+        var shouldScheduleTimer = false
+        var accepted = false
 
-        if (alertHeld && existingAlert != null) {
-            if (isSameKey) _uiState.value = current.copy(notificationAlert = notification)
-            return
+        _uiState.update { current ->
+            val existingAlert = current.notificationAlert
+            if (existingAlert != null &&
+                existingAlert.isActiveCall() &&
+                !notification.isActiveCall()
+            ) {
+                return@update current
+            }
+            val isSameKey = existingAlert != null && existingAlert.sbn.key == notification.sbn.key
+            if (alertHeld && existingAlert != null) {
+                return@update if (isSameKey) current.copy(notificationAlert = notification) else current
+            }
+            accepted = true
+            // Keep updating progress alerts in place without extending the dismiss timer forever.
+            shouldScheduleTimer = !(isSameKey && hasProgress && notifAlertJob?.isActive == true)
+            current.copy(notificationAlert = notification)
         }
 
-        if (isSameKey && hasProgress) {
-            _uiState.value = current.copy(notificationAlert = notification)
-            return
-        }
+        if (!accepted || !shouldScheduleTimer) return
 
         notifAlertJob?.cancel()
-        _uiState.value = current.copy(notificationAlert = notification)
-
-        if (hasProgress) return
-
         val duration =
             if (!notification.isActiveCall()) NOTIF_ALERT_DURATION_MS else null
         if (duration != null) {
@@ -596,12 +629,16 @@ constructor(
     }
 
     private fun updateChipVisibility() {
-        val current = _uiState.value
         val shouldHide = panelBlocking || statusBlocking
-        if (shouldHide && current.islandState == IslandState.CHIP) {
-            _uiState.value = current.copy(islandState = IslandState.HIDDEN)
-        } else if (!shouldHide && current.events.isNotEmpty() && current.islandState == IslandState.HIDDEN && !current.manuallyHidden) {
-            _uiState.value = current.copy(islandState = IslandState.CHIP)
+        _uiState.update { current ->
+            when {
+                shouldHide && current.islandState == IslandState.CHIP ->
+                    current.copy(islandState = IslandState.HIDDEN)
+                !shouldHide && current.events.isNotEmpty() &&
+                    current.islandState == IslandState.HIDDEN && !current.manuallyHidden ->
+                    current.copy(islandState = IslandState.CHIP)
+                else -> current
+            }
         }
     }
 

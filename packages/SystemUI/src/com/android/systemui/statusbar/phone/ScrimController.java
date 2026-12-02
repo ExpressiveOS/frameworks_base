@@ -1284,7 +1284,7 @@ public class ScrimController implements ViewTreeObserver.OnPreDrawListener, Dump
         if (mScrimBehind != null) {
             dispatchBackScrimState(mScrimBehind.getViewAlpha());
         }
-        ScrimUtils.get(mScrimBehind.getContext()).onScrimDispatched();
+        ScrimUtils.get(mContext).onScrimDispatched();
     }
 
     /**
@@ -1752,10 +1752,12 @@ public class ScrimController implements ViewTreeObserver.OnPreDrawListener, Dump
             surface = mContext.getColor(
                     com.android.internal.R.color.materialColorSurface);
         }
+        final int shadePanelColor = getShadePanelColor();
+        final int notificationsScrimColor = getNotificationsScrimColor();
         for (ScrimState state : ScrimState.values()) {
             state.setBouncerSurfaceColor(surface);
-            state.setShadePanelColor(getShadePanelColor());
-            state.setNotificationScrimColor(getNotificationsScrimColor());
+            state.setShadePanelColor(shadePanelColor);
+            state.setNotificationScrimColor(notificationsScrimColor);
         }
 
         mNeedsDrawableColorUpdate = true;
@@ -1774,6 +1776,9 @@ public class ScrimController implements ViewTreeObserver.OnPreDrawListener, Dump
         if (mNotificationsScrim != null) cancelAnimator(ViewState.getChildTag(mNotificationsScrim, TAG_KEY_ANIM));
         if (mScrimInFront != null) cancelAnimator(ViewState.getChildTag(mScrimInFront, TAG_KEY_ANIM));
         updateThemeColors();
+        if (!mViewsAttached) {
+            return;
+        }
         mState.prepare(mState);
         applyAndDispatchState();
     }

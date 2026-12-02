@@ -19,21 +19,24 @@
 package com.android.systemui.android.header;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.res.Resources;
-import android.database.ContentObserver;
 import android.graphics.ImageDecoder;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
-import android.util.Log;
-import android.os.Handler;
+import android.os.Looper;
 import android.os.UserHandle;
 import android.provider.Settings;
+import android.util.DisplayMetrics;
+import android.util.Log;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Calendar;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import com.android.internal.util.expressiveos.ImageHelper;
 import com.android.systemui.res.R;
@@ -46,7 +49,8 @@ public class FileHeaderProvider implements
     private static final String HEADER_FILE_NAME = "custom_file_header_image";
 
     private Context mContext;
-    private Drawable mImage;
+    private volatile Drawable mImage;
+    private final ExecutorService mIoExecutor = Executors.newSingleThreadExecutor();
 
     public FileHeaderProvider(Context context) {
         mContext = context;
@@ -59,6 +63,19 @@ public class FileHeaderProvider implements
 
     @Override
     public void settingsChanged(Uri uri) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            mIoExecutor.execute(() -> {
+                applySettingsChanged(uri);
+                Intent intent = new Intent(StatusBarHeaderMachine.STATUS_BAR_HEADER_UPDATE_ACTION);
+                intent.setPackage(mContext.getPackageName());
+                mContext.sendBroadcast(intent);
+            });
+            return;
+        }
+        applySettingsChanged(uri);
+    }
+
+    private void applySettingsChanged(Uri uri) {
         final boolean customHeader = Settings.System.getIntForUser(mContext.getContentResolver(),
                 Settings.System.STATUS_BAR_CUSTOM_HEADER, 0,
                 UserHandle.USER_CURRENT) == 1;
@@ -72,9 +89,7 @@ public class FileHeaderProvider implements
                 saveHeaderImage(Uri.parse(imageUri));
             }
         }
-        if (mImage != null) {
-            mImage = null;
-        }
+        mImage = null;
         if (customHeader) {
             loadHeaderImage();
         }
@@ -113,7 +128,7 @@ public class FileHeaderProvider implements
             }
             output.flush();
             if (DEBUG) Log.i(TAG, "Saved header image " + file.getAbsolutePath());
-        } catch (IOException e) {
+        } catch (Exception e) {
             Log.e(TAG, "Save header image failed for URI: " + imageUri, e);
         }
     }
@@ -123,11 +138,24 @@ public class FileHeaderProvider implements
         if (file.exists()) {
             if (DEBUG) Log.i(TAG, "Load header image");
             try {
+                DisplayMetrics dm = mContext.getResources().getDisplayMetrics();
+                final int maxWidth = Math.max(dm.widthPixels, dm.heightPixels);
+                final int maxHeight = Math.max(1, maxWidth / 2);
                 ImageDecoder.Source source = ImageDecoder.createSource(file);
                 mImage = ImageDecoder.decodeDrawable(source, (decoder, info, s) -> {
                     decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                    int srcW = info.getSize().getWidth();
+                    int srcH = info.getSize().getHeight();
+                    if (srcW > maxWidth || srcH > maxHeight) {
+                        float scale = Math.min(
+                                (float) maxWidth / srcW,
+                                (float) maxHeight / srcH);
+                        decoder.setTargetSize(
+                                Math.max(1, Math.round(srcW * scale)),
+                                Math.max(1, Math.round(srcH * scale)));
+                    }
                 });
-            } catch (IOException e) {
+            } catch (Exception e) {
                 Log.e(TAG, "Failed to decode header image", e);
             }
         }

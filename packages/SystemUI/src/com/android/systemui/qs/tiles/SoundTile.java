@@ -94,10 +94,16 @@ public class SoundTile extends QSTileImpl<BooleanState> {
         if (listening) {
             final IntentFilter filter = new IntentFilter();
             filter.addAction(AudioManager.INTERNAL_RINGER_MODE_CHANGED_ACTION);
-            mContext.registerReceiver(mReceiver, filter);
+            mContext.registerReceiver(mReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
         } else {
             mContext.unregisterReceiver(mReceiver);
         }
+    }
+
+    @Override
+    protected void handleDestroy() {
+        handleSetListening(false);
+        super.handleDestroy();
     }
 
     @Override
@@ -107,7 +113,9 @@ public class SoundTile extends QSTileImpl<BooleanState> {
 
     @Override
     protected void handleLongClick(@Nullable Expandable expandable) {
-        mAudioManager.adjustVolume(AudioManager.ADJUST_SAME, AudioManager.FLAG_SHOW_UI);
+        if (mAudioManager != null) {
+            mAudioManager.adjustVolume(AudioManager.ADJUST_SAME, AudioManager.FLAG_SHOW_UI);
+        }
     }
 
     @Override
@@ -116,6 +124,7 @@ public class SoundTile extends QSTileImpl<BooleanState> {
     }
 
     private void updateState() {
+        if (mAudioManager == null) return;
         int oldState = mAudioManager.getRingerModeInternal();
         int newState = oldState;
         switch (oldState) {

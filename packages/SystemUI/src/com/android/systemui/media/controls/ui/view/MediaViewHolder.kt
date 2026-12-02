@@ -40,6 +40,7 @@ import com.android.systemui.surfaceeffects.view.loadingeffect.LoadingEffectView
 import com.android.systemui.surfaceeffects.view.ripple.MultiRippleView
 import com.android.systemui.surfaceeffects.view.turbulencenoise.TurbulenceNoiseView
 import com.android.systemui.util.animation.TransitionLayout
+import android.os.UserHandle
 
 private const val TAG = "MediaViewHolder"
 
@@ -106,10 +107,11 @@ class MediaViewHolder constructor(itemView: View) {
     }
 
     private fun replaceSeekBarIfNeeded() {
-        val waveformEnabled = Settings.System.getInt(
+        val waveformEnabled = Settings.System.getIntForUser(
             player.context.contentResolver,
             Settings.System.MEDIA_WAVEFORM_SEEKBAR,
-            0
+            0,
+            UserHandle.USER_CURRENT
         ) == 1
 
         if (waveformEnabled && seekBar !is WaveformSeekBar) {

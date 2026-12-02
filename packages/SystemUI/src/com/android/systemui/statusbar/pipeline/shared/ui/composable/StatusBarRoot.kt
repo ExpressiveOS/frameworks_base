@@ -89,7 +89,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.android.compose.modifiers.thenIf
 import com.android.compose.theme.PlatformTheme
 import com.android.compose.theme.colorAttr
-import com.android.keyguard.AlphaOptimizedLinearLayout
 import com.android.systemui.Flags
 import com.android.systemui.clock.ClockModernization
 import com.android.systemui.clock.ui.composable.Clock
@@ -141,14 +140,7 @@ import com.android.systemui.statusbar.pipeline.battery.ui.viewmodel.BatteryViewM
 import com.android.systemui.statusbar.pipeline.shared.ui.binder.HomeStatusBarIconBlockListBinder
 import com.android.systemui.statusbar.pipeline.shared.ui.binder.HomeStatusBarTouchExclusionRegionBinder
 import com.android.systemui.statusbar.pipeline.shared.ui.binder.HomeStatusBarViewBinder
-import com.android.systemui.statusbar.quickactions.shared.model.QuickActionChipId
-import com.android.systemui.statusbar.quickactions.shared.model.QuickActionChipModel
-import com.android.systemui.statusbar.quickactions.ui.compose.QuickActionChipsContainer
-import com.android.systemui.statusbar.quickactions.ui.compose.DynamicIslandAnchor
-import com.android.systemui.statusbar.quickactions.ui.compose.StatusBarDynamicIslandContainer
-import com.android.systemui.statusbar.quickactions.ui.compose.dynamicIslandHoleRect
-import com.android.systemui.statusbar.quickactions.ui.compose.dynamicIslandStartEdgePx
-import com.android.systemui.statusbar.quickactions.ui.compose.resolveDynamicIslandAnchor
+
 import com.android.systemui.statusbar.pipeline.shared.ui.view.SystemStatusIconsLayoutHelper
 import com.android.systemui.statusbar.pipeline.shared.ui.viewmodel.HomeStatusBarViewModel
 import com.android.systemui.statusbar.pipeline.shared.ui.viewmodel.HomeStatusBarViewModel.HomeStatusBarViewModelFactory
@@ -161,7 +153,6 @@ import com.android.systemui.statusbar.ui.viewmodel.StatusBarRegionSamplingViewMo
 import com.android.systemui.util.boundsOnScreen
 import javax.inject.Inject
 import kotlin.math.abs
-import kotlin.math.roundToInt
 import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.awaitCancellation
 
@@ -274,8 +265,30 @@ fun StatusBarRoot(
         }
     var touchableExclusionRegionDisposableHandle: DisposableHandle? = null
     var phoneStatusBarViewRef by remember { mutableStateOf<PhoneStatusBarView?>(null) }
-    var statusBarReleaseCleanup: (() -> Unit)? = null
-    var islandReleaseAnimatorRef: ValueAnimator? = null
+    val overlapController =
+        remember(phoneStatusBarViewRef, darkIconDispatcher) {
+            StatusBarOverlapController(darkIconDispatcher)
+        }
+
+    DisposableEffect(phoneStatusBarViewRef, overlapController) {
+        val barView = phoneStatusBarViewRef
+        val statusIconContainer = barView?.findViewById<StatusIconContainer>(R.id.statusIcons)
+        val dotParent = barView?.findViewById<ViewGroup>(R.id.status_bar_end_side_content)
+        val layoutListener =
+            if (barView != null && statusIconContainer != null && dotParent != null) {
+                View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                    overlapController.reapplyIfNeeded(statusIconContainer, dotParent)
+                }.also { barView.addOnLayoutChangeListener(it) }
+            } else {
+                null
+            }
+        onDispose {
+            if (barView != null && layoutListener != null) {
+                barView.removeOnLayoutChangeListener(layoutListener)
+            }
+            overlapController.dispose(statusIconContainer, dotParent)
+        }
+    }
 
     val touchSlop = LocalViewConfiguration.current.touchSlop
 
@@ -337,10 +350,6 @@ fun StatusBarRoot(
                         R.id.notificationIcons
                     )
 
-                var statusIconContainerRef: StatusIconContainer? = null
-                var overlapDotParentRef: ViewGroup? = null
-                var statusIconsCleanup: (() -> Unit)? = null
-
                 // If the flag is enabled, create and add a compose section to the end
                 // of the system_icons container
                 if (SystemStatusIconsInCompose.isEnabled) {
@@ -350,41 +359,6 @@ fun StatusBarRoot(
                 } else {
                     val statusIconContainer =
                         phoneStatusBarView.requireViewById<StatusIconContainer>(R.id.statusIcons)
-                    statusIconContainerRef = statusIconContainer
-                    val dotParent =
-                        phoneStatusBarView.requireViewById<ViewGroup>(R.id.status_bar_end_side_content)
-                    overlapDotParentRef = dotParent
-
-                    val statusIconsGlobalLayoutListener =
-                        ViewTreeObserver.OnGlobalLayoutListener {
-                            applyOverlapState(statusIconContainer, dotParent, lastIslandBounds)
-                        }
-                    var statusIconsCleanedUp = false
-                    val cleanupStatusIcons: () -> Unit = {
-                        if (!statusIconsCleanedUp) {
-                            statusIconsCleanedUp = true
-                            val vto = statusIconContainer.viewTreeObserver
-                            if (vto.isAlive) {
-                                vto.removeOnGlobalLayoutListener(statusIconsGlobalLayoutListener)
-                            }
-                            pendingOverlapCheck?.let { statusIconContainer.removeCallbacks(it) }
-                            pendingOverlapCheck = null
-                            clearOverlapState(statusIconContainer, dotParent)
-                        }
-                    }
-                    statusIconsCleanup = cleanupStatusIcons
-                    statusIconContainer.viewTreeObserver.addOnGlobalLayoutListener(
-                        statusIconsGlobalLayoutListener
-                    )
-                    statusIconContainer.addOnAttachStateChangeListener(
-                        object : View.OnAttachStateChangeListener {
-                            override fun onViewAttachedToWindow(v: View) {}
-
-                            override fun onViewDetachedFromWindow(v: View) {
-                                cleanupStatusIcons()
-                            }
-                        }
-                    )
 
                     val darkIconManager =
                         darkIconManagerFactory.create(
@@ -422,248 +396,7 @@ fun StatusBarRoot(
                     )
                 }
 
-                // Add a composable container for `QuickActionChip`s (Music Ticker, etc.)
-                val centeredArea =
-                    phoneStatusBarView.requireViewById<AlphaOptimizedLinearLayout>(
-                        R.id.centered_area
-                    )
-
-                var islandExpanded = false
-                var lastIslandBoundsReported = Rect()
-                var islandExpandedHandler: (Boolean) -> Unit = {}
-
-                fun publishIslandBounds() {
-                    val effective = if (islandExpanded) Rect() else lastIslandBoundsReported
-                    islandBoundsState.value = effective
-                    collapseOverlappingStatusIcons(
-                        statusIconContainerRef,
-                        overlapDotParentRef,
-                        effective,
-                    )
-                }
-
-                val composeView =
-                    ComposeView(context).apply {
-                        tag = StatusBarScrollToTopGestureHandler.DYNAMIC_ISLAND_VIEW_TAG
-                        layoutParams =
-                            LinearLayout.LayoutParams(
-                                LinearLayout.LayoutParams.WRAP_CONTENT,
-                                LinearLayout.LayoutParams.WRAP_CONTENT,
-                            ).apply { gravity = Gravity.CENTER }
-
-                        visibility = View.GONE
-
-                        setViewCompositionStrategy(
-                            if (SceneContainerFlag.isEnabled) {
-                                ViewCompositionStrategy.Default
-                            } else {
-                                ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed
-                            }
-                        )
-
-                        setContent {
-                            StatusBarDynamicIslandContainer(
-                                chips = statusBarViewModel.popupChips.filterIsInstance<QuickActionChipModel.PopupChip>(),
-                                onMediaControlPopupVisibilityChanged = {},
-                                onIslandActiveChanged = { active ->
-                                    this@apply.visibility =
-                                        if (active) View.VISIBLE else View.GONE
-                                },
-                                onIslandExpandedChanged = { expanded ->
-                                    islandExpanded = expanded
-                                    publishIslandBounds()
-                                    islandExpandedHandler(expanded)
-                                },
-                                onIslandBoundsChanged = { bounds ->
-                                    lastIslandBoundsReported = bounds
-                                    publishIslandBounds()
-                                },
-                            )
-                        }
-                    }
-                centeredArea.addView(composeView)
-
-                val startSideHost =
-                    phoneStatusBarView.requireViewById<LinearLayout>(
-                        R.id.status_bar_start_side_except_heads_up
-                    )
-                val islandDensity = context.resources.displayMetrics.density
-
-                var islandCorrections = 0
-
-                var islandReleaseFraction = 0f
-                var islandReleaseAnimator: ValueAnimator? = null
-
-                fun applyIslandRelease() {
-                    val lp = composeView.layoutParams as? LinearLayout.LayoutParams ?: return
-                    val reserved =
-                        if (composeView.parent === startSideHost) {
-                            (lp.leftMargin + composeView.width).coerceAtLeast(0)
-                        } else {
-                            0
-                        }
-                    val newRightMargin = -(islandReleaseFraction * reserved).roundToInt()
-                    if (lp.rightMargin != newRightMargin) {
-                        lp.rightMargin = newRightMargin
-                        composeView.layoutParams = lp
-                    }
-                }
-
-                fun animateIslandRelease(expanded: Boolean) {
-                    islandReleaseAnimator?.cancel()
-                    islandReleaseAnimator = null
-                    islandReleaseAnimatorRef = null
-                    val targetFraction = if (expanded) 1f else 0f
-                    if (!ValueAnimator.areAnimatorsEnabled()) {
-                        islandReleaseFraction = targetFraction
-                        applyIslandRelease()
-                        return
-                    }
-                    val animator =
-                        ValueAnimator.ofFloat(islandReleaseFraction, targetFraction)
-                            .apply {
-                                duration = 350L
-                                interpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
-                                addUpdateListener {
-                                    islandReleaseFraction = it.animatedValue as Float
-                                    applyIslandRelease()
-                                }
-                                start()
-                            }
-                    islandReleaseAnimator = animator
-                    islandReleaseAnimatorRef = animator
-                }
-                islandExpandedHandler = { expanded -> animateIslandRelease(expanded) }
-
-                fun placeIsland() {
-                    val windowWidth = phoneStatusBarView.rootView.width
-                    if (windowWidth <= 0) return
-                    val displayCutout =
-                        phoneStatusBarView.rootWindowInsets?.displayCutout
-                            ?: phoneStatusBarView.display?.cutout
-                    val cutout = displayCutout?.dynamicIslandHoleRect()
-                    val anchor =
-                        resolveDynamicIslandAnchor(
-                            cutout?.exactCenterX(),
-                            windowWidth,
-                            phoneStatusBarView.layoutDirection == View.LAYOUT_DIRECTION_RTL,
-                        )
-                    val startAnchored = cutout != null && anchor == DynamicIslandAnchor.START
-                    val host: ViewGroup = if (startAnchored) startSideHost else centeredArea
-                    if (composeView.parent !== host) {
-                        (composeView.parent as? ViewGroup)?.removeView(composeView)
-                        host.addView(
-                            composeView,
-                            0,
-                            LinearLayout.LayoutParams(
-                                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                                )
-                                .apply {
-                                    gravity =
-                                        if (startAnchored) Gravity.CENTER_VERTICAL
-                                        else Gravity.CENTER
-                                },
-                        )
-                        if (startAnchored) {
-                            allowChildrenOutsideBounds(startSideHost, phoneStatusBarView)
-                        }
-                    }
-                    if (startAnchored && cutout != null) {
-                        val desiredLeft = dynamicIslandStartEdgePx(cutout, islandDensity)
-                        val lp = composeView.layoutParams as LinearLayout.LayoutParams
-                        val newMargin: Int
-                        if (
-                            composeView.visibility == View.VISIBLE &&
-                                composeView.isLaidOut &&
-                                composeView.width > 0
-                        ) {
-                            val islandLocation = IntArray(2)
-                            composeView.getLocationInWindow(islandLocation)
-                            val delta = desiredLeft - islandLocation[0]
-                            newMargin =
-                                if (kotlin.math.abs(delta) <= 1 || islandCorrections >= 4) {
-                                    if (kotlin.math.abs(delta) <= 1) islandCorrections = 0
-                                    lp.leftMargin
-                                } else {
-                                    islandCorrections++
-                                    (lp.leftMargin + delta).coerceIn(-windowWidth, windowWidth)
-                                }
-                            if (android.util.Log.isLoggable("DynamicIslandDebug", android.util.Log.DEBUG)) {
-                                android.util.Log.d(
-                                    "DynamicIslandDebug",
-                                    "island left=${islandLocation[0]} desired=$desiredLeft " +
-                                        "hole=$cutout rect=${displayCutout?.boundingRectTop} margin=${lp.leftMargin}->$newMargin " +
-                                        "corrections=$islandCorrections",
-                                )
-                            }
-                        } else {
-                            val hostLocation = IntArray(2)
-                            startSideHost.getLocationInWindow(hostLocation)
-                            newMargin = desiredLeft - hostLocation[0] - startSideHost.paddingLeft
-                            islandCorrections = 0
-                        }
-                        if (lp.leftMargin != newMargin) {
-                            lp.leftMargin = newMargin
-                            composeView.layoutParams = lp
-                        }
-                    }
-                    applyIslandRelease()
-                }
-
-                var placePending = false
-                val schedulePlaceIsland = {
-                    if (!placePending) {
-                        placePending = true
-                        phoneStatusBarView.post {
-                            placePending = false
-                            placeIsland()
-                        }
-                    }
-                }
-                phoneStatusBarView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-                    schedulePlaceIsland()
-                }
-                schedulePlaceIsland()
-
-                val islandVisibilityResetListener =
-                    ViewTreeObserver.OnGlobalLayoutListener {
-                        if (!composeView.isShown) {
-                            islandBoundsState.value = Rect()
-                            collapseOverlappingStatusIcons(
-                                statusIconContainerRef,
-                                overlapDotParentRef,
-                                Rect(),
-                            )
-                        }
-                    }
-                centeredArea.viewTreeObserver.addOnGlobalLayoutListener(
-                    islandVisibilityResetListener
-                )
-                var islandListenersCleanedUp = false
-                val cleanupAllListeners: () -> Unit = {
-                    statusIconsCleanup?.invoke()
-                    islandReleaseAnimator?.cancel()
-                    islandReleaseAnimator = null
-                    islandReleaseAnimatorRef = null
-                    if (!islandListenersCleanedUp) {
-                        islandListenersCleanedUp = true
-                        val vto = centeredArea.viewTreeObserver
-                        if (vto.isAlive) {
-                            vto.removeOnGlobalLayoutListener(islandVisibilityResetListener)
-                        }
-                    }
-                }
-                statusBarReleaseCleanup = cleanupAllListeners
-                centeredArea.addOnAttachStateChangeListener(
-                    object : View.OnAttachStateChangeListener {
-                        override fun onViewAttachedToWindow(v: View) {}
-
-                        override fun onViewDetachedFromWindow(v: View) {
-                            cleanupAllListeners()
-                        }
-                    }
-                )
+                // Legacy quickactions StatusBarDynamicIslandContainer retired (superseded by axdynamicbar).
 
                 // This binder handles everything else
                 statusBarViewBinder.bind(
@@ -726,10 +459,11 @@ fun StatusBarRoot(
                         Modifier.drawWithHeadlineScrim(headlineViewModel!!)
                     },
             onRelease = {
-                statusBarReleaseCleanup?.invoke()
-                statusBarReleaseCleanup = null
-                islandReleaseAnimatorRef?.cancel()
-                islandReleaseAnimatorRef = null
+                val barView = phoneStatusBarViewRef
+                overlapController.dispose(
+                    barView?.findViewById(R.id.statusIcons),
+                    barView?.findViewById(R.id.status_bar_end_side_content),
+                )
                 phoneStatusBarViewRef = null
                 statusBarScrollToTopGestureHandler?.cancelCurrentGesture()
                 statusBarScrollToTopGestureHandler?.updateAxDynamicBarChipBounds(null)
@@ -903,13 +637,8 @@ private fun addStartSideComposable(
                     }
                 }
                 val chipsVisibilityModel = statusBarViewModel.ongoingActivityChips
-                val shouldHideLegacyScreenRecordChip =
-                    statusBarViewModel.popupChips.any {
-                        it.chipId == QuickActionChipId.ScreenRecord
-                    }
                 val hasVisibleOngoingChips =
                     chipsVisibilityModel.areChipsAllowed &&
-                        !shouldHideLegacyScreenRecordChip &&
                         chipsVisibilityModel.chips.active.any { !it.isHidden }
                 val currentHasVisibleOngoingChips by rememberUpdatedState(hasVisibleOngoingChips)
                 LaunchedEffect(hasVisibleOngoingChips) {
@@ -922,7 +651,7 @@ private fun addStartSideComposable(
                         statusBarScrollToTopGestureHandler?.updateOngoingActivityChipsBounds(null)
                     }
                 }
-                if (chipsVisibilityModel.areChipsAllowed && !shouldHideLegacyScreenRecordChip) {
+                if (chipsVisibilityModel.areChipsAllowed) {
                     var chipRect by remember { mutableStateOf<Rect?>(null) }
                     val overlapsIsland by remember {
                         derivedStateOf {
@@ -1260,92 +989,6 @@ private fun dispatchAndConsume(event: PointerEvent, legacyView: View) {
     event.changes.forEach { it.consume() }
 }
 
-private var overlapDotView: View? = null
-private var pendingOverlapCheck: Runnable? = null
-private var lastIslandBounds = Rect()
-private val hiddenByOverlap = mutableSetOf<View>()
-
-private fun collapseOverlappingStatusIcons(
-    statusIconContainer: StatusIconContainer?,
-    dotParent: ViewGroup?,
-    islandBounds: Rect,
-) {
-    if (statusIconContainer == null || dotParent == null) return
-    lastIslandBounds = islandBounds
-    pendingOverlapCheck?.let { statusIconContainer.removeCallbacks(it) }
-    val runnable = Runnable {
-        applyOverlapState(statusIconContainer, dotParent, islandBounds)
-    }
-    pendingOverlapCheck = runnable
-    statusIconContainer.postDelayed(runnable, 300L)
-}
-
-private fun applyOverlapState(
-    statusIconContainer: StatusIconContainer,
-    dotParent: ViewGroup,
-    islandBounds: Rect,
-) {
-    val childRect = Rect()
-    val loc = IntArray(2)
-    var anyOverlap = false
-    val hasIsland = !islandBounds.isEmpty
-
-    for (i in 0 until statusIconContainer.childCount) {
-        val child = statusIconContainer.getChildAt(i)
-        if (child.width == 0) continue
-        child.getLocationInWindow(loc)
-        childRect.set(loc[0], loc[1], loc[0] + child.width, loc[1] + child.height)
-        val overlaps = hasIsland && Rect.intersects(childRect, islandBounds)
-
-        if (overlaps) {
-            if (child.visibility == View.VISIBLE) {
-                hiddenByOverlap.add(child)
-                hideIconWithBlur(child)
-            }
-            anyOverlap = true
-        } else {
-            if (hiddenByOverlap.remove(child)) {
-                showIconWithBlur(child)
-            }
-        }
-    }
-
-    val dot =
-        overlapDotView
-            ?: TextView(dotParent.context)
-                .apply {
-                    text = "•"
-                    textSize = 10f
-                    setTextColor(android.graphics.Color.WHITE)
-                    gravity = Gravity.CENTER
-                    dotParent.addView(this, 0)
-                }
-                .also { overlapDotView = it }
-    val dotVisibility = if (anyOverlap) View.VISIBLE else View.GONE
-    if (dot.visibility != dotVisibility) {
-        dot.visibility = dotVisibility
-    }
-}
-
-private fun clearOverlapState(
-    statusIconContainer: StatusIconContainer,
-    dotParent: ViewGroup,
-) {
-    for (child in hiddenByOverlap) {
-        iconBlurAnims.remove(child)?.let { anim ->
-            anim.animator.cancel()
-            child.alpha = anim.originalAlpha
-        }
-        child.setRenderEffect(null)
-        child.visibility = View.VISIBLE
-    }
-    hiddenByOverlap.clear()
-    overlapDotView?.let { dot ->
-        dotParent.removeView(dot)
-        overlapDotView = null
-    }
-}
-
 private const val ICON_BLUR_DURATION_MS = 240L
 private const val ICON_BLUR_MAX_RADIUS_DP = 6f
 
@@ -1357,79 +1000,222 @@ private class IconBlurAnim(
     var progress = 0f
 }
 
-private val iconBlurAnims = mutableMapOf<View, IconBlurAnim>()
-
-private fun applyIconBlur(view: View, progress: Float, originalAlpha: Float) {
-    val radius = ICON_BLUR_MAX_RADIUS_DP * view.resources.displayMetrics.density * progress
-    view.setRenderEffect(
-        if (radius < 0.5f) null
-        else RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP)
-    )
-    view.alpha = originalAlpha * (1f - progress)
-}
-
-private fun hideIconWithBlur(view: View) {
-    val existing = iconBlurAnims[view]
-    if (existing != null && existing.hiding) return
-    val originalAlpha = existing?.originalAlpha ?: view.alpha
-    val from = existing?.progress ?: 0f
-    existing?.animator?.cancel()
-    runIconBlur(view, hiding = true, from = from, to = 1f, originalAlpha = originalAlpha)
-}
-
-private fun showIconWithBlur(view: View) {
-    val existing = iconBlurAnims[view]
-    if (existing != null && !existing.hiding) return
-    val originalAlpha = existing?.originalAlpha ?: view.alpha
-    val from = existing?.progress ?: 1f
-    existing?.animator?.cancel()
-    view.visibility = View.VISIBLE
-    runIconBlur(view, hiding = false, from = from, to = 0f, originalAlpha = originalAlpha)
-}
-
-private fun runIconBlur(
-    view: View,
-    hiding: Boolean,
-    from: Float,
-    to: Float,
-    originalAlpha: Float,
+/**
+ * Per-[StatusBarRoot] overlap controller so multi-display and foldable instances (e.g. cover/inner
+ * displays) never share mutable views, animators, or layout state.
+ */
+private class StatusBarOverlapController(
+    private val darkIconDispatcher: DarkIconDispatcher,
 ) {
-    val animator = ValueAnimator.ofFloat(from, to)
-    val anim = IconBlurAnim(animator, hiding, originalAlpha).also { it.progress = from }
-    iconBlurAnims[view] = anim
-    animator.duration = ICON_BLUR_DURATION_MS
-    animator.interpolator = PathInterpolator(0.4f, 0f, 0.2f, 1f)
-    animator.addUpdateListener {
-        anim.progress = it.animatedValue as Float
-        applyIconBlur(view, anim.progress, originalAlpha)
-    }
-    animator.addListener(
-        object : AnimatorListenerAdapter() {
-            private var canceled = false
+    private var overlapDotView: TextView? = null
+    private var pendingOverlapCheck: Runnable? = null
+    private var lastIslandBounds = Rect()
+    private val hiddenByOverlap = mutableSetOf<View>()
+    private val iconBlurAnims = mutableMapOf<View, IconBlurAnim>()
+    private var darkReceiverRegistered = false
+    private var lastAreas: ArrayList<Rect> = ArrayList()
+    private var lastTint: Int = DarkIconDispatcher.DEFAULT_ICON_TINT
 
-            override fun onAnimationCancel(animation: Animator) {
-                canceled = true
-            }
-
-            override fun onAnimationEnd(animation: Animator) {
-                if (canceled) return
-                iconBlurAnims.remove(view)
-                view.setRenderEffect(null)
-                view.alpha = originalAlpha
-                if (hiding) view.visibility = View.INVISIBLE
+    private val darkReceiver =
+        object : DarkIconDispatcher.DarkReceiver {
+            override fun onDarkChanged(areas: ArrayList<Rect>?, darkIntensity: Float, tint: Int) {
+                lastAreas = areas?.let { ArrayList(it) } ?: ArrayList()
+                lastTint = tint
+                applyDotTint()
             }
         }
-    )
-    applyIconBlur(view, from, originalAlpha)
-    animator.start()
-}
 
-private fun allowChildrenOutsideBounds(from: ViewGroup, until: ViewGroup) {
-    var view: ViewGroup? = from
-    while (view != null) {
-        view.clipChildren = false
-        view.clipToPadding = false
-        if (view === until) break
-        view = view.parent as? ViewGroup
+    private fun applyDotTint() {
+        val dot = overlapDotView ?: return
+        dot.setTextColor(DarkIconDispatcher.getTint(lastAreas, dot, lastTint))
+    }
+
+    private fun ensureDarkReceiverRegistered() {
+        if (!darkReceiverRegistered) {
+            darkReceiverRegistered = true
+            darkIconDispatcher.addDarkReceiver(darkReceiver)
+        }
+    }
+
+    private fun unregisterDarkReceiver() {
+        if (darkReceiverRegistered) {
+            darkReceiverRegistered = false
+            darkIconDispatcher.removeDarkReceiver(darkReceiver)
+        }
+    }
+
+    fun collapseOverlappingStatusIcons(
+        statusIconContainer: StatusIconContainer?,
+        dotParent: ViewGroup?,
+        islandBounds: Rect,
+    ) {
+        if (statusIconContainer == null || dotParent == null) return
+        lastIslandBounds = Rect(islandBounds)
+        pendingOverlapCheck?.let { statusIconContainer.removeCallbacks(it) }
+        val runnable = Runnable {
+            pendingOverlapCheck = null
+            applyOverlapState(statusIconContainer, dotParent, lastIslandBounds)
+        }
+        pendingOverlapCheck = runnable
+        statusIconContainer.postDelayed(runnable, 300L)
+    }
+
+    fun reapplyIfNeeded(statusIconContainer: StatusIconContainer, dotParent: ViewGroup) {
+        if (lastIslandBounds.isEmpty && hiddenByOverlap.isEmpty() && overlapDotView == null) return
+        applyOverlapState(statusIconContainer, dotParent, lastIslandBounds)
+    }
+
+    fun applyOverlapState(
+        statusIconContainer: StatusIconContainer,
+        dotParent: ViewGroup,
+        islandBounds: Rect,
+    ) {
+        val childRect = Rect()
+        val loc = IntArray(2)
+        var anyOverlap = false
+        val hasIsland = !islandBounds.isEmpty
+
+        for (i in 0 until statusIconContainer.childCount) {
+            val child = statusIconContainer.getChildAt(i)
+            if (child.width == 0) continue
+            child.getLocationInWindow(loc)
+            childRect.set(loc[0], loc[1], loc[0] + child.width, loc[1] + child.height)
+            val overlaps = hasIsland && Rect.intersects(childRect, islandBounds)
+
+            if (overlaps) {
+                if (child.visibility == View.VISIBLE) {
+                    hiddenByOverlap.add(child)
+                    hideIconWithBlur(child)
+                }
+                anyOverlap = true
+            } else {
+                if (hiddenByOverlap.remove(child)) {
+                    showIconWithBlur(child)
+                }
+            }
+        }
+
+        if (!anyOverlap && overlapDotView == null) return
+
+        ensureDarkReceiverRegistered()
+        val dot =
+            overlapDotView
+                ?: TextView(dotParent.context)
+                    .apply {
+                        text = "•"
+                        textSize = 10f
+                        setTextColor(DarkIconDispatcher.getTint(lastAreas, this, lastTint))
+                        gravity = Gravity.CENTER
+                        dotParent.addView(this, 0)
+                    }
+                    .also {
+                        overlapDotView = it
+                        darkIconDispatcher.applyDark(darkReceiver)
+                    }
+        val dotVisibility = if (anyOverlap) View.VISIBLE else View.GONE
+        if (dot.visibility != dotVisibility) {
+            dot.visibility = dotVisibility
+        }
+        if (anyOverlap) {
+            applyDotTint()
+        }
+    }
+
+    fun dispose(statusIconContainer: StatusIconContainer?, dotParent: ViewGroup?) {
+        pendingOverlapCheck?.let { statusIconContainer?.removeCallbacks(it) }
+        pendingOverlapCheck = null
+        lastIslandBounds.setEmpty()
+        unregisterDarkReceiver()
+        for (child in hiddenByOverlap) {
+            iconBlurAnims.remove(child)?.let { anim ->
+                anim.animator.cancel()
+                child.alpha = anim.originalAlpha
+            }
+            child.setRenderEffect(null)
+            child.visibility = View.VISIBLE
+        }
+        hiddenByOverlap.clear()
+        for ((view, anim) in iconBlurAnims.entries.toList()) {
+            anim.animator.cancel()
+            view.setRenderEffect(null)
+            view.alpha = anim.originalAlpha
+        }
+        iconBlurAnims.clear()
+        overlapDotView?.let { dot ->
+            (dot.parent as? ViewGroup ?: dotParent)?.removeView(dot)
+            overlapDotView = null
+        }
+    }
+
+    private fun applyIconBlur(view: View, progress: Float, originalAlpha: Float) {
+        val radius = ICON_BLUR_MAX_RADIUS_DP * view.resources.displayMetrics.density * progress
+        view.setRenderEffect(
+            if (radius < 0.5f) null
+            else RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP)
+        )
+        view.alpha = originalAlpha * (1f - progress)
+    }
+
+    private fun hideIconWithBlur(view: View) {
+        val existing = iconBlurAnims[view]
+        if (existing != null && existing.hiding) return
+        val originalAlpha = existing?.originalAlpha ?: view.alpha
+        val from = existing?.progress ?: 0f
+        existing?.animator?.cancel()
+        runIconBlur(view, hiding = true, from = from, to = 1f, originalAlpha = originalAlpha)
+    }
+
+    private fun showIconWithBlur(view: View) {
+        val existing = iconBlurAnims[view]
+        if (existing != null && !existing.hiding) return
+        val originalAlpha = existing?.originalAlpha ?: view.alpha
+        val from = existing?.progress ?: 1f
+        existing?.animator?.cancel()
+        view.visibility = View.VISIBLE
+        runIconBlur(view, hiding = false, from = from, to = 0f, originalAlpha = originalAlpha)
+    }
+
+    private fun runIconBlur(
+        view: View,
+        hiding: Boolean,
+        from: Float,
+        to: Float,
+        originalAlpha: Float,
+    ) {
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            iconBlurAnims.remove(view)?.animator?.cancel()
+            view.setRenderEffect(null)
+            view.alpha = originalAlpha
+            view.visibility = if (hiding) View.INVISIBLE else View.VISIBLE
+            return
+        }
+        val animator = ValueAnimator.ofFloat(from, to)
+        val anim = IconBlurAnim(animator, hiding, originalAlpha).also { it.progress = from }
+        iconBlurAnims[view] = anim
+        animator.duration = ICON_BLUR_DURATION_MS
+        animator.interpolator = PathInterpolator(0.4f, 0f, 0.2f, 1f)
+        animator.addUpdateListener {
+            anim.progress = it.animatedValue as Float
+            applyIconBlur(view, anim.progress, originalAlpha)
+        }
+        animator.addListener(
+            object : AnimatorListenerAdapter() {
+                private var canceled = false
+
+                override fun onAnimationCancel(animation: Animator) {
+                    canceled = true
+                }
+
+                override fun onAnimationEnd(animation: Animator) {
+                    if (canceled) return
+                    iconBlurAnims.remove(view)
+                    view.setRenderEffect(null)
+                    view.alpha = originalAlpha
+                    if (hiding) view.visibility = View.INVISIBLE
+                }
+            }
+        )
+        applyIconBlur(view, from, originalAlpha)
+        animator.start()
     }
 }

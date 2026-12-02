@@ -31,7 +31,8 @@ import javax.inject.Inject
 
 @SysUISingleton
 class PulseViewController @Inject constructor(
-    private val context: Context
+    private val context: Context,
+    private val settingsRepository: PulseSettingsRepository,
 ) : PulseAudioDataProcessor.DataListener,
     MediaSessionManager.MediaDataListener,
     ScrimUtils.ScrimEventListener {
@@ -45,9 +46,6 @@ class PulseViewController @Inject constructor(
     private var isDozing = false
     private var isPulsing = false
     private var isScreenOff = false
-
-    private val settingsRepository: PulseSettingsRepository =
-        PulseSettingsRepository(context)
 
     private val view: PulseView =
         PulseView(context)
@@ -86,12 +84,13 @@ class PulseViewController @Inject constructor(
     private val PULSE_HIDE_DELAY_MS = 100L
     private val PULSE_FADE_IN_DURATION_MS = 200L
     private val PULSE_FADE_OUT_DURATION_MS = 150L
+    private val settingsListener: () -> Unit = { onSettingsChanged() }
 
     init {
         INSTANCE = this
 
         view.initialize(settingsRepository)
-        settingsRepository.setOnSettingsChangedListener { onSettingsChanged() }
+        settingsRepository.setOnSettingsChangedListener(settingsListener)
         settingsRepository.startObserving()
         onSettingsChanged()
     }
@@ -170,7 +169,7 @@ class PulseViewController @Inject constructor(
             if (show) {
                 audioProcessor.startCapture()
                 view.setVisibility(true, animate = true, durationMs = PULSE_FADE_IN_DURATION_MS)
-            } else if (pulseEnabled && hapticsMode > 1 && isMediaPlaying && bassHaptics.isAllowed()) {
+            } else if (pulseEnabled && hapticsMode > 1 && isMediaPlaying && !isScreenOff && !isDozing && bassHaptics.isAllowed()) {
                 audioProcessor.startCapture()
                 view.setVisibility(false, animate = true, durationMs = PULSE_FADE_OUT_DURATION_MS)
             } else {
@@ -211,6 +210,7 @@ class PulseViewController @Inject constructor(
     override fun onDozingChanged(dozing: Boolean) {
         isDozing = dozing
         updateViewElevation()
+        if (dozing && !pulseRunning) updatePulseDisplay(false)
         updateState()
     }
 
@@ -267,8 +267,9 @@ class PulseViewController @Inject constructor(
     override fun onScreenTurnedOff() {
         showDelayJob?.cancel()
         hideDelayJob?.cancel()
-        pulseRunning = false
         isScreenOff = true
+        pulseRunning = false
+        updatePulseDisplay(false)
         updateState()
     }
 
@@ -287,6 +288,7 @@ class PulseViewController @Inject constructor(
         showDelayJob?.cancel()
         hideDelayJob?.cancel()
         pulseRunning = false
+        settingsRepository.removeOnSettingsChangedListener(settingsListener)
         settingsRepository.stopObserving()
         if (listenersRegistered) {
             ScrimUtils.get().removeListener(this)

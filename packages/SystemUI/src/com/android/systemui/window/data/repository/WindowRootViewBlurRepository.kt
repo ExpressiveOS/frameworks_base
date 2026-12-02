@@ -17,7 +17,10 @@
 package com.android.systemui.window.data.repository
 
 import android.app.ActivityManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.database.ContentObserver
 import android.os.SystemProperties
 import android.os.UserHandle
@@ -37,6 +40,7 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 
 typealias BlurAppliedListener = Consumer<Int>
@@ -106,7 +110,7 @@ constructor(
             } // stateIn because this is backed by a binder call.
             .stateIn(scope, SharingStarted.Eagerly, false)
 
-    override val isTranslucentSupported: StateFlow<Boolean> =
+    private val isTranslucentSettingEnabled =
         conflatedCallbackFlow {
             val sendUpdate = {
                 trySendWithFailureLogging(
@@ -119,18 +123,32 @@ constructor(
                 object : ContentObserver(null) {
                     override fun onChange(selfChange: Boolean) = sendUpdate()
                 }
+            val userSwitchReceiver =
+                object : BroadcastReceiver() {
+                    override fun onReceive(context: Context, intent: Intent) = sendUpdate()
+                }
             val resolver = context.contentResolver
             resolver.registerContentObserver(
                 Settings.Secure.getUriFor(Settings.Secure.NOTIFICATION_ROW_TRANSPARENCY),
-                true,
+                false,
                 observer,
+                UserHandle.USER_ALL,
+            )
+            context.registerReceiver(
+                userSwitchReceiver,
+                IntentFilter(Intent.ACTION_USER_SWITCHED),
+                Context.RECEIVER_NOT_EXPORTED,
             )
             sendUpdate()
-            awaitClose { resolver.unregisterContentObserver(observer) }
+            awaitClose {
+                resolver.unregisterContentObserver(observer)
+                try {
+                    context.unregisterReceiver(userSwitchReceiver)
+                } catch (_: IllegalArgumentException) {}
+            }
         }
-        .stateIn(scope, SharingStarted.WhileSubscribed(), isTranslucentEnabled())
 
-    override val isLockscreenTranslucentSupported: StateFlow<Boolean> =
+    private val isLockscreenTranslucentSettingEnabled =
         conflatedCallbackFlow {
             val sendUpdate = {
                 trySendWithFailureLogging(
@@ -143,18 +161,46 @@ constructor(
                 object : ContentObserver(null) {
                     override fun onChange(selfChange: Boolean) = sendUpdate()
                 }
+            val userSwitchReceiver =
+                object : BroadcastReceiver() {
+                    override fun onReceive(context: Context, intent: Intent) = sendUpdate()
+                }
             val resolver = context.contentResolver
             resolver.registerContentObserver(
                 Settings.Secure.getUriFor(
                     Settings.Secure.NOTIFICATION_ROW_TRANSPARENCY_LOCKSCREEN,
                 ),
-                true,
+                false,
                 observer,
+                UserHandle.USER_ALL,
+            )
+            context.registerReceiver(
+                userSwitchReceiver,
+                IntentFilter(Intent.ACTION_USER_SWITCHED),
+                Context.RECEIVER_NOT_EXPORTED,
             )
             sendUpdate()
-            awaitClose { resolver.unregisterContentObserver(observer) }
+            awaitClose {
+                resolver.unregisterContentObserver(observer)
+                try {
+                    context.unregisterReceiver(userSwitchReceiver)
+                } catch (_: IllegalArgumentException) {}
+            }
         }
-        .stateIn(scope, SharingStarted.WhileSubscribed(), isLockscreenTranslucentEnabled())
+
+    override val isTranslucentSupported: StateFlow<Boolean> =
+        combine(isTranslucentSettingEnabled, isBlurSupported) { settingEnabled, blurSupported ->
+                settingEnabled && blurSupported
+            }
+            .stateIn(scope, SharingStarted.WhileSubscribed(), false)
+
+    override val isLockscreenTranslucentSupported: StateFlow<Boolean> =
+        combine(isLockscreenTranslucentSettingEnabled, isBlurSupported) {
+                settingEnabled,
+                blurSupported ->
+                settingEnabled && blurSupported
+            }
+            .stateIn(scope, SharingStarted.WhileSubscribed(), false)
 
     override var blurAppliedListener: BlurAppliedListener? = null
 

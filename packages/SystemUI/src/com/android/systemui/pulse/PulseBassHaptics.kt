@@ -38,15 +38,27 @@ internal class PulseBassHaptics(
     private var smoothedBass: Float = 0f
     private var primed: Boolean = false
     private var lastVibrateUptimeMs: Long = 0L
+    private var cachedAllowed: Boolean = true
+    private var lastAllowedCheckMs: Long = 0L
 
     fun isAllowed(): Boolean {
-        if (powerManager?.isPowerSaveMode == true) return false
-        return Settings.System.getIntForUser(
-            appContext.contentResolver,
-            Settings.System.HAPTIC_FEEDBACK_ENABLED,
-            1,
-            UserHandle.USER_CURRENT,
-        ) != 0
+        val now = SystemClock.uptimeMillis()
+        if (now - lastAllowedCheckMs < ALLOWED_CACHE_MS && lastAllowedCheckMs != 0L) {
+            return cachedAllowed
+        }
+        lastAllowedCheckMs = now
+        val allowed = if (powerManager?.isPowerSaveMode == true) {
+            false
+        } else {
+            Settings.System.getIntForUser(
+                appContext.contentResolver,
+                Settings.System.HAPTIC_FEEDBACK_ENABLED,
+                1,
+                UserHandle.USER_CURRENT,
+            ) != 0
+        }
+        cachedAllowed = allowed
+        return allowed
     }
 
     fun process(fft: ByteArray?) {
@@ -100,12 +112,14 @@ internal class PulseBassHaptics(
         smoothedBass = 0f
         primed = false
         lastVibrateUptimeMs = 0L
+        lastAllowedCheckMs = 0L
     }
 
     companion object {
         private const val BASS_BIN_COUNT = 8
         private const val MIN_FFT_BYTES = 18
         private const val COOLDOWN_MS = 220L
+        private const val ALLOWED_CACHE_MS = 1000L
         private const val SPIKE_RATIO = 1.42f
         private const val ABSOLUTE_FLOOR = 18.0f
         private const val SMOOTH_ALPHA = 0.88f

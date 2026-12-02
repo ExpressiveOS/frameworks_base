@@ -410,7 +410,7 @@ public class InternetDialogDelegateLegacy implements
         mLifecycleRegistry.setCurrentState(Lifecycle.State.DESTROYED);
         mMobileNetworkLayout.setOnClickListener(null);
         mMobileNetworkLayout.setOnLongClickListener(null);
-        mFivegToggle.setOnCheckedChangeListener(null);
+        mFivegToggle.setOnClickListener(null);
         mHotspotLayout.setOnClickListener(null);
         mHotspotToggle.setOnClickListener(null);
         mMobileDataToggle.setOnClickListener(null);

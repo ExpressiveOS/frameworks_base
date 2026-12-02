@@ -35,10 +35,10 @@ import com.android.systemui.statusbar.quickactions.shared.model.QuickActionChipM
 import com.android.systemui.statusbar.quickactions.ui.compose.ChipColors
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
-import kotlinx.coroutines.channels.ProducerScope
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 /** ViewModel backing the flashlight page inside the dynamic island. */
@@ -49,45 +49,42 @@ constructor(
     private val flashlightController: FlashlightController,
 ) : StatusBarPopupChipViewModel, HydratedActivatable() {
 
-    private var callbackScope: ProducerScope<FlashlightState>? = null
-
-    private val flashlightListener =
-        object : FlashlightController.FlashlightListener {
-            override fun onFlashlightChanged(enabled: Boolean) {
-                callbackScope?.trySend(readFlashlightState(enabled = enabled))
-            }
-
-            override fun onFlashlightError() {
-                callbackScope?.trySend(readFlashlightState())
-            }
-
-            override fun onFlashlightAvailabilityChanged(available: Boolean) {
-                callbackScope?.trySend(readFlashlightState())
-            }
-
-            override fun onFlashlightStrengthChanged(level: Int) {
-                callbackScope?.trySend(readFlashlightState())
-            }
-        }
-
     override val chip: QuickActionChipModel by
-        callbackFlow {
-                callbackScope = this
-                flashlightController.addCallback(flashlightListener)
-                trySend(readFlashlightState())
-                awaitClose {
-                    flashlightController.removeCallback(flashlightListener)
-                    callbackScope = null
+        DynamicIslandFeatureSettings.observeDynamicIslandFeatureEnabled(
+                context,
+                DynamicIslandFeatureSettings.FLASHLIGHT,
+            )
+            .flatMapLatest { enabled ->
+                if (!enabled) {
+                    flowOf(QuickActionChipModel.Hidden(QuickActionChipId.Flashlight))
+                } else {
+                    callbackFlow {
+                            val listener =
+                                object : FlashlightController.FlashlightListener {
+                                    override fun onFlashlightChanged(isOn: Boolean) {
+                                        trySend(readFlashlightState(enabled = isOn))
+                                    }
+
+                                    override fun onFlashlightError() {
+                                        trySend(readFlashlightState())
+                                    }
+
+                                    override fun onFlashlightAvailabilityChanged(available: Boolean) {
+                                        trySend(readFlashlightState())
+                                    }
+
+                                    override fun onFlashlightStrengthChanged(level: Int) {
+                                        trySend(readFlashlightState())
+                                    }
+                                }
+                            flashlightController.addCallback(listener)
+                            trySend(readFlashlightState())
+                            awaitClose {
+                                flashlightController.removeCallback(listener)
+                            }
+                        }
+                        .map(::toPopupChipModel)
                 }
-            }
-            .map(::toPopupChipModel)
-            .combine(
-                DynamicIslandFeatureSettings.observeDynamicIslandFeatureEnabled(
-                    context,
-                    DynamicIslandFeatureSettings.FLASHLIGHT,
-                )
-            ) { model, enabled ->
-                if (enabled) model else QuickActionChipModel.Hidden(QuickActionChipId.Flashlight)
             }
             .hydratedStateOf(
                 traceName = "chip",

@@ -2,7 +2,10 @@
 
 package com.android.systemui.axdynamicbar.ui.compose
 
+import android.animation.ValueAnimator
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -134,6 +137,7 @@ fun ExpandedIslandContent(
                         MagneticSwipeToDismiss(
                             onDismiss = { interactor.dismissEvent(event) },
                             modifier = Modifier.animateItem(),
+                            resetKey = event.id,
                         ) {
                             PrimaryCard { NotificationExpanded(event, interactor) }
                         }
@@ -145,6 +149,7 @@ fun ExpandedIslandContent(
                         MagneticSwipeToDismiss(
                             onDismiss = { group.forEach { interactor.dismissEvent(it) } },
                             modifier = Modifier.animateItem(),
+                            resetKey = "group_$pkg",
                         ) {
                             PrimaryCard {
                                 NotificationGroupCard(
@@ -163,6 +168,7 @@ fun ExpandedIslandContent(
                 MagneticSwipeToDismiss(
                     onDismiss = { interactor.dismissEvent(event) },
                     modifier = Modifier.animateItem(),
+                    resetKey = event.id,
                 ) {
                     if (event is IslandEvent.Media) {
                         MediaCard(event, interactor)
@@ -173,16 +179,21 @@ fun ExpandedIslandContent(
                             AnimatedContent(
                                 targetState = event,
                                 transitionSpec = {
-                                    ((fadeIn(motionScheme.defaultEffectsSpec()) +
-                                        scaleIn(
-                                            initialScale = 0.95f,
-                                            animationSpec = motionScheme.defaultSpatialSpec(),
-                                        )) togetherWith
-                                        (fadeOut(motionScheme.fastEffectsSpec()) +
-                                            scaleOut(
-                                                targetScale = 0.95f,
-                                                animationSpec = motionScheme.fastSpatialSpec(),
-                                            ))).using(sizeTransform = null)
+                                    if (ValueAnimator.areAnimatorsEnabled()) {
+                                        ((fadeIn(motionScheme.defaultEffectsSpec()) +
+                                            scaleIn(
+                                                initialScale = 0.95f,
+                                                animationSpec = motionScheme.defaultSpatialSpec(),
+                                            )) togetherWith
+                                            (fadeOut(motionScheme.fastEffectsSpec()) +
+                                                scaleOut(
+                                                    targetScale = 0.95f,
+                                                    animationSpec = motionScheme.fastSpatialSpec(),
+                                                ))).using(sizeTransform = null)
+                                    } else {
+                                        (EnterTransition.None togetherWith ExitTransition.None)
+                                            .using(sizeTransform = null)
+                                    }
                                 },
                                 contentKey = { it::class.simpleName + it.id },
                                 label = "expanded_card",
@@ -351,10 +362,13 @@ internal fun CallExpanded(event: IslandEvent.Call, interactor: IslandActions) {
 
 @Composable
 private fun CallElapsedTimer(startTimeMs: Long, color: Color) {
+    val animationsAllowed = LocalAxAnimationsAllowed.current
     var elapsedMs by remember(startTimeMs) {
         mutableLongStateOf((System.currentTimeMillis() - startTimeMs).coerceAtLeast(0L))
     }
-    LaunchedEffect(startTimeMs) {
+    LaunchedEffect(startTimeMs, animationsAllowed) {
+        elapsedMs = (System.currentTimeMillis() - startTimeMs).coerceAtLeast(0L)
+        if (!animationsAllowed) return@LaunchedEffect
         while (true) {
             delay(1000)
             elapsedMs = (System.currentTimeMillis() - startTimeMs).coerceAtLeast(0L)

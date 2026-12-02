@@ -1,5 +1,6 @@
 package com.android.systemui.axdynamicbar.ui.compose
 
+import android.animation.ValueAnimator
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
@@ -36,7 +37,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -60,6 +63,7 @@ import com.android.systemui.axdynamicbar.shared.AlphaGlass
 import com.android.systemui.axdynamicbar.shared.AlphaHint
 import com.android.systemui.axdynamicbar.shared.AlphaTrack
 import com.android.systemui.axdynamicbar.shared.ChipHighlightWidth
+import com.android.systemui.axdynamicbar.shared.LocalAxAnimationsAllowed
 import com.android.systemui.axdynamicbar.shared.islandBlur
 import com.android.systemui.axdynamicbar.shared.PillPrimary
 import com.android.systemui.axdynamicbar.shared.RadiusXl
@@ -90,7 +94,10 @@ fun AxDynamicBarNowBar(
 ) {
     val touchSlop = LocalViewConfiguration.current.touchSlop
     val motionScheme = MaterialTheme.motionScheme
+    val vmAnimationsAllowed by viewModel.animationsAllowed.collectAsStateWithLifecycle()
+    val allowContinuousAnimations = vmAnimationsAllowed && ValueAnimator.areAnimatorsEnabled()
 
+    CompositionLocalProvider(LocalAxAnimationsAllowed provides allowContinuousAnimations) {
     AnimatedVisibility(
         visible = state != null,
         enter = slideInVertically(motionScheme.defaultSpatialSpec()) { -it } + fadeIn(motionScheme.defaultEffectsSpec()),
@@ -235,6 +242,7 @@ fun AxDynamicBarNowBar(
             }
         }
     }
+    }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -261,13 +269,14 @@ private fun AlertPillContent(event: IslandEvent, contentColor: Color) {
                 )
                 Spacer(Modifier.width(SpaceSm))
             }
+            val marqueeAllowed = LocalAxAnimationsAllowed.current
             Text(
                 text = n.appName ?: "",
                 style = PillPrimary,
                 color = contentColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.basicMarquee(iterations = 1),
+                modifier = if (marqueeAllowed) Modifier.basicMarquee(iterations = 1) else Modifier,
             )
         }
     }

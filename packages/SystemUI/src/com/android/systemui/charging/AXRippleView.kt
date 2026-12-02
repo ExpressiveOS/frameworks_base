@@ -26,18 +26,18 @@ import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.RectF
 import android.util.AttributeSet
-import android.util.Log
 import android.util.MathUtils
 import android.view.Display
 import android.view.View
-import android.view.WindowManager
 import android.view.animation.PathInterpolator
 import com.android.app.animation.Interpolators
 import com.android.systemui.res.R
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReferenceArray
 
 class AXRippleView @JvmOverloads constructor(
     context: Context,
@@ -70,17 +70,20 @@ class AXRippleView @JvmOverloads constructor(
 
     private var currentAlpha = 0f
     private var currentIndex = 0
-    private var images: MutableList<Bitmap?> = ArrayList()
+    private var images: AtomicReferenceArray<Bitmap?> = AtomicReferenceArray(0)
     private var glare: Bitmap? = null
     private var activeFrameResIds: IntArray = IntArray(0)
     private var executorService: ExecutorService? = null
-    private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private var activeAnimatorSet: AnimatorSet? = null
+    private val drawRect = RectF()
+    private val glarePaint = Paint()
 
     override fun onConfigurationChanged(newConfig: Configuration?) {
         super.onConfigurationChanged(newConfig)
     }
 
     fun preloadRes() {
+        releaseRes()
         val ta = resources.obtainTypedArray(R.array.config_chargingAnimFrames)
         val frameCount = ta.length()
         activeFrameResIds = IntArray(frameCount) { ta.getResourceId(it, 0) }
@@ -88,9 +91,7 @@ class AXRippleView @JvmOverloads constructor(
 
         animator.setIntValues(0, (frameCount - 1).coerceAtLeast(0))
 
-        images = ArrayList<Bitmap?>(frameCount).apply {
-            repeat(frameCount) { add(null) }
-        }
+        images = AtomicReferenceArray(frameCount)
         startLoadExecutor()
 
         val glareTa = resources.obtainTypedArray(R.array.config_chargingAnimGlare)
@@ -100,15 +101,24 @@ class AXRippleView @JvmOverloads constructor(
     }
 
     private fun releaseRes() {
-        images.forEachIndexed { index, bitmap ->
-            bitmap?.recycle()
-            images[index] = null
-        }
-        images.clear()
-        glare?.recycle()
-        glare = null
-        executorService?.shutdown()
+        executorService?.shutdownNow()
         executorService = null
+        val len = images.length()
+        for (i in 0 until len) {
+            images.set(i, null)
+        }
+        images = AtomicReferenceArray(0)
+        glare = null
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        activeAnimatorSet?.cancel()
+        activeAnimatorSet = null
+        animator.cancel()
+        darkOverlayAnimator.cancel()
+        darkOverlayReverseAnimator.cancel()
+        releaseRes()
     }
 
     fun startRipple(onAnimationEnd: Runnable? = null) {
@@ -122,8 +132,9 @@ class AXRippleView @JvmOverloads constructor(
         val updateListener = ValueAnimator.AnimatorUpdateListener {
             currentIndex = it.animatedValue as Int
             invalidate()
-            if (currentIndex > 0) {
-                images.getOrNull(currentIndex - 1)?.recycle()
+            val prev = currentIndex - 2
+            if (prev >= 0 && prev < images.length()) {
+                images.set(prev, null)
             }
         }
         animator.addUpdateListener(updateListener)
@@ -165,7 +176,8 @@ class AXRippleView @JvmOverloads constructor(
         currentIndex = 0
         currentAlpha = 0f
 
-        AnimatorSet().apply {
+        activeAnimatorSet?.cancel()
+        activeAnimatorSet = AnimatorSet().apply {
             playSequentially(
                 darkOverlayAnimator,
                 AnimatorSet().apply { playTogether(animator, darkOverlayReverseAnimator) }
@@ -181,65 +193,68 @@ class AXRippleView @JvmOverloads constructor(
         val min = MathUtils.min(width, height).toFloat()
         val max = MathUtils.max(width, height).toFloat()
 
-        val display: Display? = windowManager.defaultDisplay
+        val activeDisplay: Display? = display ?: context.display
         if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
-            Log.d(TAG, "rotate ${display?.rotation}")
             canvas.rotate(-90f, min / 2, min / 2)
-            display?.rotation?.takeIf { it == 3 }?.let {
+            activeDisplay?.rotation?.takeIf { it == 3 }?.let {
                 canvas.scale(1f, -1f, height / 2f, width / 2f)
             }
         }
 
         canvas.drawARGB((currentAlpha * (255 * 0.2f)).toInt(), 0, 0, 0)
 
-        if (currentIndex < images.size) {
-            images.getOrNull(currentIndex)?.let { bitmap ->
-                if (!bitmap.isRecycled) {
+        if (currentIndex in 0 until images.length()) {
+            images.get(currentIndex)?.let { bitmap ->
+                if (!bitmap.isRecycled && bitmap.width > 0) {
                     val scale = min / bitmap.width
                     val destH = bitmap.height * scale
                     val destTop = (max - destH) / 2f
-                    canvas.drawBitmap(bitmap, null, RectF(0f, destTop, min, destTop + destH), null)
+                    drawRect.set(0f, destTop, min, destTop + destH)
+                    canvas.drawBitmap(bitmap, null, drawRect, null)
                 }
             }
         }
 
-        glare?.takeIf { !it.isRecycled }?.let {
-            val alpha = (currentAlpha * 255).toInt()
-            it.let { bmp ->
-                val paint = android.graphics.Paint().apply { this.alpha = alpha }
-                canvas.drawBitmap(
-                    bmp,
-                    (min - bmp.width) / 2,
-                    max - (bmp.height / 2),
-                    paint
-                )
-            }
+        glare?.takeIf { !it.isRecycled }?.let { bmp ->
+            glarePaint.alpha = (currentAlpha * 255).toInt().coerceIn(0, 255)
+            canvas.drawBitmap(
+                bmp,
+                (min - bmp.width) / 2,
+                max - (bmp.height / 2),
+                glarePaint
+            )
         }
     }
 
     private fun startLoadExecutor() {
         if (executorService != null) return
-        executorService = Executors.newFixedThreadPool(DECODE_BITMAP_MAX_THREAD_POOL)
+        val targetImages = images
+        executorService = Executors.newFixedThreadPool(DECODE_BITMAP_MAX_THREAD_POOL) { r ->
+            Thread(r, "AXRippleDecode").apply { isDaemon = true }
+        }
         activeFrameResIds.indices.forEach { i ->
-            executorService?.execute(DecodeBitmapTask(images, resources, i, activeFrameResIds[i]))
+            executorService?.execute(DecodeBitmapTask(targetImages, resources, i, activeFrameResIds[i]))
         }
     }
 
-    private inner class DecodeBitmapTask(
-        private val images: MutableList<Bitmap?>,
+    private class DecodeBitmapTask(
+        private val images: AtomicReferenceArray<Bitmap?>,
         private val resources: Resources,
         private val index: Int,
         private val resId: Int
     ) : Runnable {
 
         override fun run() {
+            if (Thread.currentThread().isInterrupted) return
             try {
-                if (resId != 0) {
+                if (resId != 0 && index < images.length()) {
                     resources.openRawResource(resId).use { stream ->
-                        images[index] = BitmapFactory.decodeStream(stream)
+                        if (!Thread.currentThread().isInterrupted) {
+                            images.set(index, BitmapFactory.decodeStream(stream))
+                        }
                     }
                 }
-            } catch (e: Exception) {}
+            } catch (_: Exception) {}
         }
     }
 }

@@ -1,6 +1,5 @@
 package com.android.systemui.axdynamicbar.ui.compose
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,9 +9,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,7 +20,6 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -30,15 +27,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.android.systemui.axdynamicbar.model.IslandEvent
 import com.android.systemui.axdynamicbar.shared.*
 import com.android.systemui.res.R
 
-private val AppIconSize = 40.dp
-private const val APPS_PER_ROW = 4
+private val AppIconSize = 32.dp
+private const val APPS_PER_ROW = 2
 
 @Composable
 internal fun AppHistoryExpanded(event: IslandEvent.AppSwitch, interactor: IslandActions) {
@@ -101,19 +97,21 @@ private fun AppGridItem(
     onKill: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val errorColor = MaterialTheme.colorScheme.error
-    val onErrorColor = MaterialTheme.colorScheme.onError
-    Box(modifier = modifier) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .clip(ShapeLg)
-                    .clickable(onClick = onClick)
-                    .background(IslandTone.ACCENT.tint.copy(alpha = AlphaFaint), ShapeLg)
-                    .padding(vertical = SpaceMd, horizontal = SpaceXs),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(SpaceXs),
+    Row(
+        modifier = modifier
+            .clip(ShapeLg)
+            .background(IslandTone.ACCENT.tint.copy(alpha = AlphaFaint), ShapeLg),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = SizeButton)
+                .clip(ShapeLg)
+                .clickable(onClick = onClick)
+                .padding(start = SpaceMd, top = SpaceXs, bottom = SpaceXs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(SpaceSm),
         ) {
             app.appIcon?.let { icon ->
                 Image(
@@ -127,41 +125,28 @@ private fun AppGridItem(
                     modifier = Modifier.size(AppIconSize).clip(ShapeCompact).background(DarkCard),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Filled.Apps, null, tint = SubtleGray, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Filled.Apps, null, tint = SubtleGray, modifier = Modifier.size(18.dp))
                 }
 
             Text(
                 app.appName,
-                color = SubtleGray,
-                style = MaterialTheme.typography.labelSmall,
-                textAlign = TextAlign.Center,
+                color = OnCardText,
+                style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.weight(1f),
             )
         }
 
-        Surface(
+        // Non-overlapping >=48dp accessible kill target separated from the app switch hit box.
+        ActionIconButton(
+            icon = Icons.Filled.Close,
+            tint = OnDestructiveText,
+            bg = DestructiveBg,
+            contentDescription = stringResource(R.string.ax_dynamic_bar_kill_app),
+            size = 28.dp,
             onClick = onKill,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .offset(x = 2.dp, y = (-2).dp)
-                .size(20.dp),
-            shape = CircleShape,
-            color = errorColor,
-            contentColor = onErrorColor,
-            border = BorderStroke(1.5.dp, onErrorColor.copy(alpha = 0.9f)),
-            shadowElevation = 3.dp,
-        ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                Icon(
-                    Icons.Filled.Close,
-                    contentDescription = stringResource(R.string.ax_dynamic_bar_kill_app),
-                    tint = onErrorColor,
-                    modifier = Modifier.size(12.dp),
-                )
-            }
-        }
+        )
     }
 }
 

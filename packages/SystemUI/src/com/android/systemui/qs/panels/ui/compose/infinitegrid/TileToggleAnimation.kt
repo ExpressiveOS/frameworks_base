@@ -53,6 +53,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.runtime.collectAsState
 
 fun Modifier.tileToggleAnimation(animationStyle: Int, state: Int): Modifier =
     composed {
@@ -122,10 +124,12 @@ private fun Modifier.bounceAnimation(toggleCount: Int): Modifier {
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Modifier.rippleAnimation(toggleCount: Int, toActive: Boolean): Modifier {
     val progress = remember { Animatable(0f, visibilityThreshold = 0.01f) }
     val currentToggleCount by rememberUpdatedState(toggleCount)
+    val effectsSpec = MaterialTheme.motionScheme.slowEffectsSpec<Float>()
 
     LaunchedEffect(Unit) {
         snapshotFlow { currentToggleCount }
@@ -135,7 +139,7 @@ private fun Modifier.rippleAnimation(toggleCount: Int, toActive: Boolean): Modif
                 progress.snapTo(0f)
                 progress.animateTo(
                     targetValue = 1f,
-                    animationSpec = tween(durationMillis = 500, easing = FastOutSlowInEasing),
+                    animationSpec = effectsSpec,
                 )
             }
     }
@@ -161,11 +165,13 @@ private fun Modifier.rippleAnimation(toggleCount: Int, toActive: Boolean): Modif
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Modifier.flipAnimation(toggleCount: Int): Modifier {
     val rotation = remember { Animatable(0f, visibilityThreshold = 0.01f) }
     val density = LocalDensity.current
     val currentToggleCount by rememberUpdatedState(toggleCount)
+    val spatialSpec = MaterialTheme.motionScheme.slowSpatialSpec<Float>()
 
     LaunchedEffect(Unit) {
         snapshotFlow { currentToggleCount }
@@ -175,7 +181,7 @@ private fun Modifier.flipAnimation(toggleCount: Int): Modifier {
                 rotation.snapTo(0f)
                 rotation.animateTo(
                     targetValue = 360f,
-                    animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing),
+                    animationSpec = spatialSpec,
                 )
                 rotation.snapTo(0f)
             }
@@ -189,11 +195,14 @@ private fun Modifier.flipAnimation(toggleCount: Int): Modifier {
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Modifier.fadeAnimation(toggleCount: Int): Modifier {
     val alpha = remember { Animatable(1f, visibilityThreshold = 0.01f) }
     val scale = remember { Animatable(1f, visibilityThreshold = 0.01f) }
     val currentToggleCount by rememberUpdatedState(toggleCount)
+    val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+    val spatialSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
 
     LaunchedEffect(Unit) {
         snapshotFlow { currentToggleCount }
@@ -202,17 +211,10 @@ private fun Modifier.fadeAnimation(toggleCount: Int): Modifier {
                 if (count <= 0) return@collectLatest
                 alpha.snapTo(1f)
                 scale.snapTo(1f)
-                alpha.animateTo(0f, tween(durationMillis = 200))
+                alpha.animateTo(0f, effectsSpec)
                 scale.snapTo(0.93f)
-                alpha.animateTo(1f, tween(durationMillis = 200))
-                scale.animateTo(
-                    targetValue = 1f,
-                    animationSpec =
-                        spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = 1500f,
-                        ),
-                )
+                alpha.animateTo(1f, effectsSpec)
+                scale.animateTo(targetValue = 1f, animationSpec = spatialSpec)
             }
     }
 
@@ -223,10 +225,12 @@ private fun Modifier.fadeAnimation(toggleCount: Int): Modifier {
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Modifier.pulseAnimation(toggleCount: Int, toActive: Boolean): Modifier {
     val glowProgress = remember { Animatable(0f, visibilityThreshold = 0.01f) }
     val currentToggleCount by rememberUpdatedState(toggleCount)
+    val effectsSpec = MaterialTheme.motionScheme.slowEffectsSpec<Float>()
 
     LaunchedEffect(Unit) {
         snapshotFlow { currentToggleCount }
@@ -236,12 +240,14 @@ private fun Modifier.pulseAnimation(toggleCount: Int, toActive: Boolean): Modifi
                 glowProgress.snapTo(0f)
                 glowProgress.animateTo(
                     targetValue = 1f,
-                    animationSpec = tween(durationMillis = 500, easing = FastOutSlowInEasing),
+                    animationSpec = effectsSpec,
                 )
             }
     }
 
-    val glowColor = if (toActive) Color(0xFF4FC3F7) else Color(0xFFEF5350)
+    val glowColor =
+        if (toActive) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.secondary
 
     return this.drawWithContent {
         drawContent()
@@ -325,10 +331,12 @@ private fun Modifier.wobbleAnimation(toggleCount: Int): Modifier {
     return this.graphicsLayer { rotationZ = rotation.value }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Modifier.spinAnimation(toggleCount: Int): Modifier {
     val rotation = remember { Animatable(0f, visibilityThreshold = 0.01f) }
     val currentToggleCount by rememberUpdatedState(toggleCount)
+    val spatialSpec = MaterialTheme.motionScheme.slowSpatialSpec<Float>()
 
     LaunchedEffect(Unit) {
         snapshotFlow { currentToggleCount }
@@ -338,7 +346,7 @@ private fun Modifier.spinAnimation(toggleCount: Int): Modifier {
                 rotation.snapTo(0f)
                 rotation.animateTo(
                     targetValue = 360f,
-                    animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+                    animationSpec = spatialSpec,
                 )
                 rotation.snapTo(0f)
             }
@@ -490,40 +498,6 @@ private fun Modifier.swingAnimation(toggleCount: Int): Modifier {
 @Composable
 fun rememberQSTileAnimationStyle(): Int {
     val context = LocalContext.current
-    val contentResolver = context.contentResolver
-
-    fun readAnimationStyle(): Int {
-        return try {
-            Settings.System.getIntForUser(
-                contentResolver,
-                Settings.System.QS_TILE_ANIMATION_STYLE,
-                0,
-                UserHandle.USER_CURRENT,
-            )
-        } catch (_: Throwable) {
-            0
-        }
-    }
-
-    var animationStyle by remember { mutableIntStateOf(readAnimationStyle()) }
-
-    DisposableEffect(contentResolver) {
-        val observer =
-            object : ContentObserver(null) {
-                override fun onChange(selfChange: Boolean) {
-                    context.mainExecutor.execute { animationStyle = readAnimationStyle() }
-                }
-            }
-
-        contentResolver.registerContentObserver(
-            Settings.System.getUriFor(Settings.System.QS_TILE_ANIMATION_STYLE),
-            false,
-            observer,
-            UserHandle.USER_ALL,
-        )
-
-        onDispose { contentResolver.unregisterContentObserver(observer) }
-    }
-
-    return animationStyle
+    val value by remember { QsTileSettingsStore.animationStyle(context) }.collectAsState()
+    return value
 }

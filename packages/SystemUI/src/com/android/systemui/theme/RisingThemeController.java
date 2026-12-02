@@ -20,6 +20,8 @@ import android.content.Context;
 import android.database.ContentObserver;
 import android.net.Uri;
 import android.os.Handler;
+import android.os.Looper;
+import android.os.UserHandle;
 import android.provider.Settings;
 import android.util.Log;
 import android.widget.Toast;
@@ -31,14 +33,17 @@ public class RisingThemeController {
     private static final String TAG = "RisingThemeController";
     private final ContentResolver mContentResolver;
     private final Handler mBackgroundHandler;
-    private Context mContext;
+    private final Handler mMainHandler;
+    private final Context mContext;
 
-    private Runnable mDebounceRunnable;
+    private Runnable mThemeDebounceRunnable;
+    private Runnable mRestartDebounceRunnable;
 
     public RisingThemeController(Context context, Handler backgroundHandler) {
         this.mContext = context;
         this.mContentResolver = mContext.getContentResolver();
         this.mBackgroundHandler = backgroundHandler;
+        this.mMainHandler = new Handler(Looper.getMainLooper());
     }
 
     public void observeSettings(Runnable reevaluateSystemThemeCallback) {
@@ -48,12 +53,26 @@ public class RisingThemeController {
         observeSettingsKeys(RisingSettingsConstants.SECURE_SETTINGS_NOTIFY_ONLY_KEYS, null, false);
         observeRestartKey();
     }
-    
+
     private void observeRestartKey() {
         Uri restartUri = Settings.System.getUriFor("system_ui_restart");
-        observe(restartUri, () -> {
-            android.os.Process.killProcess(android.os.Process.myPid());
-        });
+        if (restartUri == null) {
+            Log.e(TAG, "Failed to get URI for system_ui_restart");
+            return;
+        }
+        ContentObserver restartObserver = new ContentObserver(mBackgroundHandler) {
+            @Override
+            public void onChange(boolean selfChange, Uri uri) {
+                if (mRestartDebounceRunnable != null) {
+                    mBackgroundHandler.removeCallbacks(mRestartDebounceRunnable);
+                }
+                mRestartDebounceRunnable = () ->
+                        android.os.Process.killProcess(android.os.Process.myPid());
+                mBackgroundHandler.postDelayed(mRestartDebounceRunnable, 2000);
+            }
+        };
+        mContentResolver.registerContentObserver(
+                restartUri, false, restartObserver, UserHandle.USER_ALL);
     }
 
     private void observeSettingsKeys(String[] keys, Runnable reevaluateSystemThemeCallback, boolean isSystem) {
@@ -67,34 +86,31 @@ public class RisingThemeController {
         if (uri != null) {
             ContentObserver contentObserver = new ContentObserver(mBackgroundHandler) {
                 @Override
-                public void onChange(boolean selfChange, Uri uri) {
-                    Toast toast = Toast.makeText(mContext, R.string.reevaluating_system_theme, Toast.LENGTH_SHORT);
+                public void onChange(boolean selfChange, Uri changedUri) {
                     if (isDeviceSetupComplete()) {
-                        toast.show();
+                        mMainHandler.post(() -> Toast.makeText(
+                                mContext, R.string.reevaluating_system_theme, Toast.LENGTH_SHORT)
+                                .show());
                     }
-                    if (mDebounceRunnable != null) {
-                        mBackgroundHandler.removeCallbacks(mDebounceRunnable);
-                    }
-                    mDebounceRunnable = () -> {
-                        if (reevaluateSystemThemeCallback != null) {
-                            mBackgroundHandler.post(() -> reevaluateSystemThemeCallback.run());
+                    if (reevaluateSystemThemeCallback != null) {
+                        if (mThemeDebounceRunnable != null) {
+                            mBackgroundHandler.removeCallbacks(mThemeDebounceRunnable);
                         }
-                    };
-                    mBackgroundHandler.postDelayed(mDebounceRunnable, 2000);
+                        mThemeDebounceRunnable = reevaluateSystemThemeCallback;
+                        mBackgroundHandler.postDelayed(mThemeDebounceRunnable, 2000);
+                    }
                 }
             };
-            mContentResolver.registerContentObserver(uri, false, contentObserver);
+            mContentResolver.registerContentObserver(
+                    uri, false, contentObserver, UserHandle.USER_ALL);
         } else {
             Log.e(TAG, "Failed to get URI for key");
         }
     }
 
     private boolean isDeviceSetupComplete() {
-        try {
-            return Settings.Secure.getInt(mContentResolver, Settings.Secure.USER_SETUP_COMPLETE) == 1;
-        } catch (Settings.SettingNotFoundException e) {
-            Log.e(TAG, "USER_SETUP_COMPLETE setting not found", e);
-            return false;
-        }
+        return Settings.Secure.getIntForUser(
+                mContentResolver, Settings.Secure.USER_SETUP_COMPLETE, 0,
+                UserHandle.USER_CURRENT) == 1;
     }
 }

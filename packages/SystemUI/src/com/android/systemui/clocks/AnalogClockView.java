@@ -1,32 +1,27 @@
 package com.android.systemui.clocks;
 
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.os.Handler;
-import android.os.Looper;
 import android.util.AttributeSet;
 import android.view.View;
-
-import com.android.systemui.Dependency;
-import com.android.systemui.plugins.statusbar.StatusBarStateController;
 
 import java.util.Calendar;
 
 public class AnalogClockView extends View {
     private Paint mPaint;
     private float centerX, centerY, radius;
-    private final Handler handler = new Handler(Looper.getMainLooper());
-    private final StatusBarStateController mStatusBarStateController =
-            Dependency.get(StatusBarStateController.class);
-    private final Runnable mTicker = new Runnable() {
+    private boolean mReceiverRegistered;
+
+    private final BroadcastReceiver mTimeReceiver = new BroadcastReceiver() {
         @Override
-        public void run() {
-            // On AOD ClockStyle redraws the clock with its minute tick
-            if (!mStatusBarStateController.isDozing()) {
-                invalidate(); // Redraw the view
+        public void onReceive(Context context, Intent intent) {
+            if (isAttachedToWindow() && getVisibility() == VISIBLE) {
+                invalidate();
             }
-            handler.postDelayed(this, 1000); // Update every second
         }
     };
 
@@ -47,29 +42,27 @@ public class AnalogClockView extends View {
 
     private void init() {
         mPaint = new Paint();
-        mPaint.setAntiAlias(true);  // Smooth edges
+        mPaint.setAntiAlias(true);
     }
 
     @Override
     protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
         super.onSizeChanged(width, height, oldWidth, oldHeight);
-        centerX = width / 2;
-        centerY = height / 2;
-        radius = Math.min(centerX, centerY) - 20; // Leave margin
+        centerX = width / 2f;
+        centerY = height / 2f;
+        radius = Math.min(centerX, centerY) - 20f;
     }
 
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
 
-        // Keep the wallpaper background (no transparent background here)
-
         // Draw clock face with hour markers
-        mPaint.setColor(0xFFFFFFFF); // White color for hour markers
+        mPaint.setColor(0xFFFFFFFF);
         mPaint.setStyle(Paint.Style.FILL);
         mPaint.setStrokeWidth(5);
         for (int i = 0; i < 12; i++) {
-            float angle = (float) (Math.PI / 6 * i); // 30 degrees per hour
+            float angle = (float) (Math.PI / 6 * i);
             float startX = (float) (centerX + radius * 0.85 * Math.cos(angle));
             float startY = (float) (centerY + radius * 0.85 * Math.sin(angle));
             float endX = (float) (centerX + radius * 0.95 * Math.cos(angle));
@@ -83,9 +76,9 @@ public class AnalogClockView extends View {
         int minute = calendar.get(Calendar.MINUTE);
 
         // Draw hour hand
-        mPaint.setColor(0xFFFFFFFF); // White color for clock hands
+        mPaint.setColor(0xFFFFFFFF);
         mPaint.setStrokeWidth(12);
-        float hourAngle = (float) (Math.PI / 6 * (hour + minute / 60.0)); // Convert time to angle
+        float hourAngle = (float) (Math.PI / 6 * (hour + minute / 60.0));
         canvas.save();
         canvas.rotate((float) Math.toDegrees(hourAngle), centerX, centerY);
         canvas.drawLine(centerX, centerY, centerX, centerY - radius * 0.5f, mPaint);
@@ -93,7 +86,7 @@ public class AnalogClockView extends View {
 
         // Draw minute hand
         mPaint.setStrokeWidth(8);
-        float minuteAngle = (float) (Math.PI / 30 * minute); // Convert time to angle
+        float minuteAngle = (float) (Math.PI / 30 * minute);
         canvas.save();
         canvas.rotate((float) Math.toDegrees(minuteAngle), centerX, centerY);
         canvas.drawLine(centerX, centerY, centerX, centerY - radius * 0.7f, mPaint);
@@ -103,12 +96,34 @@ public class AnalogClockView extends View {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        handler.postDelayed(mTicker, 1000); // Start updates when attached
+        if (!mReceiverRegistered) {
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(Intent.ACTION_TIME_TICK);
+            filter.addAction(Intent.ACTION_TIME_CHANGED);
+            filter.addAction(Intent.ACTION_TIMEZONE_CHANGED);
+            getContext().registerReceiver(mTimeReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            mReceiverRegistered = true;
+        }
+        invalidate();
     }
 
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
-        handler.removeCallbacksAndMessages(null); // Stop updates when detached
+        if (mReceiverRegistered) {
+            try {
+                getContext().unregisterReceiver(mTimeReceiver);
+            } catch (IllegalArgumentException ignored) {
+            }
+            mReceiverRegistered = false;
+        }
+    }
+
+    @Override
+    public void onVisibilityAggregated(boolean isVisible) {
+        super.onVisibilityAggregated(isVisible);
+        if (isVisible) {
+            invalidate();
+        }
     }
 }

@@ -36,6 +36,16 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.platform.LocalContext
 import com.android.internal.R as internalR
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.runtime.collectAsState
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** Resolved gradient endpoints. */
 data class GradientColors(val startColor: Color, val endColor: Color)
@@ -119,37 +129,128 @@ object GradientSettings {
     fun unregisterObserver(context: Context, observer: ContentObserver) {
         context.contentResolver.unregisterContentObserver(observer)
     }
+
+    internal data class RawGradientConfig(
+        val mode: Int = MODE_ACCENT,
+        val startArgb: Int = 0,
+        val endArgb: Int = 0,
+    )
+
+    private val lock = Any()
+    @Volatile private var initialized = false
+    private lateinit var appContext: Context
+    private val enabledFlows = ConcurrentHashMap<String, MutableStateFlow<Boolean>>()
+    private val observedKeys = ConcurrentHashMap.newKeySet<String>()
+    private val colorConfigFlow = MutableStateFlow(RawGradientConfig())
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private val sharedObserver =
+        object : ContentObserver(mainHandler) {
+            override fun onChange(selfChange: Boolean, uri: Uri?) {
+                refresh(uri)
+            }
+        }
+
+    private fun ensureInitialized(context: Context) {
+        if (initialized) return
+        synchronized(lock) {
+            if (initialized) return
+            appContext = context.applicationContext ?: context
+            val resolver = appContext.contentResolver
+            listOf(
+                    Settings.System.CUSTOM_GRADIENT_COLOR_MODE,
+                    Settings.System.CUSTOM_GRADIENT_START_COLOR,
+                    Settings.System.CUSTOM_GRADIENT_END_COLOR,
+                )
+                .forEach { key ->
+                    runCatching {
+                        resolver.registerContentObserver(
+                            Settings.System.getUriFor(key),
+                            false,
+                            sharedObserver,
+                            UserHandle.USER_ALL,
+                        )
+                    }
+                }
+            runCatching {
+                appContext.registerReceiver(
+                    object : BroadcastReceiver() {
+                        override fun onReceive(c: Context?, intent: Intent?) {
+                            refreshAll()
+                        }
+                    },
+                    IntentFilter(Intent.ACTION_USER_SWITCHED),
+                    Context.RECEIVER_NOT_EXPORTED,
+                )
+            }
+            colorConfigFlow.value = readRawConfig(appContext)
+            initialized = true
+        }
+    }
+
+    private fun readRawConfig(context: Context): RawGradientConfig =
+        RawGradientConfig(
+            mode = read(context, Settings.System.CUSTOM_GRADIENT_COLOR_MODE, MODE_ACCENT),
+            startArgb = read(context, Settings.System.CUSTOM_GRADIENT_START_COLOR, 0),
+            endArgb = read(context, Settings.System.CUSTOM_GRADIENT_END_COLOR, 0),
+        )
+
+    private fun refresh(uri: Uri?) {
+        if (!initialized) return
+        val key = uri?.lastPathSegment
+        if (
+            key == null ||
+                key == Settings.System.CUSTOM_GRADIENT_COLOR_MODE ||
+                key == Settings.System.CUSTOM_GRADIENT_START_COLOR ||
+                key == Settings.System.CUSTOM_GRADIENT_END_COLOR
+        ) {
+            colorConfigFlow.value = readRawConfig(appContext)
+        }
+        if (key == null) {
+            enabledFlows.forEach { (k, flow) -> flow.value = read(appContext, k, 0) != 0 }
+        } else {
+            enabledFlows[key]?.let { flow -> flow.value = read(appContext, key, 0) != 0 }
+        }
+    }
+
+    private fun refreshAll() {
+        if (!initialized) return
+        colorConfigFlow.value = readRawConfig(appContext)
+        enabledFlows.forEach { (k, flow) -> flow.value = read(appContext, k, 0) != 0 }
+    }
+
+    internal fun observeEnabled(context: Context, settingKey: String): StateFlow<Boolean> {
+        ensureInitialized(context)
+        val flow =
+            enabledFlows.computeIfAbsent(settingKey) { key ->
+                MutableStateFlow(read(appContext, key, 0) != 0)
+            }
+        if (observedKeys.add(settingKey)) {
+            runCatching {
+                appContext.contentResolver.registerContentObserver(
+                    Settings.System.getUriFor(settingKey),
+                    false,
+                    sharedObserver,
+                    UserHandle.USER_ALL,
+                )
+            }
+        }
+        return flow.asStateFlow()
+    }
+
+    internal fun observeColorConfig(context: Context): StateFlow<RawGradientConfig> {
+        ensureInitialized(context)
+        return colorConfigFlow.asStateFlow()
+    }
 }
 
 /** Live value of the gradient switch owning [settingKey]. */
 @Composable
 fun rememberGradientEnabled(settingKey: String): Boolean {
     val context = LocalContext.current
-    var enabled by
-        remember(context, settingKey) {
-            mutableIntStateOf(GradientSettings.read(context, settingKey, 0))
-        }
-
-    DisposableEffect(context, settingKey) {
-        val resolver = context.contentResolver
-        val observer =
-            object : ContentObserver(null) {
-                override fun onChange(selfChange: Boolean) {
-                    context.mainExecutor.execute {
-                        enabled = GradientSettings.read(context, settingKey, 0)
-                    }
-                }
-            }
-        resolver.registerContentObserver(
-            Settings.System.getUriFor(settingKey),
-            false,
-            observer,
-            UserHandle.USER_ALL,
-        )
-        onDispose { resolver.unregisterContentObserver(observer) }
-    }
-
-    return enabled != 0
+    val flow = remember(settingKey) { GradientSettings.observeEnabled(context, settingKey) }
+    val enabled by flow.collectAsState()
+    return enabled
 }
 
 /** Live gradient endpoints, already resolved against the current Material theme. */
@@ -158,79 +259,14 @@ fun rememberGradientColors(): GradientColors {
     val context = LocalContext.current
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
+    val config by remember { GradientSettings.observeColorConfig(context) }.collectAsState()
 
-    var mode by
-        remember(context) {
-            mutableIntStateOf(
-                GradientSettings.read(
-                    context,
-                    Settings.System.CUSTOM_GRADIENT_COLOR_MODE,
-                    GradientSettings.MODE_ACCENT,
-                )
-            )
-        }
-    var startArgb by
-        remember(context) {
-            mutableIntStateOf(
-                GradientSettings.read(context, Settings.System.CUSTOM_GRADIENT_START_COLOR, 0)
-            )
-        }
-    var endArgb by
-        remember(context) {
-            mutableIntStateOf(
-                GradientSettings.read(context, Settings.System.CUSTOM_GRADIENT_END_COLOR, 0)
-            )
-        }
-
-    DisposableEffect(context) {
-        val resolver = context.contentResolver
-        val observer =
-            object : ContentObserver(null) {
-                override fun onChange(selfChange: Boolean) {
-                    context.mainExecutor.execute {
-                        mode =
-                            GradientSettings.read(
-                                context,
-                                Settings.System.CUSTOM_GRADIENT_COLOR_MODE,
-                                GradientSettings.MODE_ACCENT,
-                            )
-                        startArgb =
-                            GradientSettings.read(
-                                context,
-                                Settings.System.CUSTOM_GRADIENT_START_COLOR,
-                                0,
-                            )
-                        endArgb =
-                            GradientSettings.read(
-                                context,
-                                Settings.System.CUSTOM_GRADIENT_END_COLOR,
-                                0,
-                            )
-                    }
-                }
-            }
-        listOf(
-                Settings.System.CUSTOM_GRADIENT_COLOR_MODE,
-                Settings.System.CUSTOM_GRADIENT_START_COLOR,
-                Settings.System.CUSTOM_GRADIENT_END_COLOR,
-            )
-            .forEach { key ->
-                resolver.registerContentObserver(
-                    Settings.System.getUriFor(key),
-                    false,
-                    observer,
-                    UserHandle.USER_ALL,
-                )
-            }
-        onDispose { resolver.unregisterContentObserver(observer) }
-    }
-
-    return if (mode != GradientSettings.MODE_CUSTOM) {
+    return if (config.mode != GradientSettings.MODE_CUSTOM) {
         GradientColors(primary, secondary)
     } else {
         GradientColors(
-            startColor = if (startArgb != 0) Color(startArgb) else primary,
-            endColor = if (endArgb != 0) Color(endArgb) else secondary,
+            startColor = if (config.startArgb != 0) Color(config.startArgb) else primary,
+            endColor = if (config.endArgb != 0) Color(config.endArgb) else secondary,
         )
     }
 }

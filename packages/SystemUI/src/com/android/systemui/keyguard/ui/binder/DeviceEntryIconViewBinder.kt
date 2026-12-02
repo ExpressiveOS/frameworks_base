@@ -53,24 +53,48 @@ import com.google.android.msdl.domain.MSDLPlayer
 import kotlin.math.min
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.DisposableHandle
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.SharingStarted
 import android.provider.Settings
-import android.os.UserHandle
 import com.android.internal.util.expressiveos.Utils
+import kotlinx.coroutines.DisposableHandle
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.shareIn
+
+/**
+ * Process-scoped repository sharing a single TunerService registration for [Settings.System.UDFPS_ICON]
+ * across DeviceEntryIconViewBinder and AlternateBouncerUdfpsViewBinder.
+ */
+internal object CustomUdfpsIconRepository {
+    private const val UDFPS_ICON: String = "system:" + Settings.System.UDFPS_ICON
+
+    @Volatile
+    private var sharedFlow: Flow<Boolean>? = null
+
+    fun shouldUseCustomUdfpsIcon(applicationScope: CoroutineScope): Flow<Boolean> {
+        return sharedFlow ?: synchronized(this) {
+            sharedFlow ?: callbackFlow {
+                val tunerService = Dependency.get(TunerService::class.java)
+                val callback = TunerService.Tunable { key, newValue ->
+                    if (key == UDFPS_ICON) {
+                        trySend(TunerService.parseIntegerSwitch(newValue, false))
+                    }
+                }
+                tunerService.addTunable(callback, UDFPS_ICON)
+                awaitClose { tunerService.removeTunable(callback) }
+            }.shareIn(
+                scope = applicationScope,
+                started = SharingStarted.WhileSubscribed(),
+                replay = 1,
+            ).also { sharedFlow = it }
+        }
+    }
+}
 
 object DeviceEntryIconViewBinder {
     private const val TAG = "DeviceEntryIconViewBinder"
-
-    private final val UDFPS_ICON: String =
-            "system:" + Settings.System.UDFPS_ICON
 
     /**
      * Updates UI for:
@@ -98,30 +122,6 @@ object DeviceEntryIconViewBinder {
 
         val packageInstalled = Utils.isPackageInstalled(
             view.context, "org.expressiveos.udfps.icons"
-        )
-
-        val tunerScope =
-            CoroutineScope(
-                applicationScope.coroutineContext +
-                    SupervisorJob(applicationScope.coroutineContext[Job])
-            )
-        disposables += DisposableHandle { tunerScope.cancel() }
-
-        val shouldUseCustomUdfpsIcon: StateFlow<Boolean> = callbackFlow {
-            val callback = object : TunerService.Tunable {
-                override fun onTuningChanged(key: String, newValue: String?) {
-                    if (key == UDFPS_ICON) {
-                        trySend(TunerService.parseIntegerSwitch(newValue, false)).isSuccess
-                    }
-                }
-            }
-            Dependency.get(TunerService::class.java).addTunable(callback, UDFPS_ICON)
-
-            awaitClose { Dependency.get(TunerService::class.java).removeTunable(callback) }
-        }.stateIn(
-            scope = tunerScope,
-            started = SharingStarted.Eagerly,
-            initialValue = false
         )
 
         val touchHandlingView = view.touchHandlingView
@@ -178,21 +178,13 @@ object DeviceEntryIconViewBinder {
             view.repeatWhenAttached(mainImmediateDispatcher) {
                 repeatOnLifecycle(Lifecycle.State.CREATED) {
                     launch("$TAG#viewModel.useBackgroundProtection") {
-                        viewModel.useBackgroundProtection.collect { useBackgroundProtection ->
-                            if (shouldUseCustomUdfpsIcon.value && packageInstalled) {
-                                bgView.visibility = View.GONE
-                            } else {
-                                bgView.visibility = if (useBackgroundProtection) View.VISIBLE else View.GONE
-                            }
-                        }
-                    }
-                    launch("$TAG#shouldUseCustomUdfpsIcon") {
-                        shouldUseCustomUdfpsIcon.collect { useCustomIcon ->
-                            if (useCustomIcon && packageInstalled) {
-                                bgView.visibility = View.GONE
-                            } else {
-                                bgView.visibility = if (viewModel.useBackgroundProtection.value) View.VISIBLE else View.GONE
-                            }
+                        combine(
+                            viewModel.useBackgroundProtection,
+                            CustomUdfpsIconRepository.shouldUseCustomUdfpsIcon(applicationScope),
+                        ) { useBackgroundProtection, useCustomIcon ->
+                            useBackgroundProtection && !(useCustomIcon && packageInstalled)
+                        }.collect { showBg ->
+                            bgView.visibility = if (showBg) View.VISIBLE else View.GONE
                         }
                     }
                     launch("$TAG#viewModel.burnInOffsets") {
@@ -315,7 +307,7 @@ object DeviceEntryIconViewBinder {
                             }
                             fgIconView.imageTintList =
                                 ColorStateList.valueOf(overrideColor?.toArgb() ?: viewModel.tint)
-                            if (fgIconView.drawable.current !is UdfpsIconDrawable) {
+                            if (fgIconView.drawable?.current !is UdfpsIconDrawable) {
                                 fgIconView.setPadding(
                                     viewModel.padding,
                                     viewModel.padding,
@@ -376,11 +368,18 @@ object DeviceEntryIconViewBinder {
                         }
                     }
                     launch("$TAG#bgViewModel.color") {
-                        bgViewModel.color.collect { color ->
-                            if (!shouldUseCustomUdfpsIcon.value || !packageInstalled) {
+                        if (!packageInstalled) {
+                            bgViewModel.color.collect { color ->
                                 bgView.imageTintList = ColorStateList.valueOf(color)
-                            } else {
-                                bgView.imageTintList = null
+                            }
+                        } else {
+                            combine(
+                                bgViewModel.color,
+                                CustomUdfpsIconRepository.shouldUseCustomUdfpsIcon(applicationScope),
+                                ::Pair,
+                            ).collect { (color, useCustom) ->
+                                bgView.imageTintList =
+                                    if (!useCustom) ColorStateList.valueOf(color) else null
                             }
                         }
                     }

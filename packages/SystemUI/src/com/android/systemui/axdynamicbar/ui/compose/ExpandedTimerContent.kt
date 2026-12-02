@@ -21,6 +21,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -61,6 +63,7 @@ import kotlinx.coroutines.delay
 internal fun TimerExpanded(event: IslandEvent.Timer, interactor: IslandActions) {
     val style = eventStyleFor(event)
     val accent = style.accent
+    val animationsAllowed = LocalAxAnimationsAllowed.current
     val totalMs = event.originalDurationMs.takeIf { it > 0L } ?: 1L
     var remainingMs by
         remember(event.endTimeMs) {
@@ -70,14 +73,12 @@ internal fun TimerExpanded(event: IslandEvent.Timer, interactor: IslandActions) 
                 else 0L
             )
         }
-    if (!event.isPaused) {
-        LaunchedEffect(event.endTimeMs) {
-            if (event.endTimeMs > 0L) {
-                while (remainingMs > 0L) {
-                    delay(500)
-                    remainingMs = (event.endTimeMs - System.currentTimeMillis()).coerceAtLeast(0L)
-                }
-            }
+    LaunchedEffect(event.endTimeMs, event.isPaused, animationsAllowed) {
+        remainingMs = if (event.endTimeMs > 0L) (event.endTimeMs - System.currentTimeMillis()).coerceAtLeast(0L) else 0L
+        if (event.isPaused || !animationsAllowed || event.endTimeMs <= 0L) return@LaunchedEffect
+        while (remainingMs > 0L) {
+            delay(500)
+            remainingMs = (event.endTimeMs - System.currentTimeMillis()).coerceAtLeast(0L)
         }
     }
     val progress = if (event.endTimeMs > 0L) remainingMs.toFloat() / totalMs else 0f
@@ -127,6 +128,7 @@ internal fun TimerExpanded(event: IslandEvent.Timer, interactor: IslandActions) 
                 color = if (event.isPaused) SubtleGray else accent,
                 style = if (counting) TsValue else MaterialTheme.typography.titleSmall,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 event.label.ifEmpty { stringResource(style.labelRes) },
@@ -142,18 +144,6 @@ internal fun TimerExpanded(event: IslandEvent.Timer, interactor: IslandActions) 
 @Composable
 internal fun StopwatchExpanded(event: IslandEvent.Stopwatch, interactor: IslandActions) {
     val style = eventStyleFor(event)
-    var elapsedMs by
-        remember(event.startTimeMs) {
-            mutableLongStateOf((System.currentTimeMillis() - event.startTimeMs).coerceAtLeast(0L))
-        }
-    if (event.isRunning) {
-        LaunchedEffect(event.startTimeMs) {
-            while (true) {
-                delay(100)
-                elapsedMs = (System.currentTimeMillis() - event.startTimeMs).coerceAtLeast(0L)
-            }
-        }
-    }
 
     TileWithActions(
         event = event,
@@ -165,12 +155,11 @@ internal fun StopwatchExpanded(event: IslandEvent.Stopwatch, interactor: IslandA
             else style.icon?.let { Icon(it, null, tint = style.accent, modifier = Modifier.size(16.dp)) }
         },
         title = {
-            Text(
-                if (event.isRunning) formatStopwatch(elapsedMs)
-                else stringResource(R.string.ax_dynamic_bar_paused),
-                color = if (event.isRunning) style.accent else SubtleGray,
-                style = if (event.isRunning) TsValue else MaterialTheme.typography.titleSmall,
-                maxLines = 1,
+            // Isolate 10 Hz stopwatch ticker to a leaf composable so the whole tile does not recompose.
+            StopwatchElapsedReadout(
+                startTimeMs = event.startTimeMs,
+                isRunning = event.isRunning,
+                accent = style.accent,
             )
             Text(
                 event.label.ifEmpty { stringResource(style.labelRes) },
@@ -183,11 +172,41 @@ internal fun StopwatchExpanded(event: IslandEvent.Stopwatch, interactor: IslandA
     )
 }
 
+@Composable
+private fun StopwatchElapsedReadout(
+    startTimeMs: Long,
+    isRunning: Boolean,
+    accent: androidx.compose.ui.graphics.Color,
+) {
+    val animationsAllowed = LocalAxAnimationsAllowed.current
+    var elapsedMs by
+        remember(startTimeMs) {
+            mutableLongStateOf((System.currentTimeMillis() - startTimeMs).coerceAtLeast(0L))
+        }
+    LaunchedEffect(startTimeMs, isRunning, animationsAllowed) {
+        elapsedMs = (System.currentTimeMillis() - startTimeMs).coerceAtLeast(0L)
+        if (!isRunning || !animationsAllowed) return@LaunchedEffect
+        while (true) {
+            delay(100)
+            elapsedMs = (System.currentTimeMillis() - startTimeMs).coerceAtLeast(0L)
+        }
+    }
+    Text(
+        if (isRunning) formatStopwatch(elapsedMs)
+        else stringResource(R.string.ax_dynamic_bar_paused),
+        color = if (isRunning) accent else SubtleGray,
+        style = if (isRunning) TsValue else MaterialTheme.typography.titleSmall,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
 /**
  * Timer/stopwatch shell. Forwarded actions sit in the header row when they are all recognised
  * commands (pause, reset, +1 min…) and drop to their own row otherwise, so an unrecognised labelled
  * action never squeezes the countdown. With nothing to forward, the tile offers its own dismiss.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TileWithActions(
     event: IslandEvent,
@@ -236,9 +255,10 @@ private fun TileWithActions(
         } else null,
         actions = if (!inline && actions.isNotEmpty()) {
             {
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(SpaceSm),
+                    verticalArrangement = Arrangement.spacedBy(SpaceXs),
                 ) { buttons() }
             }
         } else null,
@@ -247,6 +267,7 @@ private fun TileWithActions(
 
 @Composable
 internal fun RowScope.CompactTimerRow(event: IslandEvent.Timer) {
+    val animationsAllowed = LocalAxAnimationsAllowed.current
     var remainingMs by
         remember(event.endTimeMs) {
             mutableLongStateOf(
@@ -255,14 +276,12 @@ internal fun RowScope.CompactTimerRow(event: IslandEvent.Timer) {
                 else 0L
             )
         }
-    if (!event.isPaused) {
-        LaunchedEffect(event.endTimeMs) {
-            if (event.endTimeMs > 0L) {
-                while (remainingMs > 0L) {
-                    delay(500)
-                    remainingMs = (event.endTimeMs - System.currentTimeMillis()).coerceAtLeast(0L)
-                }
-            }
+    LaunchedEffect(event.endTimeMs, event.isPaused, animationsAllowed) {
+        remainingMs = if (event.endTimeMs > 0L) (event.endTimeMs - System.currentTimeMillis()).coerceAtLeast(0L) else 0L
+        if (event.isPaused || !animationsAllowed || event.endTimeMs <= 0L) return@LaunchedEffect
+        while (remainingMs > 0L) {
+            delay(500)
+            remainingMs = (event.endTimeMs - System.currentTimeMillis()).coerceAtLeast(0L)
         }
     }
     val style = eventStyleFor(event)
@@ -288,6 +307,8 @@ internal fun RowScope.CompactTimerRow(event: IslandEvent.Timer) {
                 if (event.isPaused) stringResource(R.string.ax_dynamic_bar_paused) else formatCountdownLong(remainingMs),
                 color = if (event.isPaused) SubtleGray else style.accent,
                 style = TsMono.copy(fontSize = 13.sp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         } else {
             Text(stringResource(if (event.isPaused) R.string.ax_dynamic_bar_paused else R.string.ax_dynamic_bar_running), color = style.accent, style = MaterialTheme.typography.labelSmall)
@@ -297,18 +318,6 @@ internal fun RowScope.CompactTimerRow(event: IslandEvent.Timer) {
 
 @Composable
 internal fun RowScope.CompactStopwatchRow(event: IslandEvent.Stopwatch) {
-    var elapsedMs by
-        remember(event.startTimeMs) {
-            mutableLongStateOf((System.currentTimeMillis() - event.startTimeMs).coerceAtLeast(0L))
-        }
-    if (event.isRunning) {
-        LaunchedEffect(event.startTimeMs) {
-            while (true) {
-                delay(200)
-                elapsedMs = (System.currentTimeMillis() - event.startTimeMs).coerceAtLeast(0L)
-            }
-        }
-    }
     val style = eventStyleFor(event)
     Box(
         modifier =
@@ -327,10 +336,34 @@ internal fun RowScope.CompactStopwatchRow(event: IslandEvent.Stopwatch) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Text(
-            if (event.isRunning) formatStopwatch(elapsedMs) else stringResource(R.string.ax_dynamic_bar_paused),
-            color = if (event.isRunning) style.accent else SubtleGray,
-            style = TsMono.copy(fontSize = 13.sp),
-        )
+        CompactStopwatchTimeText(event.startTimeMs, event.isRunning, style.accent)
     }
+}
+
+@Composable
+private fun CompactStopwatchTimeText(
+    startTimeMs: Long,
+    isRunning: Boolean,
+    accent: androidx.compose.ui.graphics.Color,
+) {
+    val animationsAllowed = LocalAxAnimationsAllowed.current
+    var elapsedMs by
+        remember(startTimeMs) {
+            mutableLongStateOf((System.currentTimeMillis() - startTimeMs).coerceAtLeast(0L))
+        }
+    LaunchedEffect(startTimeMs, isRunning, animationsAllowed) {
+        elapsedMs = (System.currentTimeMillis() - startTimeMs).coerceAtLeast(0L)
+        if (!isRunning || !animationsAllowed) return@LaunchedEffect
+        while (true) {
+            delay(200)
+            elapsedMs = (System.currentTimeMillis() - startTimeMs).coerceAtLeast(0L)
+        }
+    }
+    Text(
+        if (isRunning) formatStopwatch(elapsedMs) else stringResource(R.string.ax_dynamic_bar_paused),
+        color = if (isRunning) accent else SubtleGray,
+        style = TsMono.copy(fontSize = 13.sp),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }

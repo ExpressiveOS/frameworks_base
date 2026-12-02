@@ -65,6 +65,7 @@ import android.content.IntentFilter;
 import android.content.pm.UserInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Resources;
+import android.database.ContentObserver;
 import android.graphics.Color;
 import android.hardware.biometrics.BiometricSourceType;
 import android.os.BatteryManager;
@@ -269,6 +270,8 @@ public class KeyguardIndicationController {
 
     private IBatteryPropertiesRegistrar mBatteryPropertiesRegistrar;
     private boolean mAlternateFastchargeInfoUpdate;
+    private volatile boolean mShowLockscreenBatteryInfo = true;
+    private ContentObserver mBatteryInfoSettingsObserver;
 
     private KeyguardUpdateMonitorCallback mUpdateMonitorCallback;
 
@@ -497,6 +500,37 @@ public class KeyguardIndicationController {
                     IBatteryPropertiesRegistrar.Stub.asInterface(
                     ServiceManager.getService("batteryproperties"));
         }
+
+        mBatteryInfoSettingsObserver = new ContentObserver(mHandler) {
+            @Override
+            public void onChange(boolean selfChange) {
+                refreshLockscreenBatteryInfoSetting();
+            }
+        };
+        mContext.getContentResolver().registerContentObserver(
+                Settings.System.getUriFor(Settings.System.LOCKSCREEN_BATTERY_INFO),
+                false,
+                mBatteryInfoSettingsObserver,
+                UserHandle.USER_ALL);
+        refreshLockscreenBatteryInfoSetting();
+    }
+
+    private void refreshLockscreenBatteryInfoSetting() {
+        mBackgroundExecutor.execute(() -> {
+            final boolean show = Settings.System.getIntForUser(
+                    mContext.getContentResolver(),
+                    Settings.System.LOCKSCREEN_BATTERY_INFO,
+                    1,
+                    UserHandle.USER_CURRENT) == 1;
+            if (mShowLockscreenBatteryInfo != show) {
+                mShowLockscreenBatteryInfo = show;
+                mExecutor.execute(() -> {
+                    if (mVisible) {
+                        updateDeviceEntryIndication(false);
+                    }
+                });
+            }
+        });
     }
 
     @Nullable
@@ -514,8 +548,10 @@ public class KeyguardIndicationController {
         }
     }
 
-    public void setIndicationAreaTop(ViewGroup indicationAreaTop) {
-        mFaceIconView = indicationAreaTop.findViewById(R.id.face_unlock_icon);
+    public void setIndicationAreaTop(@Nullable ViewGroup indicationAreaTop) {
+        mFaceIconView = indicationAreaTop != null
+                ? indicationAreaTop.findViewById(R.id.face_unlock_icon)
+                : null;
         if (mFaceIconView != null) {
             mFaceIconView.updateColor();
         }
@@ -584,6 +620,10 @@ public class KeyguardIndicationController {
         mHideBiometricMessageHandler.cancel();
         mHideTransientMessageHandler.cancel();
         mBroadcastDispatcher.unregisterReceiver(mBroadcastReceiver);
+        if (mBatteryInfoSettingsObserver != null) {
+            mContext.getContentResolver().unregisterContentObserver(mBatteryInfoSettingsObserver);
+            mBatteryInfoSettingsObserver = null;
+        }
     }
 
     public String getPowerChargingString() {
@@ -1106,6 +1146,7 @@ public class KeyguardIndicationController {
             // If we unlock and return to keyguard quickly, previous error should not be shown
             hideTransientIndication();
         }
+        updateAlternateFastchargePolling();
     }
 
     private void setPersistentUnlockMessage(String persistentUnlockMessage) {
@@ -1459,28 +1500,31 @@ public class KeyguardIndicationController {
         }
 
         String batteryInfo = "";
-        boolean showbatteryInfo = Settings.System.getIntForUser(mContext.getContentResolver(),
-            Settings.System.LOCKSCREEN_BATTERY_INFO, 1, UserHandle.USER_CURRENT) == 1;
-         if (showbatteryInfo) {
+        if (mShowLockscreenBatteryInfo) {
+            final Locale locale = Locale.getDefault();
             List<String> chargingDetails = new ArrayList<>();
             if (mChargingCurrent >= 1_000_000f) {
-                chargingDetails.add(String.format(Locale.US, "%.1f",
-                        (mChargingCurrent / 1_000_000f)) + "A");
+                chargingDetails.add(String.format(locale, "%.1fA",
+                        (mChargingCurrent / 1_000_000f)));
             } else if (mChargingCurrent > 0) {
-                chargingDetails.add(String.format(Locale.US, "%.0f",
-                        (mChargingCurrent / 1000f)) + "mA");
+                chargingDetails.add(String.format(locale, "%.0fmA",
+                        (mChargingCurrent / 1000f)));
             }
             if (mChargingWattage > 0) {
-                chargingDetails.add(String.format(Locale.US, "%.1f",
-                        (mChargingWattage / 1_000_000f)) + "W");
+                chargingDetails.add(String.format(locale, "%.1fW",
+                        (mChargingWattage / 1_000_000f)));
             }
             if (mChargingVoltage > 0) {
-                chargingDetails.add(String.format(Locale.US, "%.1f",
-                        (mChargingVoltage / 1000000f)) + "V");
+                chargingDetails.add(String.format(locale, "%.1fV",
+                        (mChargingVoltage / 1000000f)));
             }
             if (mTemperature > 0) {
-                chargingDetails.add(String.format(Locale.US, "%.1f",
-                        (mTemperature / 10f)) + "°C");
+                final float tempC = mTemperature / 10f;
+                if ("fahrenhe".equals(locale.getUnicodeLocaleType("mu"))) {
+                    chargingDetails.add(String.format(locale, "%.1f°F", (tempC * 9f / 5f) + 32f));
+                } else {
+                    chargingDetails.add(String.format(locale, "%.1f°C", tempC));
+                }
             }
             if (!chargingDetails.isEmpty()) {
                 batteryInfo = "\n" + TextUtils.join(" · ", chargingDetails);
@@ -1624,15 +1668,30 @@ public class KeyguardIndicationController {
         mChargingWattage = mChargingCurrent * mChargingVoltage / 1_000_000f;
     }
 
+    private void updateAlternateFastchargePolling() {
+        if (!mAlternateFastchargeInfoUpdate || mHandler == null) {
+            return;
+        }
+        mHandler.removeCallbacks(mUpdateInfo);
+        if (mVisible && !mDozing && mPowerPluggedIn && mBatteryPropertiesRegistrar != null) {
+            mUpdateInfo.run();
+        }
+    }
+
     private final Runnable mUpdateInfo = new Runnable() {
         public void run() {
+            if (!mAlternateFastchargeInfoUpdate || !mVisible || mDozing
+                    || !mPowerPluggedIn || mBatteryPropertiesRegistrar == null) {
+                return;
+            }
             long now = SystemClock.uptimeMillis();
             long next = now + (1000 - now % 1000);
             try {
                 mBatteryPropertiesRegistrar.scheduleUpdate();
             } catch (RemoteException e) {
+                // ignore
             }
-            if (mVisible && mPowerPluggedIn) {
+            if (mBatteryStatus != null) {
                 updateChargingMeasurements(mBatteryStatus, true);
                 updateLockScreenBatteryMsg(false);
             }
@@ -1712,11 +1771,7 @@ public class KeyguardIndicationController {
                 }
             }
             if (mAlternateFastchargeInfoUpdate && (wasPluggedIn != mPowerPluggedIn)) {
-                if (mPowerPluggedIn) {
-                    mUpdateInfo.run();
-                } else {
-                    mHandler.removeCallbacks(mUpdateInfo);
-                }
+                updateAlternateFastchargePolling();
             }
 
             mKeyguardLogger.logRefreshBatteryInfo(isChargingOrFull, mPowerPluggedIn, mBatteryLevel,
@@ -1954,6 +2009,7 @@ public class KeyguardIndicationController {
 
         @Override
         public void onUserSwitchComplete(int userId) {
+            refreshLockscreenBatteryInfoSetting();
             if (mVisible) {
                 updateDeviceEntryIndication(false);
             }
@@ -2115,6 +2171,7 @@ public class KeyguardIndicationController {
                         hideBiometricMessage();
                         hideFaceUnlockRecognizingMessage();
                     }
+                    updateAlternateFastchargePolling();
                     updateDeviceEntryIndication(false);
                 }
 

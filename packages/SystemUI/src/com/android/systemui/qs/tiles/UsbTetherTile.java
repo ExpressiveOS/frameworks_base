@@ -99,15 +99,21 @@ public class UsbTetherTile extends QSTileImpl<BooleanState> {
         if (listening) {
             final IntentFilter filter = new IntentFilter();
             filter.addAction(UsbManager.ACTION_USB_STATE);
-            mContext.registerReceiver(mReceiver, filter);
+            mContext.registerReceiver(mReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
         } else {
             mContext.unregisterReceiver(mReceiver);
         }
     }
 
     @Override
+    protected void handleDestroy() {
+        handleSetListening(false);
+        super.handleDestroy();
+    }
+
+    @Override
     protected void handleClick(@Nullable Expandable expandable) {
-        if (mUsbConnected) {
+        if (mUsbConnected && mTetheringManager != null) {
             mTetheringManager.setUsbTethering(!mUsbTetherEnabled);
         }
     }
@@ -121,7 +127,7 @@ public class UsbTetherTile extends QSTileImpl<BooleanState> {
         @Override
         public void onReceive(Context context, Intent intent) {
             mUsbConnected = intent.getBooleanExtra(UsbManager.USB_CONNECTED, false);
-            if (mUsbConnected && mTetheringManager.isTetheringSupported()) {
+            if (mUsbConnected && mTetheringManager != null && mTetheringManager.isTetheringSupported()) {
                 mUsbTetherEnabled = intent.getBooleanExtra(UsbManager.USB_FUNCTION_RNDIS, false) ||
                         intent.getBooleanExtra(UsbManager.USB_FUNCTION_NCM, false);
             } else {

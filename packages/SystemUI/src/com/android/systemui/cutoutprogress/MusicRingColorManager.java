@@ -29,7 +29,7 @@ import android.util.TypedValue;
 import androidx.core.graphics.ColorUtils;
 import androidx.palette.graphics.Palette;
 
-import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MusicRingColorManager {
@@ -54,11 +54,18 @@ public final class MusicRingColorManager {
     private final Context mContext;
     private final Handler mMainHandler;
 
-    private final Executor mBgExecutor = Executors.newSingleThreadExecutor(r -> {
+    private final ExecutorService mBgExecutor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "MusicRingPalette");
         t.setPriority(Thread.MIN_PRIORITY);
         return t;
     });
+
+    public void shutdown() {
+        mCallback = null;
+        if (!mBgExecutor.isShutdown()) {
+            mBgExecutor.shutdownNow();
+        }
+    }
 
     private ColorCallback mCallback;
     private int mMode = MODE_ALBUM_ICON;
@@ -188,6 +195,7 @@ public final class MusicRingColorManager {
         final String capturedId = trackId;
         final boolean dark = isDarkMode();
 
+        if (mBgExecutor.isShutdown()) { sampled.recycle(); return; }
         mBgExecutor.execute(() -> {
             int color;
             try {

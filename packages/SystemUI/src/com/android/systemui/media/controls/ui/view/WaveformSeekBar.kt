@@ -41,6 +41,8 @@ class WaveformSeekBar @JvmOverloads constructor(
     private val progressPath = Path()
     private val backgroundRect = RectF()
     private val progressRect = RectF()
+    private var wavePointsX = FloatArray(256)
+    private var wavePointsY = FloatArray(256)
     
     private val trackHeight = 6f * density
     private val cornerRadius = 8f * density
@@ -171,10 +173,35 @@ class WaveformSeekBar @JvmOverloads constructor(
         }
     }
     
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        if (!isVisible) {
+            waveAnimator?.cancel()
+            waveAnimator = null
+            fadeAnimator?.cancel()
+            fadeAnimator = null
+        } else if (isPlaying && ValueAnimator.areAnimatorsEnabled() && waveAnimator?.isRunning != true) {
+            waveAmplitudeMultiplier = 1f
+            waveAnimator = ValueAnimator.ofFloat(0f, (2 * Math.PI).toFloat()).apply {
+                duration = 3500L
+                repeatCount = ValueAnimator.INFINITE
+                interpolator = LinearInterpolator()
+                addUpdateListener {
+                    wavePhase = it.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+        }
+    }
+
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         MediaSessionManager.get().removeListener(this)
         waveAnimator?.cancel()
+        waveAnimator = null
+        fadeAnimator?.cancel()
+        fadeAnimator = null
     }
     
     override fun onMediaColorsChanged(color: Int) {
@@ -298,40 +325,54 @@ class WaveformSeekBar @JvmOverloads constructor(
     ) {
         if (endX <= startX) return
         
-        val step = 2f * density
-        val points = mutableListOf<Pair<Float, Float>>()
-        
+        val step = (2f * density).coerceAtLeast(1f)
+        val estimated = (((endX - startX) / step).toInt() + 3).coerceAtLeast(2)
+        if (wavePointsX.size < estimated) {
+            wavePointsX = FloatArray(estimated)
+            wavePointsY = FloatArray(estimated)
+        }
+
+        var count = 0
         var x = startX
         while (x <= endX) {
-            val y = calculateWaveY(x, startX, endX, trackTop, progressLengthFactor)
-            points.add(Pair(x, y))
+            if (count >= wavePointsX.size) {
+                wavePointsX = wavePointsX.copyOf(wavePointsX.size * 2)
+                wavePointsY = wavePointsY.copyOf(wavePointsY.size * 2)
+            }
+            wavePointsX[count] = x
+            wavePointsY[count] = calculateWaveY(x, startX, endX, trackTop, progressLengthFactor)
+            count++
             x += step
         }
-        
-        if (points.isEmpty() || points.last().first < endX) {
-            val y = calculateWaveY(endX, startX, endX, trackTop, progressLengthFactor)
-            points.add(Pair(endX, y))
+
+        if (count == 0 || wavePointsX[count - 1] < endX) {
+            if (count >= wavePointsX.size) {
+                wavePointsX = wavePointsX.copyOf(wavePointsX.size * 2)
+                wavePointsY = wavePointsY.copyOf(wavePointsY.size * 2)
+            }
+            wavePointsX[count] = endX
+            wavePointsY[count] = calculateWaveY(endX, startX, endX, trackTop, progressLengthFactor)
+            count++
         }
-        
-        if (points.size < 2) {
+
+        if (count < 2) {
             progressPath.lineTo(endX, trackTop)
             return
         }
-        
-        for (i in 0 until points.size - 1) {
-            val p0 = if (i > 0) points[i - 1] else points[i]
-            val p1 = points[i]
-            val p2 = points[i + 1]
-            val p3 = if (i + 2 < points.size) points[i + 2] else points[i + 1]
-            
-            val tension = 0.5f
-            
-            val cp1x = p1.first + (p2.first - p0.first) * tension / 3f
-            val cp1y = p1.second + (p2.second - p0.second) * tension / 3f
-            val cp2x = p2.first - (p3.first - p1.first) * tension / 3f
-            val cp2y = p2.second - (p3.second - p1.second) * tension / 3f
-            
-            progressPath.cubicTo(cp1x, cp1y, cp2x, cp2y, p2.first, p2.second)
+
+        val tensionDiv3 = 0.5f / 3f
+        for (i in 0 until count - 1) {
+            val i0 = if (i > 0) i - 1 else i
+            val i1 = i
+            val i2 = i + 1
+            val i3 = if (i + 2 < count) i + 2 else i + 1
+
+            val cp1x = wavePointsX[i1] + (wavePointsX[i2] - wavePointsX[i0]) * tensionDiv3
+            val cp1y = wavePointsY[i1] + (wavePointsY[i2] - wavePointsY[i0]) * tensionDiv3
+            val cp2x = wavePointsX[i2] - (wavePointsX[i3] - wavePointsX[i1]) * tensionDiv3
+            val cp2y = wavePointsY[i2] - (wavePointsY[i3] - wavePointsY[i1]) * tensionDiv3
+
+            progressPath.cubicTo(cp1x, cp1y, cp2x, cp2y, wavePointsX[i2], wavePointsY[i2])
         }
     }
 

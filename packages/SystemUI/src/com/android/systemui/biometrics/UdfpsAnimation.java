@@ -39,7 +39,9 @@ import android.util.AttributeSet;
 import android.util.DisplayUtils;
 import android.util.Log;
 import android.util.MathUtils;
+import android.util.RotationUtils;
 import android.view.Gravity;
+import android.view.Surface;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.ImageView;
@@ -48,6 +50,7 @@ import android.graphics.Rect;
 import com.android.systemui.Dependency;
 import com.android.systemui.res.R;
 import com.android.systemui.biometrics.AuthController;
+import com.android.systemui.biometrics.shared.model.UdfpsOverlayParams;
 import com.android.systemui.plugins.statusbar.StatusBarStateController;
 import com.android.systemui.statusbar.policy.KeyguardStateController;
 
@@ -123,12 +126,16 @@ public class UdfpsAnimation extends ImageView {
 
         mAnimParams.format = PixelFormat.TRANSLUCENT;
         mAnimParams.type = WindowManager.LayoutParams.TYPE_VOLUME_OVERLAY; // it must be behind Udfps icon
-        mAnimParams.flags =  WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        mAnimParams.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                 | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                 | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
-        mAnimParams.gravity = Gravity.TOP | Gravity.CENTER;
+        mAnimParams.setFitInsetsTypes(0);
+        mAnimParams.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        mAnimParams.gravity = Gravity.TOP | Gravity.LEFT;
 
-        updatePosition();
+        updatePosition(null);
 
         setScaleType(ImageView.ScaleType.CENTER_INSIDE);
     }
@@ -182,7 +189,7 @@ public class UdfpsAnimation extends ImageView {
             if (res == 0) return null;
             mStyleNames = mApkResources.getStringArray(res);
         }
-        if (mStyleNames == null || styleIdx >= mStyleNames.length) {
+        if (mStyleNames == null || styleIdx <= 0 || styleIdx >= mStyleNames.length) {
             return null;
         }
         String drawableName = mStyleNames[styleIdx];
@@ -207,25 +214,49 @@ public class UdfpsAnimation extends ImageView {
     }
 
     public void updatePosition() {
-        Point displaySize = new Point();
-        mWindowManager.getDefaultDisplay().getRealSize(displaySize);
-        boolean isFullResolution = displaySize.y > 3000; 
-        Point udfpsLocation = mAuthController.getUdfpsLocation();
-        float scaleFactor = getDisplayFactor();
-        float udfpsRadius = isFullResolution ? mAuthController.getUdfpsRadius() : mProps.getLocation().sensorRadius;
-        float udfpsLocationY = isFullResolution && udfpsLocation != null ? udfpsLocation.y : mProps.getLocation().sensorLocationY;
-        int animationOffset = (int) (mContext.getResources().getDimensionPixelSize(R.dimen.udfps_animation_offset) * scaleFactor);
-        mAnimParams.y = (int) (udfpsLocationY * scaleFactor) - (int) (udfpsRadius * scaleFactor)
-                        - (mAnimationSize / 2) + animationOffset;
+        updatePosition(null);
+    }
+
+    public void updatePosition(UdfpsOverlayParams overlayParams) {
+        final float scaleFactor;
+        final Rect bounds;
+        if (overlayParams != null && !overlayParams.getSensorBounds().isEmpty()) {
+            scaleFactor = overlayParams.getScaleFactor();
+            bounds = new Rect(overlayParams.getSensorBounds());
+            final int rotation = overlayParams.getRotation();
+            if (rotation != Surface.ROTATION_0
+                    && overlayParams.getNaturalDisplayWidth() > 0
+                    && overlayParams.getNaturalDisplayHeight() > 0) {
+                RotationUtils.rotateBounds(
+                        bounds,
+                        overlayParams.getNaturalDisplayWidth(),
+                        overlayParams.getNaturalDisplayHeight(),
+                        rotation);
+            }
+        } else if (mProps != null && mProps.isAnyUdfpsType()) {
+            scaleFactor = getDisplayFactor();
+            bounds = new Rect(mProps.getLocation().getRect());
+            bounds.scale(scaleFactor);
+        } else {
+            return;
+        }
+        final int animationOffset = (int) (mContext.getResources()
+                .getDimensionPixelSize(R.dimen.udfps_animation_offset) * scaleFactor);
+        mAnimParams.x = bounds.centerX() - (mAnimationSize / 2);
+        mAnimParams.y = bounds.centerY() - (mAnimationSize / 2) + animationOffset;
+        if (isAttachedToWindow()) {
+            try {
+                mWindowManager.updateViewLayout(this, mAnimParams);
+            } catch (RuntimeException e) {
+                Log.w(LOG_TAG, "Error updating animation layout", e);
+            }
+        }
         if (DEBUG) {
-            Log.d(LOG_TAG, "updatePosition: displaySize=" + displaySize + 
-                           ", isFullResolution=" + isFullResolution + 
-                           ", udfpsLocation=" + udfpsLocation + 
-                           ", udfpsRadius=" + udfpsRadius + 
-                           ", scaleFactor=" + scaleFactor + 
-                           ", udfpsLocationY=" + udfpsLocationY + 
-                           ", animationOffset=" + animationOffset + 
-                           ", mAnimParams.y=" + mAnimParams.y);
+            Log.d(LOG_TAG, "updatePosition: bounds=" + bounds
+                    + ", scaleFactor=" + scaleFactor
+                    + ", animationOffset=" + animationOffset
+                    + ", x=" + mAnimParams.x
+                    + ", y=" + mAnimParams.y);
         }
     }
 
@@ -286,6 +317,10 @@ public class UdfpsAnimation extends ImageView {
             mKeyguardStateController.removeCallback(keyguardStateCallback);
             mAnimationAdded = false;
         }
+    }
+
+    public boolean isKeyguard() {
+        return mIsKeyguard;
     }
 
     public void setIsKeyguard(boolean isKeyguard) {

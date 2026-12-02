@@ -65,7 +65,7 @@ internal class DotWaveStyleRenderer(
     }
 
     override fun draw(canvas: Canvas, viewWidth: Int, viewHeight: Int) {
-        val count = barRects.size
+        val count = minOf(barRects.size, currentHeights.size)
 
         for (i in 0 until count) {
             val rect = barRects[i]

@@ -2219,14 +2219,8 @@ public class DisplayModeDirector {
             if (mRefreshRateChangeable != changeable || mPeakRefreshRate != peakRefreshRate) {
                 mRefreshRateChangeable = changeable;
                 mPeakRefreshRate = peakRefreshRate;
-                if (changeable) {
-                    synchronized (mLock) {
-                        updateFlickerRefreshRateVotes();
-                    }
-                } else {
-                    updateSensorStatus();
-                    updateFlickerRefreshRateVotes();
-                }
+                updateSensorStatus();
+                updateFlickerRefreshRateVotes();
             }
         }
 

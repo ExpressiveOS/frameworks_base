@@ -25,10 +25,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -37,7 +37,6 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -117,6 +116,7 @@ private fun ClipboardStashItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = SizeButton)
             .clip(ShapeSm)
             .background(DarkCard.copy(alpha = AlphaGlass))
             .clickable {
@@ -181,12 +181,7 @@ private fun ClipboardStashItem(
             Icons.Filled.ContentCopy,
             null,
             tint = IslandTone.ACCENT.tint,
-            modifier = Modifier
-                .size(SizeIconSm)
-                .clickable {
-                    if (item.isImage && item.imageUri != null) interactor.copyUriToClipboard(item.imageUri)
-                    else interactor.copyToClipboard(item.preview)
-                },
+            modifier = Modifier.size(SizeIconSm),
         )
     }
 }
@@ -197,6 +192,7 @@ private fun ClipboardSingleItem(event: IslandEvent.Clipboard, interactor: Island
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = SizeButton)
                 .clip(ShapeSm)
                 .background(DarkCard.copy(alpha = AlphaGlass))
                 .clickable {
@@ -230,13 +226,7 @@ private fun ClipboardSingleItem(event: IslandEvent.Clipboard, interactor: Island
                 Icons.Filled.ContentCopy,
                 null,
                 tint = IslandTone.ACCENT.tint,
-                modifier = Modifier
-                    .size(SizeIconSm)
-                    .wrapContentWidth()
-                    .clickable {
-                        interactor.copyToClipboard(event.preview)
-                        interactor.collapseIsland()
-                    },
+                modifier = Modifier.size(SizeIconSm),
             )
         }
     }
@@ -279,16 +269,11 @@ internal fun RowScope.CompactClipboardRow(
         modifier = Modifier.weight(1f),
     )
     Spacer(Modifier.width(SpaceMd))
-    Surface(
+    ActionChip(
+        label = stringResource(R.string.ax_dynamic_bar_dismiss),
+        color = IslandTone.ACCENT.tint,
+        bg = IslandTone.ACCENT.tint.copy(alpha = AlphaIconBg),
+        compact = true,
         onClick = { interactor.dismissEvent(event) },
-        shape = ShapeChip,
-        color = IslandTone.ACCENT.tint.copy(alpha = AlphaIconBg),
-    ) {
-        Text(
-            stringResource(R.string.ax_dynamic_bar_dismiss),
-            color = IslandTone.ACCENT.tint,
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(horizontal = SpaceLg, vertical = SpaceSm),
-        )
-    }
+    )
 }

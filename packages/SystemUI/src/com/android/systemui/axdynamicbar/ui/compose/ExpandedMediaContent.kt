@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
 import android.graphics.drawable.LayerDrawable
+import android.os.SystemClock
 import android.util.TypedValue
 import android.view.HapticFeedbackConstants
 import android.widget.SeekBar
@@ -27,6 +28,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -34,6 +36,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -59,7 +62,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,6 +70,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -81,6 +84,7 @@ import com.android.systemui.res.R
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.systemui.media.controls.ui.view.WaveformSeekBar
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
@@ -120,15 +124,10 @@ internal fun MediaCard(event: IslandEvent.Media, interactor: IslandActions) {
             modifier = Modifier.fillMaxWidth().padding(SpaceXxl),
             verticalArrangement = Arrangement.spacedBy(SpaceMd),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(SpaceLg),
-            ) {
-                // Art + titles open the app; the transport to the right stays its own target.
+            val mediaHeaderInfo: @Composable (Modifier) -> Unit = { headerMod ->
+                // Art + titles open the app; the transport stays its own target.
                 Row(
-                    modifier = Modifier
-                        .weight(1f)
+                    modifier = headerMod
                         .clip(ShapeLg)
                         .clickable {
                             interactor.openMediaApp()
@@ -192,8 +191,29 @@ internal fun MediaCard(event: IslandEvent.Media, interactor: IslandActions) {
                         }
                     }
                 }
+            }
 
-                MediaTransport(event, interactor, accent)
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val stackTransport = maxWidth < 340.dp || LocalDensity.current.fontScale > 1.3f
+                if (stackTransport) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(SpaceSm),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        mediaHeaderInfo(Modifier.fillMaxWidth())
+                        MediaTransport(event, interactor, accent)
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(SpaceLg),
+                    ) {
+                        mediaHeaderInfo(Modifier.weight(1f))
+                        MediaTransport(event, interactor, accent)
+                    }
+                }
             }
 
             if (event.duration > 0L) {
@@ -360,17 +380,18 @@ private fun MediaSeekBar(
     val interactorRef = rememberUpdatedState(interactor)
     val durationRef = rememberUpdatedState(durationMs)
     val swipeLock = LocalDismissSwipeLock.current
+    val animationsAllowed = LocalAxAnimationsAllowed.current
 
-    LaunchedEffect(mediaKey, positionMs, durationMs, isPlaying, speed) {
+    LaunchedEffect(mediaKey, positionMs, durationMs, isPlaying, speed, isScrubbing, animationsAllowed) {
         if (isScrubbing) return@LaunchedEffect
         displayFraction = serverFraction
-        if (!isPlaying || durationMs <= 0L) return@LaunchedEffect
+        if (!isPlaying || durationMs <= 0L || !animationsAllowed) return@LaunchedEffect
         val startProgressMs = positionMs
-        val startNanos = withFrameNanos { it }
+        val startRealtimeMs = SystemClock.elapsedRealtime()
         while (true) {
-            val frameNanos = withFrameNanos { it }
+            delay(250L)
             if (isScrubbing) break
-            val elapsedMs = (frameNanos - startNanos) / 1_000_000L
+            val elapsedMs = SystemClock.elapsedRealtime() - startRealtimeMs
             val interpolated =
                 ((startProgressMs + elapsedMs * speed) / durationMs).coerceIn(0f, 1f)
             displayFraction = interpolated
@@ -397,7 +418,7 @@ private fun MediaSeekBar(
         Box(
             modifier = Modifier
                 .weight(1f)
-                .height(SeekBarHeight)
+                .heightIn(min = SizeButton)
                 .pointerInput(swipeLock) {
                     awaitEachGesture {
                         awaitPointerEvent()
@@ -413,6 +434,7 @@ private fun MediaSeekBar(
                 }
                 .pointerInput("tap") {
                     detectTapGestures { offset ->
+                        if (size.width <= 0) return@detectTapGestures
                         val fraction = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
                         displayFraction = fraction
                         interactorRef.value.seekTo((fraction * durationRef.value).toLong())
@@ -421,6 +443,7 @@ private fun MediaSeekBar(
                 .pointerInput("drag") {
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
+                            if (size.width <= 0) return@detectHorizontalDragGestures
                             isScrubbing = true
                             displayFraction = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
                         },
@@ -432,6 +455,7 @@ private fun MediaSeekBar(
                         },
                         onDragCancel = { isScrubbing = false },
                         onHorizontalDrag = { change, _ ->
+                            if (size.width <= 0) return@detectHorizontalDragGestures
                             displayFraction =
                                 (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
                             change.consume()
@@ -444,23 +468,33 @@ private fun MediaSeekBar(
                 AndroidView(
                     factory = { context ->
                         WaveformSeekBar(context).apply {
+                            followsMediaColors = false
                             max = 10_000
                             setWaveformColor(accentArgb)
                             setThumbColor(accentArgb)
+                            tag = accentArgb
                             isEnabled = false
                         }
                     },
                     update = { bar ->
                         val target = (displayFraction * 10_000f).toInt().coerceIn(0, 10_000)
                         if (bar.progress != target) bar.progress = target
+                        if (bar.tag != accentArgb) {
+                            bar.setWaveformColor(accentArgb)
+                            bar.setThumbColor(accentArgb)
+                            bar.tag = accentArgb
+                        }
+                        val shouldAnimate = isPlaying && !isScrubbing && animationsAllowed
                         when {
-                            isPlaying && !bar.isPlaying -> bar.startWaveAnimation()
-                            !isPlaying && bar.isPlaying -> bar.stopWaveAnimation()
+                            shouldAnimate && !bar.isPlaying -> bar.startWaveAnimation()
+                            !shouldAnimate && bar.isPlaying -> bar.stopWaveAnimation()
                         }
                     },
+                    onRelease = { it.stopWaveAnimation() },
                     modifier = Modifier.fillMaxWidth().height(SeekBarHeight),
                 )
             } else {
+                val lastStyle = remember { intArrayOf(0, 0, -1) }
                 AndroidView(
                     factory = { context ->
                         SeekBar(context).apply {
@@ -506,31 +540,37 @@ private fun MediaSeekBar(
                     },
                     update = { bar ->
                         val target = (displayFraction * 10_000f).toInt().coerceIn(0, 10_000)
-                        bar.progress = target
-
-                        (bar.thumb as? GradientDrawable)?.setColor(accentArgb)
+                        if (bar.progress != target) bar.progress = target
 
                         val alpha = if (isPlaying) 255 else (255 * 0.55f).toInt()
-                        bar.thumb?.alpha = alpha
-
                         val layer = bar.progressDrawable as? LayerDrawable
-
-                        layer?.findDrawableByLayerId(android.R.id.background)
-                            ?.setTint(trackAlphaArgb)
-                        layer?.findDrawableByLayerId(android.R.id.secondaryProgress)
-                            ?.setTint(
-                                com.android.internal.graphics.ColorUtils
-                                    .setAlphaComponent(accentArgb, 60)
-                            )
-
                         val squiggle = layer
                             ?.findDrawableByLayerId(android.R.id.progress) as? SquigglyProgress
-                        squiggle?.apply {
-                            setTint(accentArgb)
-                            setAlpha(alpha)
-                            animate = isPlaying && !isScrubbing && ValueAnimator.areAnimatorsEnabled()
+
+                        if (lastStyle[0] != accentArgb || lastStyle[1] != trackAlphaArgb || lastStyle[2] != alpha) {
+                            lastStyle[0] = accentArgb
+                            lastStyle[1] = trackAlphaArgb
+                            lastStyle[2] = alpha
+                            (bar.thumb as? GradientDrawable)?.setColor(accentArgb)
+                            bar.thumb?.alpha = alpha
+                            layer?.findDrawableByLayerId(android.R.id.background)
+                                ?.setTint(trackAlphaArgb)
+                            layer?.findDrawableByLayerId(android.R.id.secondaryProgress)
+                                ?.setTint(
+                                    com.android.internal.graphics.ColorUtils
+                                        .setAlphaComponent(accentArgb, 60)
+                                )
+                            squiggle?.setTint(accentArgb)
+                            squiggle?.setAlpha(alpha)
+                            layer?.alpha = alpha
                         }
-                        layer?.alpha = alpha
+
+                        squiggle?.animate = isPlaying && !isScrubbing && animationsAllowed
+                    },
+                    onRelease = { bar ->
+                        ((bar.progressDrawable as? LayerDrawable)
+                            ?.findDrawableByLayerId(android.R.id.progress) as? SquigglyProgress)
+                            ?.animate = false
                     },
                     modifier = Modifier.fillMaxWidth().height(SeekBarHeight),
                 )
@@ -649,13 +689,14 @@ private fun Modifier.squishAnimation(toggleCount: Int): Modifier {
     val scaleX = remember { Animatable(1f, visibilityThreshold = 0.01f) }
     val scaleY = remember { Animatable(1f, visibilityThreshold = 0.01f) }
     val currentToggleCount by rememberUpdatedState(toggleCount)
+    val animationsAllowed by rememberUpdatedState(LocalAxAnimationsAllowed.current)
     LaunchedEffect(Unit) {
         snapshotFlow { currentToggleCount }
             .drop(1)
             .collectLatest {
                 scaleX.snapTo(1f)
                 scaleY.snapTo(1f)
-                if (!ValueAnimator.areAnimatorsEnabled()) return@collectLatest
+                if (!animationsAllowed || !ValueAnimator.areAnimatorsEnabled()) return@collectLatest
                 coroutineScope {
                     launch {
                         scaleX.animateTo(
