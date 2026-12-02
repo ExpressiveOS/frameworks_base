@@ -16,6 +16,8 @@
 
 package com.android.systemui.keyguard.dagger;
 
+import com.android.systemui.dagger.qualifiers.Main;
+import com.android.systemui.Flags;
 import android.app.IActivityTaskManager;
 import android.app.trust.TrustManager;
 import android.content.Context;

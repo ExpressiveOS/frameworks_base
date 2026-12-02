@@ -96,7 +96,7 @@ public class LensScreenshotReceiver extends BroadcastReceiver {
                     .setClipData(clipdata);
             try {
                 mActionExecutor.launchIntentAsync(
-                        lensIntent, mScreenshotUserHandle, false,
+                        lensIntent, mScreenshotUserHandle,
                         /* activityOptions */ null, /* transitionCoordinator */ null);
 
             } catch (Exception e) {

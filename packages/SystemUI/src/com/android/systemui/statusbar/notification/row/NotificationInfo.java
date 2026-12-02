@@ -16,6 +16,7 @@
 
 package com.android.systemui.statusbar.notification.row;
 
+import android.app.AlertDialog;
 import static android.app.Notification.EXTRA_BUILDER_APPLICATION_INFO;
 import static android.app.NotificationManager.IMPORTANCE_DEFAULT;
 import static android.app.NotificationManager.IMPORTANCE_LOW;
@@ -364,24 +365,29 @@ public class NotificationInfo extends LinearLayout implements NotificationGuts.G
                     if (isKeyguardLocked()) {
                         return;
                     }
-                    final SystemUIDialog killDialog = new SystemUIDialog(mContext);
-                    killDialog.setTitle(mContext.getText(R.string.force_stop_dlg_title));
-                    killDialog.setMessage(mContext.getText(R.string.force_stop_dlg_text));
-                    killDialog.setPositiveButton(
-                            android.R.string.ok, new DialogInterface.OnClickListener() {
-                        public void onClick(DialogInterface dialog, int which) {
-                            final int userId = mSbn != null ?
-                                mSbn.getUser().getIdentifier() : UserHandle.myUserId();
-                            try {
-                                ActivityManager.getService().forceStopPackage(mPackageName, userId);
-                            } catch (Exception re) {
-                                Log.w(TAG, "Force stop failed for " + mPackageName, re);
-                            } finally {
-                                closeGutsIfOpen();
-                            }
-                        }
-                    });
-                    killDialog.setNegativeButton(android.R.string.cancel, null);
+                    final AlertDialog killDialog = new AlertDialog.Builder(
+                            mContext, R.style.Theme_SystemUI_Dialog)
+                            .setTitle(mContext.getText(R.string.force_stop_dlg_title))
+                            .setMessage(mContext.getText(R.string.force_stop_dlg_text))
+                            .setPositiveButton(
+                                    android.R.string.ok, new DialogInterface.OnClickListener() {
+                                public void onClick(DialogInterface dialog, int which) {
+                                    final int userId = mSbn != null ?
+                                        mSbn.getUser().getIdentifier() : UserHandle.myUserId();
+                                    try {
+                                        ActivityManager.getService().forceStopPackage(
+                                                mPackageName, userId);
+                                    } catch (Exception re) {
+                                        Log.w(TAG, "Force stop failed for " + mPackageName, re);
+                                    } finally {
+                                        closeGutsIfOpen();
+                                    }
+                                }
+                            })
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .create();
+                    SystemUIDialog.applyFlags(killDialog);
+                    SystemUIDialog.setShowForAllUsers(killDialog, true);
                     killDialog.show();
                 }
             });

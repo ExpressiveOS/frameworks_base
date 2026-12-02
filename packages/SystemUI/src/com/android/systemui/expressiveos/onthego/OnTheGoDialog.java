@@ -17,6 +17,7 @@
 
 package com.android.systemui.expressiveos.onthego;
 
+import android.app.AlertDialog;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
@@ -39,9 +40,8 @@ import android.widget.TextView;
 
 import com.android.internal.util.expressiveos.OnTheGoUtils;
 import com.android.systemui.res.R;
-import com.android.systemui.statusbar.phone.SystemUIDialog;
 
-public class OnTheGoDialog extends SystemUIDialog {
+public class OnTheGoDialog extends AlertDialog {
 
     private static final float MIN_ALPHA = 0.15f;
 
@@ -65,7 +65,7 @@ public class OnTheGoDialog extends SystemUIDialog {
     };
 
     public OnTheGoDialog(Context ctx) {
-        super(ctx);
+        super(ctx, R.style.Theme_SystemUI_Dialog);
         mContext = ctx;
         final Resources r = mContext.getResources();
         mOnTheGoDialogLongTimeout =
@@ -169,14 +169,14 @@ public class OnTheGoDialog extends SystemUIDialog {
     }
 
     @Override
-    protected void start() {
-        super.start();
+    protected void onStart() {
+        super.onStart();
         dismissOnTheGoDialog(mOnTheGoDialogLongTimeout);
     }
 
     @Override
-    protected void stop() {
-        super.stop();
+    protected void onStop() {
+        super.onStop();
         removeAllOnTheGoDialogCallbacks();
     }
 
