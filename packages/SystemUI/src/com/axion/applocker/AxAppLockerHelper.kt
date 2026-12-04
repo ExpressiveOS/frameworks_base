@@ -27,6 +27,7 @@ import com.android.internal.app.IAppSessionListener
 import com.android.systemui.CoreStartable
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Main
+import com.android.systemui.scene.shared.flag.SceneContainerFlag
 import com.android.systemui.shade.QuickSettingsControllerImpl
 import com.android.systemui.shade.ShadeController
 import com.android.systemui.statusbar.policy.KeyguardStateController
@@ -84,7 +85,9 @@ class AxAppLockerHelper @Inject constructor(
                 pendingNotifOnly.keys.removeAll { it.endsWith(suffix) }
             }
             mainExecutor.execute {
-                qsController.get().onAppLockerUpdated(packageName)
+                if (!SceneContainerFlag.isEnabled) {
+                    qsController.get().onAppLockerUpdated(packageName)
+                }
                 refreshState()
             }
         }
@@ -103,7 +106,9 @@ class AxAppLockerHelper @Inject constructor(
                 if (notifOnly) {
                     shadeController.get().animateExpandShade()
                 }
-                qsController.get().onAppLockerUpdated(packageName)
+                if (!SceneContainerFlag.isEnabled) {
+                    qsController.get().onAppLockerUpdated(packageName)
+                }
                 refreshState()
             }
         }
@@ -116,7 +121,9 @@ class AxAppLockerHelper @Inject constructor(
                 sessionAuthCache[key] = true
             }
             mainExecutor.execute {
-                qsController.get().onAppLockerUpdated(packageName)
+                if (!SceneContainerFlag.isEnabled) {
+                    qsController.get().onAppLockerUpdated(packageName)
+                }
                 refreshState()
             }
         }

@@ -24,6 +24,7 @@ import android.view.View
 import android.view.ViewTreeObserver
 import com.android.systemui.Dependency
 import com.android.systemui.keyguard.KeyguardUnlockAnimationController
+import com.android.systemui.scene.shared.flag.SceneContainerFlag
 import com.android.systemui.statusbar.StatusBarState.KEYGUARD
 import com.android.systemui.statusbar.StatusBarState.SHADE_LOCKED
 import com.android.systemui.statusbar.phone.ScrimController
@@ -64,10 +65,14 @@ class ScrimUtils private constructor(context: Context?) {
     }
 
     private val mScrimController: ScrimController? by lazy {
-        try {
-            Dependency.get(ScrimController::class.java)
-        } catch (e: Exception) {
+        if (SceneContainerFlag.isEnabled) {
             null
+        } else {
+            try {
+                Dependency.get(ScrimController::class.java)
+            } catch (e: Exception) {
+                null
+            }
         }
     }
 
