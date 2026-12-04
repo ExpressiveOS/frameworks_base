@@ -995,7 +995,9 @@ void BootAnimation::initShaders() {
 
     // Custom shader means bootanimation uses a shader.txt included in the .zip
     // If there is no shader.txt, fallback to dynamic coloring or bounded shader
+    mHasCustomShader = false;
     if (mAnimation != nullptr && readFile(mAnimation->zip, "shader.txt", shaderString)) {
+        mHasCustomShader = true;
         fragmentShaderSource = (const GLchar*)shaderString.c_str();
     } else if (dynamicColoringEnabled) {
         fragmentShaderSource = (const GLchar*)IMAGE_FRAG_DYNAMIC_COLORING_SHADER_SOURCE;
@@ -1998,15 +2000,43 @@ bool BootAnimation::playAnimation(const Animation& animation) {
                         glUniform1f(mImageColorProgressLocation, colorProgress);
                     }
 
-                    // Use animation resolution for rendering even at hi-dpi display resolution
-                    glUniform2f(mDisplaySizeLocation,
-                                static_cast<float>(animation.width),
-                                static_cast<float>(animation.height));
-                    glUniform4f(mImageBoundingBoxLocation,
-                                static_cast<float>(frame.trimX),
-                                static_cast<float>(frame.trimY),
-                                static_cast<float>(frame.trimWidth),
-                                static_cast<float>(frame.trimHeight));
+                    if (mHasCustomShader) {
+                        // Custom shader.txt expects coordinates in animation space.
+                        glUniform2f(mDisplaySizeLocation,
+                                    static_cast<float>(animation.width),
+                                    static_cast<float>(animation.height));
+                        glUniform4f(mImageBoundingBoxLocation,
+                                    static_cast<float>(frame.trimX),
+                                    static_cast<float>(frame.trimY),
+                                    static_cast<float>(frame.trimWidth),
+                                    static_cast<float>(frame.trimHeight));
+                    } else {
+                        // Restore EOS 1.3.1 centered scaling without aspect-ratio stretching.
+                        const float ratioW = display.initWidth > 0
+                                ? static_cast<float>(display.width) /
+                                          static_cast<float>(display.initWidth)
+                                : 1.0f;
+                        const float ratioH = display.initHeight > 0
+                                ? static_cast<float>(display.height) /
+                                          static_cast<float>(display.initHeight)
+                                : 1.0f;
+                        const float animationX =
+                                (static_cast<float>(display.width) -
+                                 static_cast<float>(animation.width) * ratioW) *
+                                0.5f;
+                        const float animationY =
+                                (static_cast<float>(display.height) -
+                                 static_cast<float>(animation.height) * ratioH) *
+                                0.5f;
+                        glUniform2f(mDisplaySizeLocation,
+                                    static_cast<float>(display.width),
+                                    static_cast<float>(display.height));
+                        glUniform4f(mImageBoundingBoxLocation,
+                                    animationX + static_cast<float>(frame.trimX) * ratioW,
+                                    animationY + static_cast<float>(frame.trimY) * ratioH,
+                                    static_cast<float>(frame.trimWidth) * ratioW,
+                                    static_cast<float>(frame.trimHeight) * ratioH);
+                    }
                     GLint positionLocation = glGetAttribLocation(mImageShader, A_POSITION);
                     glEnableVertexAttribArray(positionLocation);
                     glVertexAttribPointer(positionLocation, 2, GL_FLOAT, GL_FALSE, 0,

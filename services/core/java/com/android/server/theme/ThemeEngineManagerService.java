@@ -60,6 +60,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.xmlpull.v1.XmlPullParser;
+import org.xmlpull.v1.XmlPullParserFactory;
 import org.xmlpull.v1.XmlPullParserException;
 
 import java.io.IOException;
@@ -292,7 +293,7 @@ public class ThemeEngineManagerService extends SystemService {
                 mIconMaskList.clear();
             }
 
-        } catch (JSONException e) {
+        } catch (JSONException | RuntimeException e) {
             Slog.e(TAG, "Failed to parse theme config", e);
         }
     }
@@ -339,6 +340,9 @@ public class ThemeEngineManagerService extends SystemService {
             }
 
             String resCategory = null;
+            boolean isIconPackOverlay =
+                    "android.theme.customization.icon_pack.android".equals(overlayCategory)
+                    || "android.theme.customization.icon_pack.systemui".equals(overlayCategory);
             if ("android.theme.customization.signal_icon".equals(overlayCategory)) {
                 resCategory = "signal";
             } else if ("android.theme.customization.wifi_icon".equals(overlayCategory)) {
@@ -358,7 +362,12 @@ public class ThemeEngineManagerService extends SystemService {
             for (String name : knownNames) {
                 if (themeResources.getIdentifier(name, "drawable", packageName) != 0) {
                     allTargets.add(name);
-                    if (resCategory != null) mResourceCategoryCache.put(name, resCategory);
+                    if (isIconPackOverlay) {
+                        String fallbackCat = name.startsWith("ic_wifi_") ? "wifi" : "signal";
+                        mResourceCategoryCache.putIfAbsent(name, fallbackCat);
+                    } else if (resCategory != null) {
+                        mResourceCategoryCache.put(name, resCategory);
+                    }
                 }
             }
         }
@@ -376,10 +385,7 @@ public class ThemeEngineManagerService extends SystemService {
         Resources res = getThemeResources(packageName);
         if (res == null) return;
 
-        int resId = res.getIdentifier("appfilter", "xml", packageName);
-        if (resId == 0) return;
-
-        parseAppFilter(res, resId, packageName, mIconPackMap);
+        parseAppFilter(res, packageName, mIconPackMap);
     }
 
     private void loadPerAppIconPack(String iconPackPackage) {
@@ -388,18 +394,51 @@ public class ThemeEngineManagerService extends SystemService {
         Resources res = getThemeResources(iconPackPackage);
         if (res == null) return;
 
-        int resId = res.getIdentifier("appfilter", "xml", iconPackPackage);
-        if (resId == 0) return;
-
         Map<ComponentName, String> map = new ConcurrentHashMap<>();
-        parseAppFilter(res, resId, iconPackPackage, map);
-        mPerAppIconPackMaps.put(iconPackPackage, map);
+        parseAppFilter(res, iconPackPackage, map);
+        if (!map.isEmpty()) {
+            mPerAppIconPackMaps.put(iconPackPackage, map);
+        }
     }
 
-    private void parseAppFilter(Resources res, int resId, String packageName,
+    private static boolean hasAppFilter(@NonNull Resources res, @NonNull String packageName) {
+        if (res.getIdentifier("appfilter", "xml", packageName) != 0) {
+            return true;
+        }
+        if (res.getIdentifier("appfilter", "raw", packageName) != 0) {
+            return true;
+        }
+        try (java.io.InputStream is = res.getAssets().open("appfilter.xml")) {
+            return is != null;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private void parseAppFilter(Resources res, String packageName,
             Map<ComponentName, String> targetMap) {
+        java.io.InputStream assetStream = null;
+        android.content.res.XmlResourceParser xmlResParser = null;
         try {
-            XmlPullParser parser = res.getXml(resId);
+            final XmlPullParser parser;
+            int resId = res.getIdentifier("appfilter", "xml", packageName);
+            if (resId != 0) {
+                xmlResParser = res.getXml(resId);
+                parser = xmlResParser;
+            } else {
+                try {
+                    assetStream = res.getAssets().open("appfilter.xml");
+                } catch (Exception ignored) {
+                    int rawId = res.getIdentifier("appfilter", "raw", packageName);
+                    if (rawId != 0) {
+                        assetStream = res.openRawResource(rawId);
+                    }
+                }
+                if (assetStream == null) return;
+                XmlPullParserFactory factory = XmlPullParserFactory.newInstance();
+                parser = factory.newPullParser();
+                parser.setInput(assetStream, "UTF-8");
+            }
             int eventType = parser.getEventType();
             while (eventType != XmlPullParser.END_DOCUMENT) {
                 String tagName = parser.getName();
@@ -435,8 +474,21 @@ public class ThemeEngineManagerService extends SystemService {
                 }
                 eventType = parser.next();
             }
-        } catch (XmlPullParserException | IOException e) {
+        } catch (Exception e) {
             Slog.w(TAG, "Failed to parse appfilter.xml for " + packageName, e);
+        } finally {
+            if (xmlResParser != null) {
+                try {
+                    xmlResParser.close();
+                } catch (Exception ignored) {
+                }
+            }
+            if (assetStream != null) {
+                try {
+                    assetStream.close();
+                } catch (Exception ignored) {
+                }
+            }
         }
     }
 
@@ -469,18 +521,52 @@ public class ThemeEngineManagerService extends SystemService {
     }
 
     @Nullable
+    private String resolveOverlayPackageForCategoryLocked(
+            @NonNull String resourceName, @Nullable String category) {
+        if (category != null) {
+            String pkg = mCategoryThemes.get(category);
+            if (pkg != null) return pkg;
+
+            pkg = mCategoryThemes.get("statusbar_" + category);
+            if (pkg != null) return pkg;
+
+            if ("wifi".equals(category) || CATEGORY_STATUSBAR_WIFI.equals(category)) {
+                pkg = mCategoryThemes.get("android.theme.customization.wifi_icon");
+                if (pkg != null) return pkg;
+            } else if ("signal".equals(category) || CATEGORY_STATUSBAR_SIGNAL.equals(category)) {
+                pkg = mCategoryThemes.get("android.theme.customization.signal_icon");
+                if (pkg != null) return pkg;
+            } else if (CATEGORY_ANDROID.equals(category)) {
+                pkg = mCategoryThemes.get("android.theme.customization.icon_pack.android");
+                if (pkg != null) return pkg;
+            } else if (CATEGORY_SYSTEMUI.equals(category)) {
+                pkg = mCategoryThemes.get("android.theme.customization.icon_pack.systemui");
+                if (pkg != null) return pkg;
+            }
+        }
+
+        // Fall back to active system icon pack (android) for Wi-Fi / Signal bars when no
+        // dedicated wifi_icon / signal_icon overlay overrides them.
+        if (resourceName.startsWith("ic_wifi_signal_")
+                || resourceName.startsWith("ic_signal_cellular_")) {
+            String androidPack = mCategoryThemes.get("android.theme.customization.icon_pack.android");
+            if (androidPack != null) {
+                Set<String> targets = mTargetArrayCache.get(androidPack);
+                if (targets != null && targets.contains(resourceName)) {
+                    return androidPack;
+                }
+            }
+        }
+        return null;
+    }
+
+    @Nullable
     private String getThemePackageForResource(@NonNull String resourceName) {
         String category = mResourceCategoryCache.get(resourceName);
 
-        if (category != null && mCategoryThemes.containsKey(category)) {
-            return mCategoryThemes.get(category);
-        }
-
-        if (category != null) {
-            String aliasCategory = "statusbar_" + category;
-            if (mCategoryThemes.containsKey(aliasCategory)) {
-                return mCategoryThemes.get(aliasCategory);
-            }
+        String categoryPkg = resolveOverlayPackageForCategoryLocked(resourceName, category);
+        if (categoryPkg != null) {
+            return categoryPkg;
         }
 
         if (mActiveSystemThemeIcons != null) {
@@ -631,7 +717,9 @@ public class ThemeEngineManagerService extends SystemService {
 
             if (category == null || CATEGORY_ICON_PACK.equals(category)) {
                 Intent intent = new Intent(ThemeEngine.ACTION_THEME_CHANGED);
-                intent.putExtra(ThemeEngine.EXTRA_THEME_CATEGORY, CATEGORY_ICON_PACK);
+                if (category != null) {
+                    intent.putExtra(ThemeEngine.EXTRA_THEME_CATEGORY, category);
+                }
                 intent.addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY);
                 mContext.sendBroadcastAsUser(intent, UserHandle.ALL);
             }
@@ -648,6 +736,8 @@ public class ThemeEngineManagerService extends SystemService {
         "com.anddoes.launcher.THEME",
         "com.teslacoilsw.launcher.THEME",
         "com.dlto.atom.launcher.THEME",
+        "com.fede.launcher.THEME_ICONPACK",
+        "app.lawnchair.icons.THEMED_ICON",
     };
 
     private void enforcePackageQueryPermission(String method) {
@@ -690,8 +780,7 @@ public class ThemeEngineManagerService extends SystemService {
         for (String pkg : candidates) {
             try {
                 Resources res = pm.getResourcesForApplication(pkg);
-                int filterId = res.getIdentifier("appfilter", "xml", pkg);
-                if (filterId != 0) {
+                if (hasAppFilter(res, pkg)) {
                     result.add(pkg);
                 }
             } catch (Exception ignored) {
@@ -883,10 +972,9 @@ public class ThemeEngineManagerService extends SystemService {
             if (resourceName == null) return false;
             synchronized (ThemeEngineManagerService.this) {
                 String category = mResourceCategoryCache.get(resourceName);
-
-                if (category != null && mCategoryThemes.containsKey(category)) {
-                    String pkgName = mCategoryThemes.get(category);
-                    Set<String> targets = mTargetArrayCache.get(pkgName);
+                String categoryPkg = resolveOverlayPackageForCategoryLocked(resourceName, category);
+                if (categoryPkg != null) {
+                    Set<String> targets = mTargetArrayCache.get(categoryPkg);
                     return targets != null && targets.contains(resourceName);
                 }
 

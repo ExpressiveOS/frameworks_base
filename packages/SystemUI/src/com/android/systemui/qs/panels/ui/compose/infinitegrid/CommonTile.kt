@@ -101,6 +101,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.compose.modifiers.fadedEndEdge
 import com.android.compose.modifiers.size
 import com.android.compose.modifiers.thenIf
@@ -121,6 +122,7 @@ import com.android.systemui.qs.panels.ui.compose.infinitegrid.CommonTileDefaults
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.CommonTileDefaults.longPressLabelSettings
 import com.android.systemui.qs.panels.ui.viewmodel.AccessibilityUiState
 import com.android.systemui.res.R
+import com.android.systemui.statusbar.connectivity.ThemeIconController
 import platform.test.motion.compose.values.MotionTestValueKey
 import platform.test.motion.compose.values.motionTestValues
 import androidx.compose.ui.draw.drawWithCache
@@ -447,7 +449,27 @@ fun SmallTileContent(
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
-    val icon = iconProvider(context)
+    val themeVersion by ThemeIconController.themeVersion.collectAsStateWithLifecycle()
+    val rawIcon = iconProvider(context)
+    val icon =
+        remember(rawIcon, themeVersion, context) {
+            val sourceResId =
+                when (rawIcon) {
+                    is Icon.Resource -> rawIcon.resId
+                    is Icon.Loaded -> if (rawIcon.packageName == null) rawIcon.resId else null
+                }
+            val themed = sourceResId?.let { ThemeIconController.getThemedQsIcon(context, it) }
+            if (themed != null) {
+                Icon.Loaded(
+                    drawable = themed.drawable,
+                    contentDescription = rawIcon.contentDescription,
+                    resId = themed.resId,
+                    packageName = themed.packageName,
+                )
+            } else {
+                rawIcon
+            }
+        }
     val animatedColor by
         animateColorAsState(
             color,
