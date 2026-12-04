@@ -67,9 +67,169 @@ object ThemeIconController {
 
     private const val MAX_CACHE_ENTRIES = 64
 
+    private const val CAT_ICON_PACK_ANDROID = "android.theme.customization.icon_pack.android"
+    private const val CAT_ICON_PACK_SYSTEMUI = "android.theme.customization.icon_pack.systemui"
+    private const val CAT_WIFI_ICON = "android.theme.customization.wifi_icon"
+
+    private data class QsIconCandidate(val overlayCategory: String, val drawableName: String)
+
+    data class ThemedQsIcon(
+        val drawable: Drawable,
+        val packageName: String,
+        val resId: Int,
+    )
+
+    private val QS_ICON_MAP: Map<String, List<QsIconCandidate>> = mapOf(
+        "qs_airplane_icon_on" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_airplane")),
+        "qs_airplane_icon_off" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_airplane")),
+        "qs_auto_rotate_icon_on" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_auto_rotate")),
+        "qs_auto_rotate_icon_off" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_auto_rotate")),
+        "qs_battery_saver_icon_on" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_battery_saver")),
+        "qs_battery_saver_icon_off" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_battery_saver")),
+        "qs_bluetooth_icon_on" to listOf(
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_qs_bluetooth_on"),
+            QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_bluetooth"),
+        ),
+        "qs_bluetooth_icon_off" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_bluetooth")),
+        "qs_bluetooth_icon_disconnected" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_bluetooth")),
+        "qs_bluetooth_icon_search" to listOf(
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_qs_bluetooth_connecting"),
+            QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_bluetooth"),
+        ),
+        "qs_dnd_icon_on" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_dnd")),
+        "qs_dnd_icon_off" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_dnd")),
+        "qs_flashlight_icon_on" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_flashlight")),
+        "qs_flashlight_icon_off" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_flashlight")),
+        "qs_nightlight_icon_on" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_night_display_on")),
+        "qs_nightlight_icon_off" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_night_display_on")),
+        "qs_light_dark_theme_icon_on" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_ui_mode_night")),
+        "qs_light_dark_theme_icon_off" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_ui_mode_night")),
+        "qs_data_saver_icon_on" to listOf(QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_data_saver")),
+        "qs_data_saver_icon_off" to listOf(
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_data_saver_off"),
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_data_saver"),
+        ),
+        "qs_hotspot_icon_on" to listOf(QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_hotspot")),
+        "qs_hotspot_icon_off" to listOf(QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_hotspot")),
+        "qs_hotspot_icon_search" to listOf(QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_hotspot")),
+        "qs_location_icon_on" to listOf(QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_location")),
+        "qs_location_icon_off" to listOf(QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_location")),
+        "qs_invert_colors_icon_on" to listOf(QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_invert_colors")),
+        "qs_invert_colors_icon_off" to listOf(QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_invert_colors")),
+        "qs_screen_record_icon_on" to listOf(QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_screenrecord")),
+        "qs_screen_record_icon_off" to listOf(QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_screenrecord")),
+        "qs_screen_record_icon" to listOf(QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_screenrecord")),
+        "qs_camera_access_icon_on" to listOf(QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_camera")),
+        "qs_camera_access_icon_off" to listOf(QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_camera")),
+        "ic_wifi_0" to listOf(
+            QsIconCandidate(CAT_WIFI_ICON, "ic_wifi_signal_0"),
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_qs_wifi_0"),
+            QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_wifi_signal_0"),
+        ),
+        "ic_wifi_1" to listOf(
+            QsIconCandidate(CAT_WIFI_ICON, "ic_wifi_signal_1"),
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_qs_wifi_1"),
+            QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_wifi_signal_1"),
+        ),
+        "ic_wifi_2" to listOf(
+            QsIconCandidate(CAT_WIFI_ICON, "ic_wifi_signal_2"),
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_qs_wifi_2"),
+            QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_wifi_signal_2"),
+        ),
+        "ic_wifi_3" to listOf(
+            QsIconCandidate(CAT_WIFI_ICON, "ic_wifi_signal_4"),
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_qs_wifi_4"),
+            QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_wifi_signal_4"),
+        ),
+        "ic_wifi_0_error" to listOf(
+            QsIconCandidate(CAT_WIFI_ICON, "ic_wifi_signal_0"),
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_qs_wifi_0"),
+            QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_wifi_signal_0"),
+        ),
+        "ic_wifi_1_error" to listOf(
+            QsIconCandidate(CAT_WIFI_ICON, "ic_wifi_signal_1"),
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_qs_wifi_1"),
+            QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_wifi_signal_1"),
+        ),
+        "ic_wifi_2_error" to listOf(
+            QsIconCandidate(CAT_WIFI_ICON, "ic_wifi_signal_2"),
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_qs_wifi_2"),
+            QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_wifi_signal_2"),
+        ),
+        "ic_wifi_3_error" to listOf(
+            QsIconCandidate(CAT_WIFI_ICON, "ic_wifi_signal_4"),
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_qs_wifi_4"),
+            QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_wifi_signal_4"),
+        ),
+        "vd_wifi" to listOf(
+            QsIconCandidate(CAT_WIFI_ICON, "ic_wifi_signal_4"),
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_qs_wifi_4"),
+            QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_wifi_signal_4"),
+        ),
+        "ic_wifi_off" to listOf(
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_qs_wifi_disconnected"),
+        ),
+        "ic_wifi_4" to listOf(
+            QsIconCandidate(CAT_WIFI_ICON, "ic_wifi_signal_4"),
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_qs_wifi_4"),
+            QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_wifi_signal_4"),
+        ),
+        "ic_wifi_signal_0" to listOf(
+            QsIconCandidate(CAT_WIFI_ICON, "ic_wifi_signal_0"),
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_qs_wifi_0"),
+            QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_wifi_signal_0"),
+        ),
+        "ic_wifi_signal_1" to listOf(
+            QsIconCandidate(CAT_WIFI_ICON, "ic_wifi_signal_1"),
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_qs_wifi_1"),
+            QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_wifi_signal_1"),
+        ),
+        "ic_wifi_signal_2" to listOf(
+            QsIconCandidate(CAT_WIFI_ICON, "ic_wifi_signal_2"),
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_qs_wifi_2"),
+            QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_wifi_signal_2"),
+        ),
+        "ic_wifi_signal_3" to listOf(
+            QsIconCandidate(CAT_WIFI_ICON, "ic_wifi_signal_3"),
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_qs_wifi_3"),
+            QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_wifi_signal_3"),
+        ),
+        "ic_wifi_signal_4" to listOf(
+            QsIconCandidate(CAT_WIFI_ICON, "ic_wifi_signal_4"),
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_qs_wifi_4"),
+            QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_wifi_signal_4"),
+        ),
+        "ic_qs_no_internet_unavailable" to listOf(
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_qs_wifi_disconnected"),
+        ),
+        "ic_qs_no_internet_available" to listOf(
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_qs_wifi_disconnected"),
+        ),
+        "ic_cast" to listOf(QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_cast")),
+        "ic_cast_connected" to listOf(QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_cast_connected")),
+        "ic_alarm" to listOf(QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_alarm")),
+        "ic_zen_priority_modes" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_dnd")),
+        "ic_cell_on" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_signal_cellular_4_4_bar")),
+        "ic_cell_off" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_signal_cellular_0_4_bar")),
+        "ic_qs_airplane" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_airplane")),
+        "ic_qs_auto_rotate" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_auto_rotate")),
+        "ic_qs_battery_saver" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_battery_saver")),
+        "ic_qs_bluetooth" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_bluetooth")),
+        "ic_qs_dnd" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_dnd")),
+        "ic_qs_flashlight" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_flashlight")),
+        "ic_qs_night_display_on" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_night_display_on")),
+        "ic_qs_ui_mode_night" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_ui_mode_night")),
+    )
+
     private val refreshCallbacks = CopyOnWriteArrayList<Runnable>()
     private val scaledBitmapCache = ConcurrentHashMap<String, Bitmap>()
+    private val qsDrawableCache = ConcurrentHashMap<String, Pair<Int, Drawable.ConstantState>>()
+    private val overlayResourcesCache = ConcurrentHashMap<String, android.content.res.Resources>()
     @Volatile private var wifiResIds: IntArray? = null
+    @Volatile private var qsPackagesLoaded: Boolean = false
+    @Volatile private var cachedAndroidIconPack: String? = null
+    @Volatile private var cachedSystemUiIconPack: String? = null
+    @Volatile private var cachedWifiIconPack: String? = null
 
     @JvmStatic
     fun registerRefreshCallback(callback: Runnable) {
@@ -84,6 +244,12 @@ object ThemeIconController {
     @JvmStatic
     fun onThemeChanged(tiles: Collection<com.android.systemui.plugins.qs.QSTile>) {
         scaledBitmapCache.clear()
+        qsDrawableCache.clear()
+        overlayResourcesCache.clear()
+        qsPackagesLoaded = false
+        cachedAndroidIconPack = null
+        cachedSystemUiIconPack = null
+        cachedWifiIconPack = null
         wifiResIds = null
         QSTileImpl.ResourceIcon.clearCache()
         for (tile in tiles) {
@@ -117,6 +283,95 @@ object ThemeIconController {
         if (level < 0 || level >= WIFI_ICON_NAMES.size) return null
         val engine = ThemeEngine.getInstance(context) ?: return null
         return getOrScaleIcon(context, engine, WIFI_ICON_NAMES[level], getWifiIconSize(context))
+    }
+
+    private fun ensureQsOverlayPackagesLoaded(context: Context) {
+        if (qsPackagesLoaded) return
+        val engine = ThemeEngine.getInstance(context) ?: return
+        cachedAndroidIconPack = engine.getEnabledPackage(CAT_ICON_PACK_ANDROID)
+        cachedSystemUiIconPack = engine.getEnabledPackage(CAT_ICON_PACK_SYSTEMUI)
+        cachedWifiIconPack = engine.getEnabledPackage(CAT_WIFI_ICON)
+            ?: engine.getEnabledPackage(ThemeEngine.CATEGORY_STATUSBAR_WIFI)
+        qsPackagesLoaded = true
+    }
+
+    private fun getCachedOverlayResources(
+        context: Context,
+        overlayPackage: String,
+    ): android.content.res.Resources? {
+        overlayResourcesCache[overlayPackage]?.let { return it }
+        return try {
+            val res = context.packageManager.getResourcesForApplication(overlayPackage)
+            overlayResourcesCache[overlayPackage] = res
+            res
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    @JvmStatic
+    fun getThemedQsIcon(context: Context, resId: Int): ThemedQsIcon? {
+        if (resId == 0) return null
+        ensureQsOverlayPackagesLoaded(context)
+        val androidPkg = cachedAndroidIconPack
+        val systemUiPkg = cachedSystemUiIconPack
+        val wifiPkg = cachedWifiIconPack
+        if (androidPkg.isNullOrEmpty() && systemUiPkg.isNullOrEmpty() && wifiPkg.isNullOrEmpty()) {
+            return null
+        }
+
+        val entryName = try {
+            context.resources.getResourceEntryName(resId)
+        } catch (_: Exception) {
+            return null
+        }
+        val candidates = QS_ICON_MAP[entryName] ?: return null
+        for (candidate in candidates) {
+            val targetPkg = when (candidate.overlayCategory) {
+                CAT_ICON_PACK_ANDROID -> androidPkg
+                CAT_ICON_PACK_SYSTEMUI -> systemUiPkg
+                CAT_WIFI_ICON -> wifiPkg
+                else -> null
+            } ?: continue
+            if (targetPkg.isEmpty()) continue
+            val resolved = loadOverlayVectorDrawable(context, targetPkg, candidate.drawableName)
+            if (resolved != null) return resolved
+        }
+        return null
+    }
+
+    private fun loadOverlayVectorDrawable(
+        context: Context,
+        overlayPackage: String,
+        drawableName: String,
+    ): ThemedQsIcon? {
+        val targetRes = getCachedOverlayResources(context, overlayPackage) ?: return null
+        val cacheKey = "$overlayPackage:$drawableName"
+        qsDrawableCache[cacheKey]?.let { (targetResId, state) ->
+            return try {
+                val drawable = state.newDrawable(targetRes).mutate()
+                drawable.setTintList(null)
+                ThemedQsIcon(drawable, overlayPackage, targetResId)
+            } catch (_: Exception) {
+                qsDrawableCache.remove(cacheKey)
+                null
+            }
+        }
+        return try {
+            val targetResId = targetRes.getIdentifier(drawableName, "drawable", overlayPackage)
+            if (targetResId == 0) return null
+            val drawable = targetRes.getDrawable(targetResId, context.theme)?.mutate() ?: return null
+            drawable.setTintList(null)
+            drawable.constantState?.let { state ->
+                if (qsDrawableCache.size >= MAX_CACHE_ENTRIES) {
+                    qsDrawableCache.clear()
+                }
+                qsDrawableCache[cacheKey] = targetResId to state
+            }
+            ThemedQsIcon(drawable, overlayPackage, targetResId)
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun getOrScaleIcon(

@@ -319,6 +319,7 @@ private:
     std::vector<sp<TextureLoadThread>> mTextureLoadThreads;
     GLuint mImageShader;
     GLuint mTextShader;
+    bool mHasCustomShader = false;
     GLuint mImageFadeLocation;
     GLuint mImageTextureLocation;
     GLuint mImageBoundingBoxLocation;
