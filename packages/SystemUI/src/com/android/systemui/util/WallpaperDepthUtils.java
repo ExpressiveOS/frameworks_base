@@ -455,7 +455,11 @@ public class WallpaperDepthUtils {
     }
 
     private boolean canShowDepthWallpaper() {
-        ScrimState currentState = mScrimController.getState();
+        boolean onKeyguard = mScrimController != null
+                ? mScrimController.getState() == ScrimState.KEYGUARD
+                : (ScrimUtils.get().isKeyguardShowing()
+                        && !ScrimUtils.get().isPulsing()
+                        && ScrimUtils.get().isPanelFullyCollapsed());
         MediaViewController mediaViewController = MediaViewController.getOrNull();
         boolean albumArtVisible = mediaViewController != null && mediaViewController.albumArtVisible();
         // Only show on KEYGUARD state when bouncer is NOT showing
@@ -466,7 +470,7 @@ public class WallpaperDepthUtils {
                 && !mGlanceableHubShowing
                 && !mDynamicBarExpanded
                 && !mUnlocking
-                && currentState == ScrimState.KEYGUARD
+                && onKeyguard
                 && !isLandscape()
                 && !albumArtVisible;
     }
