@@ -389,12 +389,13 @@ fun ContentScope.Tile(
                             }
                     }
                 if (wantCircle || classicStyle) {
-                    Box(Modifier.fillMaxSize()) {
+                    Box(if (classicStyle) Modifier.fillMaxWidth() else Modifier.fillMaxSize()) {
                         Box(
                             modifier = Modifier
                                 .thenIf(classicStyle) {
                                     Modifier
-                                        .fillMaxSize()
+                                        .fillMaxWidth()
+                                        .heightIn(min = tileHeight)
                                         .align(Alignment.TopCenter)
                                         .clip(RoundedCornerShape(16.dp))
                                 }
