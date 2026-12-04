@@ -137,9 +137,37 @@ object ThemeIconController {
             QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_wifi_signal_2"),
         ),
         "ic_wifi_3" to listOf(
-            QsIconCandidate(CAT_WIFI_ICON, "ic_wifi_signal_3"),
-            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_qs_wifi_3"),
-            QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_wifi_signal_3"),
+            QsIconCandidate(CAT_WIFI_ICON, "ic_wifi_signal_4"),
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_qs_wifi_4"),
+            QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_wifi_signal_4"),
+        ),
+        "ic_wifi_0_error" to listOf(
+            QsIconCandidate(CAT_WIFI_ICON, "ic_wifi_signal_0"),
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_qs_wifi_0"),
+            QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_wifi_signal_0"),
+        ),
+        "ic_wifi_1_error" to listOf(
+            QsIconCandidate(CAT_WIFI_ICON, "ic_wifi_signal_1"),
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_qs_wifi_1"),
+            QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_wifi_signal_1"),
+        ),
+        "ic_wifi_2_error" to listOf(
+            QsIconCandidate(CAT_WIFI_ICON, "ic_wifi_signal_2"),
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_qs_wifi_2"),
+            QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_wifi_signal_2"),
+        ),
+        "ic_wifi_3_error" to listOf(
+            QsIconCandidate(CAT_WIFI_ICON, "ic_wifi_signal_4"),
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_qs_wifi_4"),
+            QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_wifi_signal_4"),
+        ),
+        "vd_wifi" to listOf(
+            QsIconCandidate(CAT_WIFI_ICON, "ic_wifi_signal_4"),
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_qs_wifi_4"),
+            QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_wifi_signal_4"),
+        ),
+        "ic_wifi_off" to listOf(
+            QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_qs_wifi_disconnected"),
         ),
         "ic_wifi_4" to listOf(
             QsIconCandidate(CAT_WIFI_ICON, "ic_wifi_signal_4"),
@@ -180,6 +208,17 @@ object ThemeIconController {
         "ic_cast" to listOf(QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_cast")),
         "ic_cast_connected" to listOf(QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_cast_connected")),
         "ic_alarm" to listOf(QsIconCandidate(CAT_ICON_PACK_SYSTEMUI, "ic_alarm")),
+        "ic_zen_priority_modes" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_dnd")),
+        "ic_cell_on" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_signal_cellular_4_4_bar")),
+        "ic_cell_off" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_signal_cellular_0_4_bar")),
+        "ic_qs_airplane" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_airplane")),
+        "ic_qs_auto_rotate" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_auto_rotate")),
+        "ic_qs_battery_saver" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_battery_saver")),
+        "ic_qs_bluetooth" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_bluetooth")),
+        "ic_qs_dnd" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_dnd")),
+        "ic_qs_flashlight" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_flashlight")),
+        "ic_qs_night_display_on" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_night_display_on")),
+        "ic_qs_ui_mode_night" to listOf(QsIconCandidate(CAT_ICON_PACK_ANDROID, "ic_qs_ui_mode_night")),
     )
 
     private val refreshCallbacks = CopyOnWriteArrayList<Runnable>()
