@@ -3683,7 +3683,11 @@ class Task extends TaskFragment {
         info.topActivity = top != null ? top.mActivityComponent : null;
         info.origActivity = origActivity;
         info.realActivity = realActivity;
-        info.isRealActivityAppLockEnabled = mRealActivityAppLockEnabled;
+        final String basePackage = getBasePackageName();
+        final AxSandboxService axSandbox = AxSandboxService.get();
+        info.isRealActivityAppLockEnabled = mRealActivityAppLockEnabled
+                || (axSandbox != null && basePackage != null
+                        && axSandbox.hasAppLock(basePackage, mUserId));
         info.lastActiveTime = lastActiveTime;
         info.taskDescription = new ActivityManager.TaskDescription(getTaskDescription());
         info.supportsMultiWindow = supportsMultiWindowInDisplayArea(tda);
