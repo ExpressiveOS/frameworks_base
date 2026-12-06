@@ -131,6 +131,11 @@ constructor(
     private lateinit var ethernetLayout: LinearLayout
     private lateinit var mobileNetworkLayout: LinearLayout
     private var secondaryMobileNetworkLayout: LinearLayout? = null
+    private var hotspotLayout: LinearLayout? = null
+    private var hotspotIcon: ImageView? = null
+    private var hotspotTitleTextView: TextView? = null
+    private var hotspotSummaryTextView: TextView? = null
+    private var hotspotToggle: CompoundButton? = null
     private lateinit var turnWifiOnLayout: LinearLayout
     private lateinit var wifiToggleTitleTextView: TextView
     private lateinit var wifiScanNotifyLayout: LinearLayout
@@ -285,7 +290,7 @@ constructor(
         // Background drawables
         entryBackgroundActive =
             if (isFlagEnabledAndInDialog) {
-                context.getDrawable(R.drawable.settingslib_switch_bar_bg_on)
+                context.getDrawable(R.drawable.eos_dialog_row_bg_active)
             } else {
                 context.getDrawable(R.drawable.settingslib_entry_bg_on)
             }
@@ -296,9 +301,10 @@ constructor(
                 context.getDrawable(R.drawable.settingslib_entry_bg_off)
             }
 
-        // Set wifi, mobile and ethernet layouts
+        // Set wifi, mobile, hotspot and ethernet layouts
         setWifiLayout()
         setMobileLayout()
+        setHotspotLayout()
         ethernetLayout =
             contentView.requireViewById<LinearLayout>(R.id.ethernet_layout).apply {
                 setEntryMargins()
@@ -416,6 +422,84 @@ constructor(
         if (!isFlagEnabledAndInDialog) {
             connectedWifiListLayout.background =
                 context.getDrawable(R.drawable.settingslib_entry_bg_on)
+        }
+    }
+
+    private fun setHotspotLayout() {
+        val layout = contentView.findViewById<LinearLayout>(R.id.hotspot_layout) ?: return
+        hotspotLayout = layout
+        hotspotIcon = contentView.findViewById(R.id.hotspot_icon)
+        hotspotTitleTextView = contentView.findViewById(R.id.hotspot_title)
+        hotspotSummaryTextView = contentView.findViewById(R.id.hotspot_summary)
+        hotspotToggle = contentView.findViewById(R.id.hotspot_toggle)
+
+        layout.setOnClickListener { v ->
+            internetDetailsContentController.launchHotspotSetting(v)
+        }
+        hotspotToggle?.setOnClickListener {
+            internetDetailsContentController.setHotspotEnabled(hotspotToggle?.isChecked == true)
+        }
+        updateHotspotUI()
+    }
+
+    @MainThread
+    private fun updateHotspotUI() {
+        val layout = hotspotLayout ?: return
+        if (!internetDetailsContentController.isHotspotAvailable) {
+            layout.visibility = View.GONE
+            return
+        }
+        layout.visibility = View.VISIBLE
+        hotspotTitleTextView?.text = getHotspotTitle()
+        hotspotSummaryTextView?.text = getHotspotSummary()
+
+        val enabled = internetDetailsContentController.isHotspotEnabled
+        hotspotIcon?.setImageResource(
+            if (enabled) R.drawable.ic_internet_hotspot
+            else R.drawable.ic_internet_hotspot_disabled
+        )
+        if (
+            hotspotToggle?.isChecked != enabled &&
+                !internetDetailsContentController.isHotspotTransient
+        ) {
+            hotspotToggle?.isChecked = enabled
+        }
+
+        val dataSaver = internetDetailsContentController.isDataSaverEnabled
+        hotspotTitleTextView?.isEnabled = !dataSaver
+        hotspotSummaryTextView?.isEnabled = !dataSaver
+        hotspotToggle?.isEnabled = !dataSaver
+    }
+
+    private fun getHotspotTitle(): CharSequence {
+        val ssid = internetDetailsContentController.wifiManager?.softApConfiguration?.ssid
+        if (!ssid.isNullOrEmpty()) {
+            return ssid
+        }
+        return context.getString(R.string.quick_settings_hotspot_label)
+    }
+
+    private fun getHotspotSummary(): String {
+        return when {
+            internetDetailsContentController.isDataSaverEnabled ->
+                context.getString(
+                    R.string.quick_settings_hotspot_secondary_label_data_saver_enabled
+                )
+            internetDetailsContentController.isHotspotTransient ->
+                context.getString(R.string.quick_settings_hotspot_secondary_label_transient)
+            internetDetailsContentController.isHotspotEnabled -> {
+                val numDevices = internetDetailsContentController.hotspotNumDevices
+                if (numDevices > 0) {
+                    context.resources.getQuantityString(
+                        R.plurals.quick_settings_internet_hotspot_summary_num_devices,
+                        numDevices,
+                        numDevices,
+                    )
+                } else {
+                    context.getString(R.string.switch_bar_on)
+                }
+            }
+            else -> context.getString(R.string.switch_bar_off)
         }
     }
 
@@ -541,6 +625,7 @@ constructor(
 
         updateEthernetUI(internetContent)
         updateMobileUI(internetContent)
+        updateHotspotUI()
         updateWifiUI(internetContent)
         updateButtonsLayout(internetContent)
     }
@@ -982,7 +1067,7 @@ constructor(
             turnWifiOnLayout.background =
                 if (internetContent.isDeviceLocked && connectedWifiEntry != null)
                     entryBackgroundActive
-                else null
+                else context.getDrawable(R.drawable.eos_dialog_row_bg_single)
         }
 
         if (!canChangeWifiState && wifiToggle.isEnabled) {
@@ -1240,6 +1325,13 @@ constructor(
         wifiForgetButton?.setOnClickListener(null)
         wifiForgetLayout = null
         wifiForgetButton = null
+        hotspotLayout?.setOnClickListener(null)
+        hotspotToggle?.setOnClickListener(null)
+        hotspotLayout = null
+        hotspotIcon = null
+        hotspotTitleTextView = null
+        hotspotSummaryTextView = null
+        hotspotToggle = null
         doneButton = null
         mobileToggleDivider = null
         internetDialogTitle = null

@@ -98,12 +98,24 @@ public class ThemeStatePair {
             float contrast,
             @ThemeStyle.Type Integer style,
             ThemeEnvironment environment) {
+        this(userId, isSetup, seedColors, contrast, style, false, environment);
+    }
+
+    @SuppressLint("WrongConstant")
+    ThemeStatePair(
+            int userId,
+            boolean isSetup,
+            ThemeSeeds seedColors,
+            float contrast,
+            @ThemeStyle.Type Integer style,
+            boolean blackTheme,
+            ThemeEnvironment environment) {
 
         this.userId = userId;
         this.mEnvironment = environment;
 
         ThemeState initialState = new ThemeState(userId, isSetup, seedColors, contrast, style,
-                Collections.unmodifiableSet(new HashSet<>()), 0);
+                Collections.unmodifiableSet(new HashSet<>()), 0, blackTheme);
 
         List<Integer> seedArgb = toArgbList(seedColors.getAllSeeds());
         mDarkScheme = new ColorScheme(seedArgb, true, style, contrast,
@@ -154,6 +166,18 @@ public class ThemeStatePair {
             }
         } finally {
             Trace.traceEnd(Trace.TRACE_TAG_SYSTEM_SERVER);
+        }
+    }
+
+    void applyBlackTheme(boolean blackTheme) {
+        synchronized (mLock) {
+            mPending = mPending.withBlackTheme(blackTheme);
+        }
+    }
+
+    boolean isBlackTheme() {
+        synchronized (mLock) {
+            return mCurrent.blackTheme();
         }
     }
 
@@ -329,7 +353,7 @@ public class ThemeStatePair {
             if (!shouldUpdateOverlaysLocked() && !forceContentChange) {
                 mCurrent = mPending;
                 return new OverlaySnapshot(userId, mPending.childProfiles(), mLightScheme,
-                        mDarkScheme, /*contentChanged*/ false);
+                        mDarkScheme, /*contentChanged*/ false, mPending.blackTheme());
             }
             stateToCommit = mPending;
         }
@@ -361,7 +385,7 @@ public class ThemeStatePair {
             mCurrent = stateToCommit;
 
             return new OverlaySnapshot(userId, mCurrent.childProfiles(), mLightScheme, mDarkScheme,
-                    /*contentChanged*/ true);
+                    /*contentChanged*/ true, mCurrent.blackTheme());
         }
     }
 
@@ -393,7 +417,8 @@ public class ThemeStatePair {
         // different. Only in this case we must regenerate a new Overlay
         if (Objects.equals(mCurrent.seeds(), mPending.seeds())
                 && mCurrent.contrast() == mPending.contrast()
-                && mCurrent.style() == mPending.style()) {
+                && mCurrent.style() == mPending.style()
+                && mCurrent.blackTheme() == mPending.blackTheme()) {
             Slog.d(TAG, "User " + userId + " state updated, but new overlay was not necessary");
             return false;
         }
@@ -452,7 +477,11 @@ public class ThemeStatePair {
      * Immutable snapshot of the data required to apply overlays.
      */
     record OverlaySnapshot(int userId, Set<Integer> profiles, ColorScheme lightScheme,
-                           ColorScheme darkScheme, boolean contentChanged) {
+                           ColorScheme darkScheme, boolean contentChanged, boolean blackTheme) {
+        OverlaySnapshot(int userId, Set<Integer> profiles, ColorScheme lightScheme,
+                ColorScheme darkScheme, boolean contentChanged) {
+            this(userId, profiles, lightScheme, darkScheme, contentChanged, false);
+        }
     }
 
     @Override

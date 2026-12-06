@@ -36,6 +36,7 @@ abstract class SettingsBasePreferenceFragment : PreferenceFragmentCompat() {
 
     val footerDataMap = mutableMapOf<String, FooterData>()
     protected open val isPreferenceSpacingEnabled = true
+    private var scrollbarVisibilityListener: RecyclerView.OnScrollListener? = null
 
     @CallSuper
     override fun onCreateView(
@@ -50,9 +51,26 @@ abstract class SettingsBasePreferenceFragment : PreferenceFragmentCompat() {
         if (SettingsThemeHelper.isExpressiveTheme(requireContext())) {
             // This null check is to fix b/412578060 on our side;
             // If this will be resolved in the future in PreferenceFragmentCompat this can be removed
-            if (listView != null) {
+            listView?.let { rv ->
                 // Don't allow any divider in between the preferences in expressive design.
                 setDivider(null)
+                rv.isVerticalScrollBarEnabled = false
+                val listener =
+                    object : RecyclerView.OnScrollListener() {
+                        override fun onScrollStateChanged(
+                            recyclerView: RecyclerView,
+                            newState: Int,
+                        ) {
+                            when (newState) {
+                                RecyclerView.SCROLL_STATE_DRAGGING ->
+                                    recyclerView.isVerticalScrollBarEnabled = true
+                                RecyclerView.SCROLL_STATE_IDLE ->
+                                    recyclerView.isVerticalScrollBarEnabled = false
+                            }
+                        }
+                    }
+                scrollbarVisibilityListener = listener
+                rv.addOnScrollListener(listener)
             }
             if (isPreferenceSpacingEnabled) {
                 listView?.addItemDecoration(MarginItemDecoration())
@@ -62,6 +80,13 @@ abstract class SettingsBasePreferenceFragment : PreferenceFragmentCompat() {
         preferenceScreen?.let { screen ->
             recursiveInitializePreferences(screen)
         }
+    }
+
+    @CallSuper
+    override fun onDestroyView() {
+        scrollbarVisibilityListener?.let { listView?.removeOnScrollListener(it) }
+        scrollbarVisibilityListener = null
+        super.onDestroyView()
     }
 
     override fun setPreferenceScreen(preferenceScreen: PreferenceScreen?) {

@@ -204,7 +204,8 @@
                                 android:layout_gravity="center"
                                 android:layout_width="wrap_content"
                                 android:layout_height="match_parent"
-                                android:theme="@style/Theme.Material3.DynamicColors.DayNight"/>
+                                style="@style/Widget.SystemUI.Dialog.ExpressiveSwitch"
+                            android:theme="@style/Theme.Material3.DynamicColors.DayNight"/>
                         </FrameLayout>
 
                     </LinearLayout>
@@ -261,7 +262,8 @@
                                 android:layout_gravity="center"
                                 android:layout_width="wrap_content"
                                 android:layout_height="match_parent"
-                                android:theme="@style/Theme.Material3.DynamicColors.DayNight"/>
+                                style="@style/Widget.SystemUI.Dialog.ExpressiveSwitch"
+                            android:theme="@style/Theme.Material3.DynamicColors.DayNight"/>
                         </FrameLayout>
 
                     </LinearLayout>
@@ -340,6 +342,7 @@
                             android:layout_gravity="center"
                             android:layout_width="wrap_content"
                             android:layout_height="match_parent"
+                            style="@style/Widget.SystemUI.Dialog.ExpressiveSwitch"
                             android:theme="@style/Theme.Material3.DynamicColors.DayNight"/>
                     </FrameLayout>
 
@@ -397,6 +400,7 @@
                             android:layout_gravity="center"
                             android:layout_width="wrap_content"
                             android:layout_height="match_parent"
+                            style="@style/Widget.SystemUI.Dialog.ExpressiveSwitch"
                             android:theme="@style/Theme.Material3.DynamicColors.DayNight"/>
                     </FrameLayout>
                 </LinearLayout>

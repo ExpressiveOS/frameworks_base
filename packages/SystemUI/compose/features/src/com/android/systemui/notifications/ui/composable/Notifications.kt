@@ -63,6 +63,7 @@ import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -100,6 +101,7 @@ import com.android.systemui.Flags.enableShortContentOverscrollUnconditionally
 import com.android.systemui.compose.modifiers.sysuiResTag
 import com.android.systemui.notifications.ui.YSpace
 import com.android.systemui.res.R
+import com.android.systemui.shade.ui.ShadeColors
 import com.android.systemui.scene.session.ui.composable.SaveableSession
 import com.android.systemui.scene.session.ui.composable.sessionCoroutineScope
 import com.android.systemui.scene.shared.model.Scenes
@@ -640,7 +642,9 @@ fun ContentScope.NestedScrollingNotificationPanel(
         },
         background = {
             // NotificationPanel background
-            val scrimBackgroundColor = LocalAndroidColorScheme.current.surfaceEffect0
+            val isPureBlack = ShadeColors.isBlackTheme(LocalContext.current)
+            val scrimBackgroundColor =
+                if (isPureBlack) Color.Black else LocalAndroidColorScheme.current.surfaceEffect0
             val scrimCornerRadius = dimensionResource(R.dimen.notification_scrim_corner_radius)
             Box(
                 modifier =

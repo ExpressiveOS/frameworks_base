@@ -85,4 +85,5 @@
     <color name="settingslib_colorContentLevel_low">@color/m3_ref_palette_green100</color>
     <color name="settingslib_expressive_page_background">@color/settingslib_materialColorSurfaceContainer</color>
     <color name="settingslib_expressive_card_background">@color/settingslib_materialColorSurfaceBright</color>
+    <color name="settingslib_dropdown_menu_background">@color/settingslib_materialColorSurfaceContainerHigh</color>
 </resources>

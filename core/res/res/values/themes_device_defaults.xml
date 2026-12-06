@@ -158,6 +158,7 @@ easier.
         <item name="quickContactBadgeStyleSmallWindowLarge">@style/Widget.DeviceDefault.QuickContactBadgeSmall.WindowLarge</item>
         <item name="listPopupWindowStyle">@style/Widget.DeviceDefault.ListPopupWindow</item>
         <item name="popupMenuStyle">@style/Widget.DeviceDefault.PopupMenu</item>
+        <item name="dropdownListPreferredItemHeight">48dip</item>
         <item name="stackViewStyle">@style/Widget.DeviceDefault.StackView</item>
 
         <!-- Preference styles -->
@@ -1310,6 +1311,7 @@ easier.
         <item name="quickContactBadgeStyleSmallWindowLarge">@style/Widget.DeviceDefault.QuickContactBadgeSmall.WindowLarge</item>
         <item name="listPopupWindowStyle">@style/Widget.DeviceDefault.Light.ListPopupWindow</item>
         <item name="popupMenuStyle">@style/Widget.DeviceDefault.Light.PopupMenu</item>
+        <item name="dropdownListPreferredItemHeight">48dip</item>
         <item name="stackViewStyle">@style/Widget.DeviceDefault.Light.StackView</item>
 
         <!-- Preference styles -->

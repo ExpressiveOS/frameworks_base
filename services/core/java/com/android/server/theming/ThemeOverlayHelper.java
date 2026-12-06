@@ -55,8 +55,21 @@ import java.util.concurrent.CancellationException;
 public class ThemeOverlayHelper {
     private static final String TAG = "ThemeOverlayHelper";
     private static final String ANDROID_PACKAGE = "android";
+    private static final String OVERLAY_BLACK_THEME = "org.expressiveos.overlay.blacktheme";
 
     private static final String OVERLAY_NAME_DYNAMIC = "dynamic";
+
+    // Unified ExpressiveOS Pure Black zero-chroma dark ramp (matching AndroidBlackTheme).
+    private static final int BLACK_SURFACE_DARK = 0xFF000000;
+    private static final int BLACK_SURFACE_CONTAINER_LOW_DARK = 0xFF101012;
+    private static final int BLACK_SURFACE_CONTAINER_DARK = 0xFF141416;
+    private static final int BLACK_SURFACE_CONTAINER_HIGH_DARK = 0xFF18181B;
+    private static final int BLACK_SURFACE_CONTAINER_HIGHEST_DARK = 0xFF1C1C1F;
+    private static final int BLACK_SURFACE_BRIGHT_DARK = 0xFF222226;
+    private static final int BLACK_OUTLINE_DARK = 0xFF8E9099;
+    private static final int BLACK_OUTLINE_VARIANT_DARK = 0xFF34343A;
+    private static final int BLACK_SHADE_DISABLED_DARK = 0xFF0C0C0E;
+    private static final int BLACK_SURFACE_EFFECT_0_DARK = 0xF2101012;
 
     private final OverlayManagerInternal mOverlayManager;
 
@@ -134,6 +147,12 @@ public class ThemeOverlayHelper {
     @VisibleForTesting(visibility = VisibleForTesting.Visibility.PACKAGE)
     public boolean isColorSchemeApplied(Context context, int userId, ColorScheme darkScheme,
             ColorScheme lightScheme) {
+        return isColorSchemeApplied(context, userId, darkScheme, lightScheme, false);
+    }
+
+    @VisibleForTesting(visibility = VisibleForTesting.Visibility.PACKAGE)
+    public boolean isColorSchemeApplied(Context context, int userId, ColorScheme darkScheme,
+            ColorScheme lightScheme, boolean blackTheme) {
         Resources res = context.createContextAsUser(UserHandle.of(userId), 0).getResources();
 
         try {
@@ -150,15 +169,22 @@ public class ThemeOverlayHelper {
                     R.color.system_accent3_500_light, lightScheme.getAccent3().getS500())
 
                     && checkColorMatch(res, R.color.system_neutral1_500_dark,
-                    darkScheme.getNeutral1().getS500()) && checkColorMatch(res,
+                    blackTheme ? 0xFF74767F : darkScheme.getNeutral1().getS500())
+                    && checkColorMatch(res,
                     R.color.system_neutral1_500_light, lightScheme.getNeutral1().getS500())
 
                     && checkColorMatch(res, R.color.system_neutral2_500_dark,
-                    darkScheme.getNeutral2().getS500()) && checkColorMatch(res,
+                    blackTheme ? 0xFF74767F : darkScheme.getNeutral2().getS500())
+                    && checkColorMatch(res,
                     R.color.system_neutral2_500_light, lightScheme.getNeutral2().getS500())
 
+                    && checkColorMatch(res, android.R.color.system_surface_dark,
+                    blackTheme ? BLACK_SURFACE_DARK
+                            : darkScheme.getMaterialScheme().getSurface())
                     && checkColorMatch(res, android.R.color.system_outline_variant_dark,
-                    darkScheme.getMaterialScheme().getOutlineVariant()) && checkColorMatch(res,
+                    blackTheme ? BLACK_OUTLINE_VARIANT_DARK
+                            : darkScheme.getMaterialScheme().getOutlineVariant())
+                    && checkColorMatch(res,
                     android.R.color.system_outline_variant_light,
                     lightScheme.getMaterialScheme().getOutlineVariant())
 
@@ -219,6 +245,8 @@ public class ThemeOverlayHelper {
                     OVERLAY_NAME_DYNAMIC + "_" + userId);
             addToTransaction(transaction, identifier, userId, /* applyToSystem */ true,
                     snapshot.profiles());
+            addBlackThemeOverlayToTransaction(transaction, snapshot.blackTheme(), userId,
+                    /* applyToSystem */ true, snapshot.profiles());
             checkCancellation();
 
             commitTransaction(transaction);
@@ -235,11 +263,13 @@ public class ThemeOverlayHelper {
         Trace.traceBegin(Trace.TRACE_TAG_SYSTEM_SERVER, "ThemeManager: registerAndEnableOverlays");
         try {
             final int userId = snapshot.userId();
-            final FabricatedOverlay overlay = createDynamicOverlay(snapshot.lightScheme(),
-                    snapshot.darkScheme(), userId);
+            final FabricatedOverlay overlay = snapshot.blackTheme()
+                    ? createDynamicOverlay(snapshot.lightScheme(), snapshot.darkScheme(), userId,
+                            true)
+                    : createDynamicOverlay(snapshot.lightScheme(), snapshot.darkScheme(), userId);
 
             Slog.d(TAG, "Registering and Enabling overlay " + OVERLAY_NAME_DYNAMIC + " for user "
-                    + userId);
+                    + userId + " (blackTheme=" + snapshot.blackTheme() + ")");
 
             final OverlayManagerTransaction.Builder transaction =
                     new OverlayManagerTransaction.Builder();
@@ -247,6 +277,8 @@ public class ThemeOverlayHelper {
             transaction.registerFabricatedOverlay(overlay);
             addToTransaction(transaction, overlay.getIdentifier(), userId, applyToSystem,
                     snapshot.profiles());
+            addBlackThemeOverlayToTransaction(transaction, snapshot.blackTheme(), userId,
+                    applyToSystem, snapshot.profiles());
             checkCancellation();
 
             commitTransaction(transaction);
@@ -268,6 +300,35 @@ public class ThemeOverlayHelper {
         // And to all associated managed profiles.
         for (int profileId : profileIds) {
             transaction.setEnabled(identifier, true, profileId);
+        }
+    }
+
+    private void addBlackThemeOverlayToTransaction(OverlayManagerTransaction.Builder transaction,
+            boolean enabled, int userId, boolean applyToSystem, Set<Integer> profileIds) {
+        if (mOverlayManager == null) {
+            return;
+        }
+        final OverlayIdentifier blackId = new OverlayIdentifier(OVERLAY_BLACK_THEME);
+        setStaticOverlayIfPresent(transaction, blackId, enabled, userId);
+        if (applyToSystem && userId != UserHandle.SYSTEM.getIdentifier()) {
+            setStaticOverlayIfPresent(transaction, blackId, enabled,
+                    UserHandle.SYSTEM.getIdentifier());
+        }
+        for (int profileId : profileIds) {
+            setStaticOverlayIfPresent(transaction, blackId, enabled, profileId);
+        }
+    }
+
+    private void setStaticOverlayIfPresent(OverlayManagerTransaction.Builder transaction,
+            OverlayIdentifier identifier, boolean enabled, int targetUserId) {
+        try {
+            OverlayInfo info = mOverlayManager.getOverlayInfo(identifier,
+                    UserHandle.of(targetUserId));
+            if (info != null && info.isEnabled() != enabled) {
+                transaction.setEnabled(identifier, enabled, targetUserId);
+            }
+        } catch (Exception e) {
+            Slog.w(TAG, "Skipping static overlay " + identifier + " for user " + targetUserId, e);
         }
     }
 
@@ -338,6 +399,12 @@ public class ThemeOverlayHelper {
     @VisibleForTesting(visibility = VisibleForTesting.Visibility.PACKAGE)
     public FabricatedOverlay createDynamicOverlay(ColorScheme lightColorScheme,
             ColorScheme darkColorScheme, int userId) {
+        return createDynamicOverlay(lightColorScheme, darkColorScheme, userId, false);
+    }
+
+    @VisibleForTesting(visibility = VisibleForTesting.Visibility.PACKAGE)
+    public FabricatedOverlay createDynamicOverlay(ColorScheme lightColorScheme,
+            ColorScheme darkColorScheme, int userId, boolean blackTheme) {
         Trace.traceBegin(Trace.TRACE_TAG_SYSTEM_SERVER, "ThemeManager: createDynamicOverlay");
         try {
             FabricatedOverlay overlay = new FabricatedOverlay.Builder(ANDROID_PACKAGE,
@@ -359,10 +426,84 @@ public class ThemeOverlayHelper {
             assignColorsToOverlay(overlay, DynamicColors.getCustomColorsMapped(),
                     lightColorScheme, darkColorScheme, "custom");
 
+            if (blackTheme) {
+                applyBlackThemeDarkRamp(overlay);
+            }
+
             return overlay;
         } finally {
             Trace.traceEnd(Trace.TRACE_TAG_SYSTEM_SERVER);
         }
+    }
+
+    private static void setDarkColor(FabricatedOverlay overlay, String suffix, int argb) {
+        overlay.setResourceValue("android:color/system_" + suffix, TYPE_INT_COLOR_ARGB8, argb,
+                null);
+    }
+
+    private static void applyBlackThemeDarkRamp(FabricatedOverlay overlay) {
+        // Zero-chroma neutral1 dark ramp
+        setDarkColor(overlay, "neutral1_0_dark", 0xFFFFFFFF);
+        setDarkColor(overlay, "neutral1_10_dark", 0xFFFCFCFC);
+        setDarkColor(overlay, "neutral1_50_dark", 0xFFF2F2F2);
+        setDarkColor(overlay, "neutral1_100_dark", 0xFFE6E6E9);
+        setDarkColor(overlay, "neutral1_200_dark", 0xFFCBCBD0);
+        setDarkColor(overlay, "neutral1_300_dark", 0xFFAFAFB6);
+        setDarkColor(overlay, "neutral1_400_dark", 0xFF91929A);
+        setDarkColor(overlay, "neutral1_500_dark", 0xFF74767F);
+        setDarkColor(overlay, "neutral1_600_dark", BLACK_SURFACE_BRIGHT_DARK);
+        setDarkColor(overlay, "neutral1_700_dark", BLACK_SURFACE_CONTAINER_HIGH_DARK);
+        setDarkColor(overlay, "neutral1_800_dark", BLACK_SURFACE_CONTAINER_DARK);
+        setDarkColor(overlay, "neutral1_900_dark", BLACK_SURFACE_DARK);
+        setDarkColor(overlay, "neutral1_1000_dark", BLACK_SURFACE_DARK);
+
+        // Zero-chroma neutral2 dark ramp
+        setDarkColor(overlay, "neutral2_0_dark", 0xFFFFFFFF);
+        setDarkColor(overlay, "neutral2_10_dark", 0xFFFCFCFC);
+        setDarkColor(overlay, "neutral2_50_dark", 0xFFF1F1F5);
+        setDarkColor(overlay, "neutral2_100_dark", 0xFFE2E3E8);
+        setDarkColor(overlay, "neutral2_200_dark", 0xFFC5C6CE);
+        setDarkColor(overlay, "neutral2_300_dark", 0xFFA9ABB4);
+        setDarkColor(overlay, "neutral2_400_dark", BLACK_OUTLINE_DARK);
+        setDarkColor(overlay, "neutral2_500_dark", 0xFF74767F);
+        setDarkColor(overlay, "neutral2_600_dark", 0xFF585A62);
+        setDarkColor(overlay, "neutral2_700_dark", BLACK_OUTLINE_VARIANT_DARK);
+        setDarkColor(overlay, "neutral2_800_dark", BLACK_SURFACE_CONTAINER_HIGH_DARK);
+        setDarkColor(overlay, "neutral2_900_dark", BLACK_SURFACE_CONTAINER_LOW_DARK);
+        setDarkColor(overlay, "neutral2_1000_dark", BLACK_SURFACE_DARK);
+
+        // Material3 dark surfaces & outlines
+        setDarkColor(overlay, "background_dark", BLACK_SURFACE_DARK);
+        setDarkColor(overlay, "on_background_dark", 0xFFE6E6E9);
+        setDarkColor(overlay, "surface_dark", BLACK_SURFACE_DARK);
+        setDarkColor(overlay, "on_surface_dark", 0xFFE6E6E9);
+        setDarkColor(overlay, "surface_dim_dark", BLACK_SURFACE_DARK);
+        setDarkColor(overlay, "surface_container_lowest_dark", BLACK_SURFACE_DARK);
+        setDarkColor(overlay, "surface_container_low_dark", BLACK_SURFACE_CONTAINER_LOW_DARK);
+        setDarkColor(overlay, "surface_container_dark", BLACK_SURFACE_CONTAINER_DARK);
+        setDarkColor(overlay, "surface_container_high_dark", BLACK_SURFACE_CONTAINER_HIGH_DARK);
+        setDarkColor(overlay, "surface_container_highest_dark",
+                BLACK_SURFACE_CONTAINER_HIGHEST_DARK);
+        setDarkColor(overlay, "surface_bright_dark", BLACK_SURFACE_BRIGHT_DARK);
+        setDarkColor(overlay, "surface_variant_dark", BLACK_SURFACE_CONTAINER_HIGH_DARK);
+        setDarkColor(overlay, "on_surface_variant_dark", 0xFFC5C6CE);
+        setDarkColor(overlay, "outline_dark", BLACK_OUTLINE_DARK);
+        setDarkColor(overlay, "outline_variant_dark", BLACK_OUTLINE_VARIANT_DARK);
+
+        // SystemUI / Launcher / Shade custom dynamic dark tokens
+        setDarkColor(overlay, "under_surface_dark", BLACK_SURFACE_DARK);
+        setDarkColor(overlay, "overview_background_dark", BLACK_SURFACE_DARK);
+        setDarkColor(overlay, "widget_background_dark", BLACK_SURFACE_CONTAINER_DARK);
+        setDarkColor(overlay, "shade_inactive_dark", BLACK_SURFACE_CONTAINER_DARK);
+        setDarkColor(overlay, "shade_disabled_dark", BLACK_SHADE_DISABLED_DARK);
+        setDarkColor(overlay, "on_shade_inactive_dark", 0xFFE6E6E9);
+        setDarkColor(overlay, "on_shade_inactive_variant_dark", 0xFFC5C6CE);
+        setDarkColor(overlay, "surface_effect_0_dark", BLACK_SURFACE_EFFECT_0_DARK);
+        setDarkColor(overlay, "surface_effect_0_fallback_dark", BLACK_SURFACE_CONTAINER_HIGH_DARK);
+        setDarkColor(overlay, "surface_effect_1_dark", BLACK_SURFACE_CONTAINER_DARK);
+        setDarkColor(overlay, "surface_effect_2_dark", 0x26FFFFFF);
+        setDarkColor(overlay, "surface_effect_3_dark", 0x1AFFFFFF);
+        setDarkColor(overlay, "surface_effect_4_dark", 0xD9E6E6E9);
     }
 
     private void assignColorsToOverlay(FabricatedOverlay overlay,

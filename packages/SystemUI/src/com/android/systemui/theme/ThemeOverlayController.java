@@ -135,13 +135,13 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
     // Strictly monotonic AMOLED dark surface ramp injected into the dynamic FabricatedOverlay
     // when EOS_BLACK_THEME is active (matching AndroidBlackTheme).
     private static final int BLACK_THEME_SURFACE_DARK = 0xFF000000;
-    private static final int BLACK_THEME_SURFACE_CONTAINER_LOW_DARK = 0xFF0D0D0D;
-    private static final int BLACK_THEME_SURFACE_CONTAINER_DARK = 0xFF141414;
-    private static final int BLACK_THEME_SURFACE_CONTAINER_HIGH_DARK = 0xFF1C1C1C;
-    private static final int BLACK_THEME_SURFACE_CONTAINER_HIGHEST_DARK = 0xFF242424;
-    private static final int BLACK_THEME_SURFACE_BRIGHT_DARK = 0xFF2C2C2C;
+    private static final int BLACK_THEME_SURFACE_CONTAINER_LOW_DARK = 0xFF101012;
+    private static final int BLACK_THEME_SURFACE_CONTAINER_DARK = 0xFF141416;
+    private static final int BLACK_THEME_SURFACE_CONTAINER_HIGH_DARK = 0xFF18181B;
+    private static final int BLACK_THEME_SURFACE_CONTAINER_HIGHEST_DARK = 0xFF1C1C1F;
+    private static final int BLACK_THEME_SURFACE_BRIGHT_DARK = 0xFF222226;
     private static final int BLACK_THEME_OUTLINE_DARK = 0xFF8E9099;
-    private static final int BLACK_THEME_OUTLINE_VARIANT_DARK = 0xFF3A3C42;
+    private static final int BLACK_THEME_OUTLINE_VARIANT_DARK = 0xFF34343A;
     private static final boolean DEBUG = false;
 
     private static final String KEY_COLOR_PALETTE_VERSION = "global_color_palette_version";
@@ -932,7 +932,8 @@ public class ThemeOverlayController implements CoreStartable, Dumpable {
     }
 
     private boolean isBlackThemeEnabled(int userId) {
-        return mSecureSettings.getIntForUser(Settings.Secure.EOS_BLACK_THEME, 0, userId) == 1;
+        return mSecureSettings.getIntForUser(Settings.Secure.EOS_BLACK_THEME, 0, userId) == 1
+                || mSecureSettings.getIntForUser("berry_black_theme", 0, userId) == 1;
     }
 
     private static void applyBlackThemeDarkRamp(FabricatedOverlay overlay) {

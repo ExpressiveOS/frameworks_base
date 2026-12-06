@@ -625,9 +625,16 @@ public class ThemeManagerImpl implements ThemeManagerInternal, ThemeEventDispatc
 
         UiModeManagerInternal uiModeManager = LocalServices.getService(UiModeManagerInternal.class);
         float contrast = uiModeManager != null ? uiModeManager.getContrast(userId) : 0f;
+        boolean blackTheme = isBlackThemeEnabled(resolver, userId);
 
-        mStateManager.onUserStart(UserHandle.of(userId), isSetup,
-                ThemeSeeds.of(userSettings.seedColors()), contrast, userSettings.themeStyle());
+        if (blackTheme) {
+            mStateManager.onUserStart(UserHandle.of(userId), isSetup,
+                    ThemeSeeds.of(userSettings.seedColors()), contrast, userSettings.themeStyle(),
+                    true);
+        } else {
+            mStateManager.onUserStart(UserHandle.of(userId), isSetup,
+                    ThemeSeeds.of(userSettings.seedColors()), contrast, userSettings.themeStyle());
+        }
     }
 
     /**
@@ -682,6 +689,22 @@ public class ThemeManagerImpl implements ThemeManagerInternal, ThemeEventDispatc
     @VisibleForTesting(visibility = VisibleForTesting.Visibility.PACKAGE)
     public void onContrastChanged(int userId, float contrast) {
         mStateManager.onContrastChange(userId, contrast);
+    }
+
+    @Override
+    @VisibleForTesting(visibility = VisibleForTesting.Visibility.PACKAGE)
+    public void onBlackThemeChanged(int userId) {
+        ContentResolver resolver = mContext.createContextAsUser(UserHandle.of(userId),
+                Context.CONTEXT_IGNORE_SECURITY).getContentResolver();
+        boolean blackTheme = isBlackThemeEnabled(resolver, userId);
+        mStateManager.onBlackThemeChange(userId, blackTheme);
+    }
+
+    private static boolean isBlackThemeEnabled(ContentResolver resolver, int userId) {
+        return Settings.Secure.getIntForUser(
+                resolver, Settings.Secure.EOS_BLACK_THEME, 0, userId) == 1
+                || Settings.Secure.getIntForUser(
+                resolver, "berry_black_theme", 0, userId) == 1;
     }
 
     /**

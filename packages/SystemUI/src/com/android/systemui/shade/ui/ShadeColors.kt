@@ -28,10 +28,10 @@ import com.android.systemui.res.R
 object ShadeColors {
     // High-opacity obsidian frosted scrims for Pure Black Theme when blur is active (~88% panel,
     // ~90-92% notification scrim preserving depth & true OLED black feel).
-    private const val BLACK_THEME_SHADE_PANEL_BLUR = 0xE0000000.toInt()
-    private const val BLACK_THEME_NOTIFICATION_SCRIM_BLUR = 0xE60D0D0D.toInt()
-    private const val BLACK_THEME_CLASSIC_NOTIFICATION_SCRIM_BLUR = 0xEB0A0A0A.toInt()
-    private const val BLACK_THEME_NOTIFICATION_SCRIM_FALLBACK = 0xFF0D0D0D.toInt()
+    private const val BLACK_THEME_SHADE_PANEL_BLUR = 0xFF000000.toInt()
+    private const val BLACK_THEME_NOTIFICATION_SCRIM_BLUR = 0xFF000000.toInt()
+    private const val BLACK_THEME_CLASSIC_NOTIFICATION_SCRIM_BLUR = 0xFF000000.toInt()
+    private const val BLACK_THEME_NOTIFICATION_SCRIM_FALLBACK = 0xFF000000.toInt()
     private const val SETTING_BERRY_BLACK_THEME = "berry_black_theme"
 
     @JvmStatic
@@ -96,6 +96,9 @@ object ShadeColors {
 
     @JvmStatic
     fun shadePanelScrimBehind(context: Context): Int {
+        if (isBlackTheme(context)) {
+            return 0xCC000000.toInt()
+        }
         return context.resources.getColor(
             com.android.internal.R.color.shade_panel_scrim,
             context.theme,

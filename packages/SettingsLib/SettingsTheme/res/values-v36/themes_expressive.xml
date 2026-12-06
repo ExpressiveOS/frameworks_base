@@ -30,6 +30,7 @@
         <item name="android:listPreferredItemPaddingEnd">@dimen/settingslib_expressive_space_small1</item>
         <item name="android:listPreferredItemPaddingRight">@dimen/settingslib_expressive_space_small1</item>
         <item name="android:listPreferredItemHeightSmall">@dimen/settingslib_expressive_space_large3</item>
+        <item name="dropdownListPreferredItemHeight">@dimen/settingslib_expressive_space_medium4</item>
 
         <!-- Set up preference theme -->
         <item name="preferenceTheme">@style/PreferenceTheme.SettingsLib.Expressive</item>
@@ -38,6 +39,12 @@
         <item name="android:spinnerStyle">@style/SettingslibSpinnerStyle.Expressive</item>
         <item name="android:spinnerItemStyle">@style/SettingslibSpinnerItemStyle.Expressive</item>
         <item name="android:spinnerDropDownItemStyle">@style/SettingslibSpinnerDropDownItemStyle.Expressive</item>
+        <item name="android:popupMenuStyle">@style/Widget.SettingsLib.PopupMenu.Expressive</item>
+        <item name="popupMenuStyle">@style/Widget.SettingsLib.PopupMenu.Expressive</item>
+        <item name="android:actionOverflowMenuStyle">@style/Widget.SettingsLib.PopupMenu.Overflow.Expressive</item>
+        <item name="actionOverflowMenuStyle">@style/Widget.SettingsLib.PopupMenu.Overflow.Expressive</item>
+        <item name="android:listPopupWindowStyle">@style/Widget.SettingsLib.ListPopupWindow.Expressive</item>
+        <item name="listPopupWindowStyle">@style/Widget.SettingsLib.ListPopupWindow.Expressive</item>
         <item name="android:dropDownListViewStyle" android:featureFlag="com.android.settingslib.flags.enable_focus_rings_read_only">@style/Widget.SettingsLib.ListView.Expressive</item>
         <item name="android:listViewStyle" android:featureFlag="com.android.settingslib.flags.enable_focus_rings_read_only">@style/Widget.SettingsLib.ListView.Expressive</item>
 
@@ -155,5 +162,9 @@
         <item name="actionBarItemBackground" android:featureFlag="com.android.settingslib.flags.enable_focus_rings_read_only">@drawable/settingslib_focus_ring_action_bar_item_background</item>
         <item name="android:actionOverflowButtonStyle" android:featureFlag="com.android.settingslib.flags.enable_focus_rings_read_only">@style/Widget.SettingsLib.ActionButton.Overflow.FocusRing</item>
         <item name="actionOverflowButtonStyle" android:featureFlag="com.android.settingslib.flags.enable_focus_rings_read_only">@style/Widget.SettingsLib.ActionButton.Overflow.FocusRing</item>
+        <item name="android:popupMenuStyle">@style/Widget.SettingsLib.PopupMenu.Expressive</item>
+        <item name="popupMenuStyle">@style/Widget.SettingsLib.PopupMenu.Expressive</item>
+        <item name="android:actionOverflowMenuStyle">@style/Widget.SettingsLib.PopupMenu.Overflow.Expressive</item>
+        <item name="actionOverflowMenuStyle">@style/Widget.SettingsLib.PopupMenu.Overflow.Expressive</item>
     </style>
 </resources>
