@@ -30,22 +30,6 @@ import java.util.Set;
 
 /**
  * Represents the immutable theme state for a specific user.
- * <p>
- * This class encapsulates attributes like seed colors, style, contrast, and associated user
- * profiles. This record provides a convenient way to store and update the theme-related
- * settings for a user, ensuring immutability and ease of comparison between different states.
- * <p>
- * The 'apply' methods (e.g., {@code applySeedColor}, {@code applyStyle}) are designed to
- * return the same {@code ThemeState} instance if no changes are made. This facilitates
- * efficient comparison between pending and current states, allowing for optimized theme updates.
- *
- * @param userId        The ID of the user.
- * @param isSetup       {@code true} if the user has completed the setup wizard.
- * @param seeds    The seed colors used for theme generation.
- * @param contrast      The user-selected contrast level.
- * @param style         The theme style, e.g., TONAL_SPOT, VIBRANT.
- * @param childProfiles A set of user IDs for associated profiles.
- * @param timeStamp     A timestamp also used to force updates.
  */
 @Hide
 @VisibleForTesting(visibility = VisibleForTesting.Visibility.PACKAGE)
@@ -56,14 +40,21 @@ public record ThemeState(
         float contrast,
         int style,
         Set<Integer> childProfiles,
-        long timeStamp
+        long timeStamp,
+        boolean blackTheme
 ) {
     ThemeState(int userId, boolean isSetup, ThemeSeeds seeds, float contrast,
             @ThemeStyle.Type Integer style, Set<Integer> childProfiles, long timeStamp) {
+        this(userId, isSetup, seeds, contrast, style, childProfiles, timeStamp, false);
+    }
+
+    ThemeState(int userId, boolean isSetup, ThemeSeeds seeds, float contrast,
+            @ThemeStyle.Type Integer style, Set<Integer> childProfiles, long timeStamp,
+            boolean blackTheme) {
         this(userId, isSetup, seeds == null ? ThemeSeeds.of() : seeds,
-                contrast, style == null ? 0 : style,
+                contrast, style == null ? 0 : style.intValue(),
                 Collections.unmodifiableSet(new HashSet<>(childProfiles)),
-                timeStamp); // Delegates to canonical
+                timeStamp, blackTheme);
     }
 
     ThemeState withSeedColors(ThemeSeeds newSeedColors) {
@@ -78,7 +69,8 @@ public record ThemeState(
                 contrast,
                 style,
                 childProfiles,
-                timeStamp
+                timeStamp,
+                blackTheme
         );
     }
 
@@ -94,7 +86,8 @@ public record ThemeState(
                 contrast,
                 newStyle,
                 childProfiles,
-                timeStamp
+                timeStamp,
+                blackTheme
         );
     }
 
@@ -110,7 +103,25 @@ public record ThemeState(
                 newContrast,
                 style,
                 childProfiles,
-                timeStamp
+                timeStamp,
+                blackTheme
+        );
+    }
+
+    ThemeState withBlackTheme(boolean newBlackTheme) {
+        if (blackTheme == newBlackTheme) {
+            return this;
+        }
+
+        return new ThemeState(
+                userId,
+                isSetup,
+                seeds,
+                contrast,
+                style,
+                childProfiles,
+                timeStamp,
+                newBlackTheme
         );
     }
 
@@ -129,7 +140,8 @@ public record ThemeState(
                 contrast,
                 style,
                 newChildProfiles,
-                timeStamp
+                timeStamp,
+                blackTheme
         );
     }
 
@@ -145,7 +157,8 @@ public record ThemeState(
                 contrast,
                 style,
                 childProfiles,
-                timeStamp
+                timeStamp,
+                blackTheme
         );
     }
 
@@ -164,7 +177,8 @@ public record ThemeState(
                 contrast,
                 style,
                 Collections.unmodifiableSet(newChildProfiles),
-                timeStamp
+                timeStamp,
+                blackTheme
         );
     }
 
@@ -177,7 +191,8 @@ public record ThemeState(
                 contrast,
                 style,
                 childProfiles,
-                System.currentTimeMillis()
+                System.currentTimeMillis(),
+                blackTheme
         );
     }
 
@@ -186,19 +201,15 @@ public record ThemeState(
         return "{" + "\"userId\":" + userId + "," + "\"isSetup\":" + isSetup + "," + "\"seeds\":"
                 + seeds + "," + "\"contrast\":" + contrast + "," + "\"style\":\""
                 + ThemeStyle.toString(style) + "\"," + "\"childProfiles\":"
-                + childProfiles + "," + "\"timeStamp\":" + timeStamp + "}";
+                + childProfiles + "," + "\"timeStamp\":" + timeStamp + ","
+                + "\"blackTheme\":" + blackTheme + "}";
     }
 
-    /**
-     * Dumps the current state of the ThemeState to the provided PrintWriter.
-     *
-     * @param pw     The PrintWriter to dump the state to.
-     * @param prefix A prefix to prepend to each line for indentation.
-     */
     void dump(PrintWriter pw, String prefix) {
         pw.println(prefix + "seeds: " + seeds);
         pw.println(prefix + "contrast: " + contrast);
         pw.println(prefix + "style: " + ThemeStyle.toString(style));
+        pw.println(prefix + "blackTheme: " + blackTheme);
         pw.println(prefix + "childProfiles: " + childProfiles);
         pw.println(prefix + "timeStamp: " + timeStamp);
     }

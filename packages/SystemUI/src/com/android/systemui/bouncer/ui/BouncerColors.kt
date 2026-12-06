@@ -17,6 +17,7 @@
 package com.android.systemui.bouncer.ui
 
 import android.content.Context
+import android.graphics.Color
 import com.android.systemui.Flags
 import com.android.systemui.bouncer.shared.constants.KeyguardBouncerConstants.ColorId.NUM_PAD_BACKGROUND
 import com.android.systemui.common.shared.colors.SurfaceEffectColors
@@ -29,7 +30,7 @@ object BouncerColors {
         return if (blurSupported) {
             ShadeColors.shadePanel(context = this, blurSupported = blurSupported, withScrim = true)
         } else {
-            getColor(color.bouncer_fallback_bg)
+            if (ShadeColors.isBlackTheme(this)) Color.BLACK else getColor(color.bouncer_fallback_bg)
         }
     }
 
@@ -38,7 +39,7 @@ object BouncerColors {
         return if (blurSupported) {
             ShadeColors.shadePanel(context = this, blurSupported = blurSupported, withScrim = false)
         } else {
-            getColor(color.bouncer_fallback_bg)
+            if (ShadeColors.isBlackTheme(this)) Color.BLACK else getColor(color.bouncer_fallback_bg)
         }
     }
 

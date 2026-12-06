@@ -1081,7 +1081,10 @@ public class InternetDialogDelegateLegacy implements
         if (wifiManager != null) {
             final SoftApConfiguration softApConfig = wifiManager.getSoftApConfiguration();
             if (softApConfig != null) {
-                return softApConfig.getSsid();
+                final String ssid = softApConfig.getSsid();
+                if (!TextUtils.isEmpty(ssid)) {
+                    return ssid;
+                }
             }
         }
         return mContext.getString(R.string.quick_settings_hotspot_label);

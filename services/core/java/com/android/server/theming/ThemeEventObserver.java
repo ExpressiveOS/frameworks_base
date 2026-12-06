@@ -133,6 +133,13 @@ public class ThemeEventObserver {
                 Settings.Secure.getUriFor(Settings.Secure.THEME_CUSTOMIZATION_OVERLAY_PACKAGES),
                 false, mThemeSettingsObserver, UserHandle.USER_ALL);
 
+        resolver.registerContentObserver(
+                Settings.Secure.getUriFor(Settings.Secure.EOS_BLACK_THEME),
+                false, mBlackThemeObserver, UserHandle.USER_ALL);
+        resolver.registerContentObserver(
+                Settings.Secure.getUriFor("berry_black_theme"),
+                false, mBlackThemeObserver, UserHandle.USER_ALL);
+
         // Overlay Changes
         final IntentFilter filter = new IntentFilter();
         filter.addAction(Intent.ACTION_OVERLAY_CHANGED);
@@ -240,6 +247,29 @@ public class ThemeEventObserver {
 
             Slog.d(TAG, "User: " + userId + " updated Secure Setting directly");
             mDispatcher.onThemeSettingsChanged(userId);
+        } finally {
+            Trace.traceEnd(Trace.TRACE_TAG_SYSTEM_SERVER);
+        }
+    }
+
+    final ContentObserver mBlackThemeObserver = new ContentObserver(
+            BackgroundThread.getHandler()) {
+        @Override
+        public void onChange(boolean selfChange, @NonNull Collection<Uri> uris, int flags,
+                int userId) {
+            handleBlackThemeChanged(userId);
+        }
+    };
+
+    void handleBlackThemeChanged(int userId) {
+        Trace.traceBegin(Trace.TRACE_TAG_SYSTEM_SERVER,
+                "ThemeManager: onBlackThemeChanged");
+        try {
+            if (mEnvironment.shouldIgnoreEventForUser(userId, "onBlackThemeChanged")) {
+                return;
+            }
+            Slog.d(TAG, "User: " + userId + " toggled Pure Black theme");
+            mDispatcher.onBlackThemeChanged(userId);
         } finally {
             Trace.traceEnd(Trace.TRACE_TAG_SYSTEM_SERVER);
         }

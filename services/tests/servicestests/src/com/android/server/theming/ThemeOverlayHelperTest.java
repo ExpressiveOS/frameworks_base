@@ -300,6 +300,32 @@ public class ThemeOverlayHelperTest {
         assertThat(entries).containsKey("android:color/system_accent2_500_light");
     }
 
+    @Test
+    public void createDynamicOverlay_blackTheme_appliesPureBlackRamp() {
+        ThemeStatePair statePair = new ThemeStatePair(PRIMARY_USER_ID, true,
+                ThemeSeeds.of(SEED_COLOR_VALID), CONTRAST_DEFAULT, STYLE_VALID, true, mEnvironment);
+
+        FabricatedOverlay overlay = mThemeOverlayHelper.createDynamicOverlay(
+                statePair.getLightScheme(), statePair.getDarkScheme(), PRIMARY_USER_ID, true);
+
+        Map<String, Color> entries = android.app.ThemeManager.extractColorPairs(overlay);
+
+        assertThat(entries.get("android:color/system_surface_dark").toArgb())
+                .isEqualTo(0xFF000000);
+        assertThat(entries.get("android:color/system_surface_container_low_dark").toArgb())
+                .isEqualTo(0xFF101012);
+        assertThat(entries.get("android:color/system_surface_container_dark").toArgb())
+                .isEqualTo(0xFF141416);
+        assertThat(entries.get("android:color/system_surface_container_high_dark").toArgb())
+                .isEqualTo(0xFF18181B);
+        assertThat(entries.get("android:color/system_surface_container_highest_dark").toArgb())
+                .isEqualTo(0xFF1C1C1F);
+        assertThat(entries.get("android:color/system_surface_bright_dark").toArgb())
+                .isEqualTo(0xFF222226);
+        assertThat(entries.get("android:color/system_surface_effect_0_dark").toArgb())
+                .isEqualTo(0xF2101012);
+    }
+
     /**
      * Asserts that a specific UNREGISTER request is present in the transaction string.
      */

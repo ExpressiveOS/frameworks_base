@@ -16,7 +16,8 @@
   -->
 
 <resources xmlns:android="http://schemas.android.com/apk/res/android">
-    <style name="PreferenceTheme.SettingsLib.Expressive">
+    <style name="PreferenceTheme.SettingsLib.Expressive" parent="@style/PreferenceTheme.SettingsLib">
+        <item name="preferenceFragmentListStyle">@style/SettingsLibPreferenceFragmentList.Expressive</item>
         <item name="checkBoxPreferenceStyle">@style/SettingsLibPreference.CheckBoxPreference.Expressive</item>
         <item name="dialogPreferenceStyle">@style/SettingsLibPreference.DialogPreference.Expressive</item>
         <item name="dropdownPreferenceStyle">@style/SettingsLibPreference.DropDown.Expressive</item>

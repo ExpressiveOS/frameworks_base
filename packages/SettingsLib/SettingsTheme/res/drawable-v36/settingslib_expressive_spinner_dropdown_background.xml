@@ -30,7 +30,7 @@
       <item>
         <shape>
           <corners android:radius="@dimen/settingslib_expressive_radius_large3"/>
-          <solid android:color="@color/settingslib_materialColorSurfaceContainerLow"/>
+          <solid android:color="@color/settingslib_dropdown_menu_background"/>
         </shape>
       </item>
     </layer-list>

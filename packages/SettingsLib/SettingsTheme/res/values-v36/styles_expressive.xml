@@ -369,10 +369,32 @@
     <style name="SettingslibSpinnerDropDownItemStyle.Expressive"
         parent="@android:style/Widget.Material.DropDownItem.Spinner">
         <item name="android:textAppearance">@style/TextAppearance.SettingsLib.LabelLarge</item>
-        <item name="android:textColor">@color/settingslib_materialColorOnSurface</item>
+        <item name="android:textColor">@color/settingslib_expressive_dropdown_item_text</item>
+        <item name="android:background">@drawable/settingslib_expressive_dropdown_item_background</item>
+        <item name="android:checkMark">@drawable/settingslib_expressive_dropdown_check_mark</item>
+        <item name="android:checkMarkTint">@color/settingslib_materialColorOnPrimaryContainer</item>
+        <item name="android:minHeight">@dimen/settingslib_expressive_space_medium4</item>
         <item name="android:layout_height">@dimen/settingslib_expressive_space_medium4</item>
         <item name="android:paddingStart">@dimen/settingslib_expressive_space_small1</item>
         <item name="android:paddingEnd">@dimen/settingslib_expressive_space_small1</item>
+    </style>
+
+    <style name="Widget.SettingsLib.PopupMenu.Expressive"
+        parent="@android:style/Widget.DeviceDefault.PopupMenu">
+        <item name="android:popupBackground">@drawable/settingslib_expressive_spinner_dropdown_background</item>
+        <item name="android:dropDownSelector">@drawable/settings_expressive_spinner_dropdown_selector</item>
+    </style>
+
+    <style name="Widget.SettingsLib.PopupMenu.Overflow.Expressive"
+        parent="@android:style/Widget.Material.PopupMenu.Overflow">
+        <item name="android:popupBackground">@drawable/settingslib_expressive_spinner_dropdown_background</item>
+        <item name="android:dropDownSelector">@drawable/settings_expressive_spinner_dropdown_selector</item>
+    </style>
+
+    <style name="Widget.SettingsLib.ListPopupWindow.Expressive"
+        parent="@android:style/Widget.DeviceDefault.ListPopupWindow">
+        <item name="android:popupBackground">@drawable/settingslib_expressive_spinner_dropdown_background</item>
+        <item name="android:dropDownSelector">@drawable/settings_expressive_spinner_dropdown_selector</item>
     </style>
 
     <style name="Widget.SettingsLib.ListView.Expressive" parent="@android:style/Widget.DeviceDefault.ListView.DropDown">

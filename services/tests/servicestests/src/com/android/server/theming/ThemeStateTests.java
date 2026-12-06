@@ -110,6 +110,15 @@ public class ThemeStateTests {
     }
 
     @Test
+    public void testWithBlackTheme() {
+        ThemeState originalState = mState;
+        assertFalse(mState.blackTheme());
+        mState = mState.withBlackTheme(true);
+        assertTrue(mState.blackTheme());
+        verifyImmutability(originalState);
+    }
+
+    @Test
     public void testWithTimeStamp() {
         ThemeState originalState = mState;
         mState = mState.withTimeStamp();
