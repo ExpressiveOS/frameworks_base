@@ -376,7 +376,11 @@ public final class ContentService extends IContentService.Stub {
         final String msg = LocalServices.getService(ActivityManagerInternal.class)
                 .checkContentProviderAccess(uri.getAuthority(), userHandle);
         if (msg != null) {
-            if (targetSdkVersion >= Build.VERSION_CODES.O) {
+            final String authority = uri.getAuthority();
+            final boolean optionalGservices = msg.startsWith("Failed to find provider")
+                    && ("com.google.android.gsf.gservices".equals(authority)
+                            || "com.google.settings".equals(authority));
+            if (targetSdkVersion >= Build.VERSION_CODES.O && !optionalGservices) {
                 throw new SecurityException(msg);
             } else {
                 if (msg.startsWith("Failed to find provider")) {
