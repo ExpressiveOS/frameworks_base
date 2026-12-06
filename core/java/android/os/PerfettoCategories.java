@@ -179,6 +179,11 @@ public final class PerfettoCategories {
      */
     @SuppressLint("UnflaggedApi")
     public static void registerCategories() {
+        // Ensure PerfettoTrace.<clinit> loads libperfetto_framework_jni before
+        // Category.register() invokes Category.native_init(); boot-framework.art
+        // pre-initializes PerfettoCategories and PerfettoTrace$Category at compile
+        // time while leaving outer PerfettoTrace uninitialized.
+        PerfettoTrace.getFlowId();
         Trace.nativeRegisterWithPerfetto();
         // TODO(b/498251413): Move this code elsewhere.
         for (PerfettoTrace.Category category : ALL_CATEGORIES) {
