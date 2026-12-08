@@ -42,9 +42,11 @@ import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 
+import com.android.internal.annotations.VisibleForTesting;
 import com.android.systemui.Dependency;
 import com.android.systemui.media.MediaViewController;
 import com.android.systemui.scene.shared.flag.SceneContainerFlag;
@@ -104,11 +106,13 @@ public class WallpaperDepthUtils {
         mScrimController = scrimController;
         mTunerService = Dependency.get(TunerService.class);
         mSpatialEffectController = new SpatialEffectController(mContext);
-        mTunerService.addTunable(mTunable, WALLPAPER_DEPTH_KEY,
-                WALLPAPER_DEPTH_ENABLED_KEY, WALLPAPER_DEPTH_OPACITY_KEY,
-                WALLPAPER_DEPTH_OFFSET_X_KEY, WALLPAPER_DEPTH_OFFSET_Y_KEY,
-                WALLPAPER_DEPTH_BOTTOM_FADE_KEY, WALLPAPER_DEPTH_FADE_CURVE_KEY,
-                WALLPAPER_DEPTH_BOTTOM_INSET_KEY, WALLPAPER_DEPTH_SPATIAL_KEY);
+        if (mTunerService != null) {
+            mTunerService.addTunable(mTunable, WALLPAPER_DEPTH_KEY,
+                    WALLPAPER_DEPTH_ENABLED_KEY, WALLPAPER_DEPTH_OPACITY_KEY,
+                    WALLPAPER_DEPTH_OFFSET_X_KEY, WALLPAPER_DEPTH_OFFSET_Y_KEY,
+                    WALLPAPER_DEPTH_BOTTOM_FADE_KEY, WALLPAPER_DEPTH_FADE_CURVE_KEY,
+                    WALLPAPER_DEPTH_BOTTOM_INSET_KEY, WALLPAPER_DEPTH_SPATIAL_KEY);
+        }
 
         mLockScreenBackground = new FrameLayout(mContext) {
             @Override
@@ -154,32 +158,20 @@ public class WallpaperDepthUtils {
             @Override
             protected void onAttachedToWindow() {
                 super.onAttachedToWindow();
-                ViewGroup parent = (ViewGroup) getParent();
-                if (parent != null && mLockScreenBackground.getParent() == null) {
-                    View keyguardRootView = parent.findViewById(
-                            com.android.systemui.res.R.id.keyguard_root_view);
-                    if (keyguardRootView != null) {
-                        int keyguardIndex = parent.indexOfChild(keyguardRootView);
-                        if (keyguardIndex >= 0) {
-                            parent.addView(mLockScreenBackground, keyguardIndex);
-                        } else {
-                            parent.addView(mLockScreenBackground, 0);
-                        }
-                    } else {
-                        int myIndex = parent.indexOfChild(this);
-                        parent.addView(mLockScreenBackground, Math.max(0, myIndex));
-                    }
-                }
+                updateDepthWallpaperVisibility();
+                updateSpatialEffectActive();
             }
 
             @Override
             protected void onDetachedFromWindow() {
                 super.onDetachedFromWindow();
-                if (mLockScreenBackground.getParent() != null) {
-                    ((ViewGroup) mLockScreenBackground.getParent())
-                            .removeView(mLockScreenBackground);
+                animate().cancel();
+                if (mLockScreenBackground != null) {
+                    mLockScreenBackground.animate().cancel();
                 }
-                WallpaperDepthUtils.this.onDetachedFromWindow();
+                if (mSpatialEffectController != null) {
+                    mSpatialEffectController.setActive(false);
+                }
             }
         };
 
@@ -207,7 +199,7 @@ public class WallpaperDepthUtils {
         });
     }
 
-    public static WallpaperDepthUtils getInstance(
+    public static synchronized WallpaperDepthUtils getInstance(
             Context context, ScrimController scrimController) {
         if (instance == null) {
             instance = new WallpaperDepthUtils(context, scrimController);
@@ -215,8 +207,93 @@ public class WallpaperDepthUtils {
         return instance;
     }
 
-    public static WallpaperDepthUtils get() {
+    public static synchronized WallpaperDepthUtils get() {
         return instance;
+    }
+
+    @VisibleForTesting
+    public static synchronized void resetForTesting() {
+        if (instance != null) {
+            instance.detachViewsFromParent();
+            instance.onDetachedFromWindow();
+            instance = null;
+        }
+    }
+
+    /**
+     * Detaches {@code mLockScreenBackground} first and {@code mLockScreenSubject} second from
+     * their current parent {@link ViewGroup}s without re-entrant child-array mutations.
+     */
+    public void detachViewsFromParent() {
+        detachFromParent(mLockScreenBackground);
+        detachFromParent(mLockScreenSubject);
+    }
+
+    private static void detachFromParent(View view) {
+        if (view == null) {
+            return;
+        }
+        ViewParent parent = view.getParent();
+        if (parent instanceof ViewGroup) {
+            ((ViewGroup) parent).removeView(view);
+        }
+    }
+
+    /**
+     * Attaches depth wallpaper layers into {@code SceneWindowRootView}: background at index 0
+     * (behind {@code MediaArtScrim} and {@code SceneContainer}) and subject immediately after
+     * {@code sceneContainerView} (above lockscreen clock, below {@code SharedNotificationContainer}).
+     */
+    public void attachToSceneWindowRoot(ViewGroup root, View sceneContainerView) {
+        if (root == null) {
+            return;
+        }
+        detachViewsFromParent();
+        root.setClipChildren(false);
+        root.setClipToPadding(false);
+        if (mLockScreenBackground != null) {
+            root.addView(mLockScreenBackground, 0);
+        }
+        if (mLockScreenSubject != null) {
+            int sceneIndex = (sceneContainerView != null && sceneContainerView.getParent() == root)
+                    ? root.indexOfChild(sceneContainerView)
+                    : -1;
+            int insertIndex = sceneIndex >= 0
+                    ? Math.min(sceneIndex + 1, root.getChildCount())
+                    : root.getChildCount();
+            root.addView(mLockScreenSubject, insertIndex);
+        }
+    }
+
+    /**
+     * Attaches depth wallpaper layers into legacy {@code NotificationShadeWindowView}:
+     * background immediately behind {@code R.id.keyguard_root_view} and subject immediately
+     * after {@code R.id.keyguard_root_view}.
+     */
+    public void attachToLegacyShadeRoot(ViewGroup root) {
+        if (root == null) {
+            return;
+        }
+        detachViewsFromParent();
+        root.setClipChildren(false);
+        root.setClipToPadding(false);
+        View keyguardRootView = root.findViewById(
+                com.android.systemui.res.R.id.keyguard_root_view);
+        if (mLockScreenBackground != null) {
+            int keyguardIndex = (keyguardRootView != null && keyguardRootView.getParent() == root)
+                    ? root.indexOfChild(keyguardRootView)
+                    : -1;
+            root.addView(mLockScreenBackground, Math.max(0, keyguardIndex));
+        }
+        if (mLockScreenSubject != null) {
+            int keyguardIndex = (keyguardRootView != null && keyguardRootView.getParent() == root)
+                    ? root.indexOfChild(keyguardRootView)
+                    : -1;
+            int insertIndex = keyguardIndex >= 0
+                    ? Math.min(keyguardIndex + 1, root.getChildCount())
+                    : Math.min(1, root.getChildCount());
+            root.addView(mLockScreenSubject, insertIndex);
+        }
     }
 
     public void onUnlockStarted() {
@@ -568,7 +645,10 @@ public class WallpaperDepthUtils {
             return;
         }
 
-        boolean active = mSpatialEffectEnabled && canShowDepthWallpaper();
+        boolean active = mSpatialEffectEnabled
+                && mLockScreenSubject != null
+                && mLockScreenSubject.isAttachedToWindow()
+                && canShowDepthWallpaper();
         mSpatialEffectController.setActive(active);
     }
 
@@ -963,8 +1043,12 @@ public class WallpaperDepthUtils {
     }
 
     public void onDetachedFromWindow() {
-        mTunerService.removeTunable(mTunable);
-        mSpatialEffectController.destroy();
+        if (mTunerService != null) {
+            mTunerService.removeTunable(mTunable);
+        }
+        if (mSpatialEffectController != null) {
+            mSpatialEffectController.destroy();
+        }
         mWallpaperBitmap = null;
         mBackgroundBitmap = null;
     }

@@ -996,7 +996,9 @@ public class CentralSurfacesImpl implements CoreStartable, CentralSurfaces,
     private void attachCustomOverlays() {
         ViewGroup overlay = getScrimOverlayContainer();
 
-        detachFromParent(mMediaViewController.getMediaArtScrim());
+        if (!SceneContainerFlag.isEnabled()) {
+            detachFromParent(mMediaViewController.getMediaArtScrim());
+        }
         detachFromParent(mPulseViewController.getPulseView());
         detachFromParent(mEdgeLightViewController.getEdgeLightView());
         detachFromParent(mChargingAnimationViewController.getChargingView());
@@ -1032,16 +1034,15 @@ public class CentralSurfacesImpl implements CoreStartable, CentralSurfaces,
         final FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT);
-        detachFromParent(art);
         if (SceneContainerFlag.isEnabled()) {
             final View sceneView = root.findViewById(R.id.scene_container_root_composable);
-            if (sceneView != null) {
+            if (sceneView != null && sceneView.getParent() == root) {
+                detachFromParent(art);
                 root.addView(art, Math.max(root.indexOfChild(sceneView), 0), lp);
-            } else {
-                root.addView(art, 0, lp);
             }
             return;
         }
+        detachFromParent(art);
         final View panel = root.findViewById(R.id.notification_panel);
         if (mMediaViewController.isStatusBarAboveArt() && panel != null) {
             root.addView(art, Math.max(root.indexOfChild(panel), 0), lp);
@@ -1177,24 +1178,17 @@ public class CentralSurfacesImpl implements CoreStartable, CentralSurfaces,
         // Setup depth wallpaper view - insert between clock and notifications
         // Z-order: wallpaper -> clock -> depth image -> notifications
         ViewGroup root = getNotificationShadeWindowView();
-        View depthWallpaperView = mWallpaperDepthUtils.getDepthWallpaperView();
-        if (depthWallpaperView.getParent() == null) {
-            root.setClipChildren(false);
-            root.setClipToPadding(false);
-            // Insert after KeyguardRootView (clock) but before SharedNotificationContainer
-            View keyguardRootView = root.findViewById(R.id.keyguard_root_view);
-            int insertIndex = root.indexOfChild(keyguardRootView) + 1;
-            root.addView(depthWallpaperView, insertIndex);
-        }
-
-        View keyguardHeader = root.findViewById(R.id.keyguard_header);
-        if (keyguardHeader != null) {
-            keyguardHeader.setTranslationZ(10f);
+        if (!SceneContainerFlag.isEnabled()) {
+            mWallpaperDepthUtils.attachToLegacyShadeRoot(root);
+            View keyguardHeader = root.findViewById(R.id.keyguard_header);
+            if (keyguardHeader != null) {
+                keyguardHeader.setTranslationZ(10f);
+            }
         }
         ScrimUtils.get(mContext).setWallpaperDepthUtils(mWallpaperDepthUtils);
         mWallpaperDepthUtils.updateDepthWallpaper();
         mWallpaperDepthUtils.updateDepthWallpaperVisibility();
-        depthWallpaperView.postDelayed(() -> {
+        mMainHandler.postDelayed(() -> {
             mWallpaperDepthUtils.updateDepthWallpaperVisibility();
         }, 500);
 

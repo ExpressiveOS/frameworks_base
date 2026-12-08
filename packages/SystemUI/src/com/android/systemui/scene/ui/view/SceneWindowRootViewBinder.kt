@@ -152,7 +152,7 @@ object SceneWindowRootViewBinder {
                         BouncerSceneTransitionCoordinator(viewModel)
                     }
 
-                    view.addView(
+                    val sceneContainerView =
                         createSceneContainerView(
                                 context = view.context,
                                 viewModel = viewModel,
@@ -178,32 +178,14 @@ object SceneWindowRootViewBinder {
                                 tunableRegistry = tunableRegistry,
                             )
                             .also { it.id = R.id.scene_container_root_composable }
+                    view.addView(sceneContainerView)
+
+                    view.findViewById<View>(R.id.legacy_window_root)?.isVisible = false
+
+                    bindCustomSceneWindowViews(
+                        view = view,
+                        sceneContainerView = sceneContainerView,
                     )
-
-                    val legacyView = view.requireViewById<View>(R.id.legacy_window_root)
-                    legacyView.isVisible = false
-
-                    // Ensure lockscreen MediaArtScrim sits behind SceneContainer and
-                    // WallpaperDepth subject sits between SceneContainer (Clock) and
-                    // SharedNotificationContainer (Notifications).
-                    MediaViewController.getOrNull()?.getMediaArtScrim()?.let { artView ->
-                        if (artView.parent === view) {
-                            val sceneView = view.findViewById<View>(R.id.scene_container_root_composable)
-                            val sceneIdx = if (sceneView != null) view.indexOfChild(sceneView) else -1
-                            val artIdx = view.indexOfChild(artView)
-                            if (sceneIdx >= 0 && artIdx > sceneIdx) {
-                                view.removeView(artView)
-                                view.addView(artView, sceneIdx)
-                            }
-                        }
-                    }
-
-                    WallpaperDepthUtils.get()?.depthWallpaperView?.let { depthView ->
-                        (depthView.parent as? ViewGroup)?.removeView(depthView)
-                        view.clipChildren = false
-                        view.clipToPadding = false
-                        view.addView(depthView)
-                    }
 
                     // This moves the SharedNotificationContainer to the WindowRootView just after
                     // the SceneContainerView. This SharedNotificationContainer should contain NSSL
@@ -271,10 +253,45 @@ object SceneWindowRootViewBinder {
                     awaitCancellation()
                 } finally {
                     // Here when destroyed.
-                    view.removeAllViews()
+                    cleanupSceneWindowViews(view)
                 }
             }
         }
+    }
+
+    @VisibleForTesting
+    internal fun bindCustomSceneWindowViews(
+        view: ViewGroup,
+        sceneContainerView: View,
+        mediaArtView: View? = MediaViewController.getOrNull()?.getMediaArtScrim(),
+        wallpaperDepthUtils: WallpaperDepthUtils? = WallpaperDepthUtils.get(),
+    ) {
+        // Detach depth wallpaper layers in safe order (background first, subject second) before
+        // mutating `view` children, place MediaArtScrim behind SceneContainer, and attach depth
+        // background at index 0 with depth subject immediately after SceneContainer.
+        wallpaperDepthUtils?.detachViewsFromParent()
+
+        mediaArtView?.let { artView ->
+            (artView.parent as? ViewGroup)?.removeView(artView)
+            val lp =
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+            val sceneIdx = view.indexOfChild(sceneContainerView).coerceAtLeast(0)
+            view.addView(artView, sceneIdx, lp)
+        }
+
+        wallpaperDepthUtils?.attachToSceneWindowRoot(view, sceneContainerView)
+    }
+
+    @VisibleForTesting
+    internal fun cleanupSceneWindowViews(
+        view: ViewGroup,
+        wallpaperDepthUtils: WallpaperDepthUtils? = WallpaperDepthUtils.get(),
+    ) {
+        wallpaperDepthUtils?.detachViewsFromParent()
+        view.removeAllViews()
     }
 
     private fun createSceneContainerView(

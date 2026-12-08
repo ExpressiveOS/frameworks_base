@@ -327,18 +327,25 @@ private fun rememberCustomLockscreenClockStyle(): Int {
     return style
 }
 
+private fun <T : View> T.detachedFromParent(): T = apply {
+    (parent as? ViewGroup)?.removeView(this)
+}
+
 @Composable
 private fun ExpressiveAodStyleRow(modifier: Modifier = Modifier) {
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
-            LayoutInflater.from(ctx).inflate(R.layout.keyguard_aod_style, null, false).apply {
-                layoutParams =
-                    ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                    )
-            }
+            LayoutInflater.from(ctx)
+                .inflate(R.layout.keyguard_aod_style, null, false)
+                .detachedFromParent()
+                .apply {
+                    layoutParams =
+                        ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                        )
+                }
         },
     )
 }
@@ -350,6 +357,7 @@ private fun ExpressiveCustomClockView(customClockStyle: Int, modifier: Modifier 
         factory = { ctx ->
             (LayoutInflater.from(ctx).inflate(R.layout.keyguard_clock_style, null, false)
                     as ClockStyle)
+                .detachedFromParent()
                 .apply {
                     layoutParams =
                         ViewGroup.LayoutParams(
@@ -375,7 +383,7 @@ private fun ExpressiveLockscreenExtras(horizontalPaddingModifier: Modifier = Mod
     AndroidView(
         modifier = Modifier.fillMaxWidth().then(horizontalPaddingModifier),
         factory = { ctx ->
-            LinearLayout(ctx).apply {
+            LinearLayout(ctx).detachedFromParent().apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 layoutParams =
@@ -421,13 +429,16 @@ private fun ExpressiveLockscreenExtras(horizontalPaddingModifier: Modifier = Mod
     AndroidView(
         modifier = Modifier.fillMaxWidth(),
         factory = { ctx ->
-            LayoutInflater.from(ctx).inflate(R.layout.keyguard_info_widgets, null, false).apply {
-                layoutParams =
-                    ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                    )
-            }
+            LayoutInflater.from(ctx)
+                .inflate(R.layout.keyguard_info_widgets, null, false)
+                .detachedFromParent()
+                .apply {
+                    layoutParams =
+                        ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                        )
+                }
         },
     )
 
@@ -435,13 +446,16 @@ private fun ExpressiveLockscreenExtras(horizontalPaddingModifier: Modifier = Mod
     AndroidView(
         modifier = Modifier.fillMaxWidth(),
         factory = { ctx ->
-            LayoutInflater.from(ctx).inflate(R.layout.keyguard_clock_widgets, null, false).apply {
-                layoutParams =
-                    ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                    )
-            }
+            LayoutInflater.from(ctx)
+                .inflate(R.layout.keyguard_clock_widgets, null, false)
+                .detachedFromParent()
+                .apply {
+                    layoutParams =
+                        ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                        )
+                }
         },
     )
 }

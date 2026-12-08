@@ -183,27 +183,35 @@ constructor(
 
         AndroidView(
             factory = {
+                (view.parent as? ViewGroup)?.removeView(view)
                 notificationPanelView.get().findViewById<View>(R.id.keyguard_header)?.let {
-                    (it.parent as ViewGroup).removeView(it)
+                    (it.parent as? ViewGroup)?.removeView(it)
                 }
 
                 if (SystemStatusIconsInCompose.isEnabled) {
                     val systemIconsContainerView =
                         view.findViewById<ViewGroup>(R.id.system_icons_container)
-                    val systemIconsContainerComposeView =
-                        ComposeView(context).apply {
-                            setContent {
-                                SystemStatusIconsContainer(
-                                    systemStatusIconsViewModelFactory =
-                                        systemStatusIconsViewModelFactory,
-                                    batteryViewModelFactory = batteryViewModelFactory,
-                                    systemStatusIconBlocklistInteractor =
-                                        viewModel.statusBarIconBlockListInteractor,
-                                    isDark = viewModel.isAreaDark,
-                                )
+                    if (
+                        systemIconsContainerView.findViewWithTag<View>(
+                            SYSTEM_ICONS_COMPOSE_VIEW_TAG
+                        ) == null
+                    ) {
+                        val systemIconsContainerComposeView =
+                            ComposeView(context).apply {
+                                tag = SYSTEM_ICONS_COMPOSE_VIEW_TAG
+                                setContent {
+                                    SystemStatusIconsContainer(
+                                        systemStatusIconsViewModelFactory =
+                                            systemStatusIconsViewModelFactory,
+                                        batteryViewModelFactory = batteryViewModelFactory,
+                                        systemStatusIconBlocklistInteractor =
+                                            viewModel.statusBarIconBlockListInteractor,
+                                        isDark = viewModel.isAreaDark,
+                                    )
+                                }
                             }
-                        }
-                    systemIconsContainerView.addView(systemIconsContainerComposeView, -1)
+                        systemIconsContainerView.addView(systemIconsContainerComposeView, -1)
+                    }
                     val systemIconsView = view.findViewById<ViewGroup>(R.id.system_icons)
                     systemIconsView.visibility = View.GONE
                 }
@@ -252,6 +260,7 @@ constructor(
 }
 
 private const val AGENT_ICON_VIEW_TAG = "agent_icon_compose_view"
+private const val SYSTEM_ICONS_COMPOSE_VIEW_TAG = "system_icons_compose_view"
 
 private fun updateAgentIcon(
     parentView: View,
