@@ -405,7 +405,9 @@ public class LockPatternView extends View {
          * @deprecated use {@link #onPatternDetected(List<Cell>, InputMode, byte)}
          */
         @Deprecated
-        default void onPatternDetected(List<Cell> pattern, byte patternSize) {}
+        default void onPatternDetected(List<Cell> pattern, byte patternSize) {
+            onPatternDetected(pattern);
+        }
 
         /**
          * A pattern was detected from the user.
@@ -414,7 +416,19 @@ public class LockPatternView extends View {
          * @param patternSize The pattern size.
          */
         default void onPatternDetected(List<Cell> pattern, InputMode inputMode, byte patternSize) {
-            onPatternDetected(pattern, patternSize);
+            boolean overridesPatternSize = false;
+            try {
+                overridesPatternSize = getClass()
+                        .getMethod("onPatternDetected", List.class, byte.class)
+                        .getDeclaringClass() != OnPatternListener.class;
+            } catch (NoSuchMethodException | SecurityException ignored) {
+                // Fall through to the AOSP InputMode overload.
+            }
+            if (overridesPatternSize) {
+                onPatternDetected(pattern, patternSize);
+            } else {
+                onPatternDetected(pattern, inputMode);
+            }
         }
 
         /**

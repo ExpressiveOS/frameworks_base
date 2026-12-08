@@ -16,7 +16,6 @@
 
 package com.android.systemui.bouncer.ui.composable
 
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.annotation.VisibleForTesting
 import androidx.compose.animation.core.Animatable
@@ -216,8 +215,6 @@ fun PatternBouncer(
     }
 
     var gridCoordinates: LayoutCoordinates? by remember { mutableStateOf(null) }
-    var offset: Offset by remember { mutableStateOf(Offset.Zero) }
-    var scale: Float by remember { mutableFloatStateOf(1f) }
 
     val maxWidth: Dp = dimensionResource(biometric_auth_pattern_view_size)
     val maxHeight: Dp = dimensionResource(biometric_auth_pattern_view_size)
@@ -245,7 +242,6 @@ fun PatternBouncer(
                     Modifier.pointerInput(
                         isAnimationEnabled,
                         viewModel.isTouchExplorationEnabled,
-                        offset,
                     ) {
                         coroutineScope {
                             awaitPointerEventScope {
@@ -319,16 +315,7 @@ fun PatternBouncer(
                                         PointerEventType.Move -> {
                                             event.changes.fastForEach { change ->
                                                 change.consume()
-                                                viewModel.onDrag(
-                                                    xPx = change.position.x,
-                                                    yPx = change.position.y,
-                                                    containerSizePx =
-                                                        (scale *
-                                                                (gridCoordinates?.size?.width ?: 0))
-                                                            .toInt(),
-                                                    horizontalOffsetPx = offset.x,
-                                                    verticalOffsetPx = offset.y,
-                                                )
+                                                processDrag(change)
                                             }
                                         }
 
