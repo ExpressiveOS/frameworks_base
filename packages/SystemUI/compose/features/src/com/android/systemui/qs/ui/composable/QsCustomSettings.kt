@@ -119,6 +119,11 @@ private data class QsHeaderImageConfig(
     val shadow: Int,
 )
 
+private data class AppliedHeaderDrawableKey(
+    val source: Drawable,
+    val tick: Int,
+)
+
 private object SharedStatusBarHeaderMachine {
     @Volatile private var instance: StatusBarHeaderMachine? = null
 
@@ -260,6 +265,7 @@ fun QsCustomHeaderImage(modifier: Modifier = Modifier) {
         modifier = modifier.fillMaxWidth().height(heightDp.dp),
         factory = { ctx ->
             FadingEdgeLayout(ctx).apply {
+                (parent as? ViewGroup)?.removeView(this)
                 isClickable = false
                 isFocusable = false
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -287,13 +293,16 @@ fun QsCustomHeaderImage(modifier: Modifier = Modifier) {
                     .roundToInt()
             fadingLayout.setFadeSizes(0, 0, fadePx, 0)
             val imageView = fadingLayout.getChildAt(0) as? ImageView ?: return@AndroidView
-            val cloned = drawable.constantState?.newDrawable(fadingLayout.resources) ?: drawable
-            val previous = imageView.drawable
-            if (previous !== cloned || refreshTick >= 0) {
+            val desiredKey = AppliedHeaderDrawableKey(drawable, refreshTick)
+            val appliedKey = imageView.tag as? AppliedHeaderDrawableKey
+            if (appliedKey != desiredKey || imageView.drawable == null) {
+                val previous = imageView.drawable
                 if (previous is Animatable && previous.isRunning) {
                     previous.stop()
                 }
+                val cloned = drawable.constantState?.newDrawable(fadingLayout.resources) ?: drawable
                 imageView.setImageDrawable(cloned)
+                imageView.tag = desiredKey
                 cloned.setVisible(true, true)
                 if (cloned is Animatable && !cloned.isRunning) {
                     cloned.start()
@@ -307,6 +316,7 @@ fun QsCustomHeaderImage(modifier: Modifier = Modifier) {
             if (current is Animatable && current.isRunning) {
                 current.stop()
             }
+            imageView?.tag = null
             imageView?.setImageDrawable(null)
         },
     )

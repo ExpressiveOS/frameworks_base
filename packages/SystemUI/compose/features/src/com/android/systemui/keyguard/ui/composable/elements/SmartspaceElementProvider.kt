@@ -21,6 +21,7 @@ import android.content.Context
 import android.os.Handler
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.widget.LinearLayout
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -344,6 +345,8 @@ constructor(
             AndroidView(
                 factory = { ctx ->
                     val view = factory(ctx)
+                    (view.parent as? ViewGroup)?.removeView(view)
+                    view.removeOnLayoutChangeListener(listener)
                     view.addOnLayoutChangeListener(listener)
                     view
                 },
