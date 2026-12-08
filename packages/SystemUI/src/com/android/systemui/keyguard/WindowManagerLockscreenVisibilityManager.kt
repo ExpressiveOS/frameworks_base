@@ -367,13 +367,19 @@ constructor(
                     "aodVisible=$aodVisible): $reason",
             )
             if (enableNewKeyguardShellTransitions) {
+                if (isKeyguardGoingAway && (lockscreenShowing || goingAwayRemoteAnimationParams == null)) {
+                    // Under keyguard shell transitions (no legacy RemoteAnimation target), clear
+                    // isKeyguardGoingAway once the lockscreen finishes hiding (!lockscreenShowing)
+                    // or is explicitly re-shown while going away (lockscreenShowing).
+                    endKeyguardGoingAwayAnimation()
+                }
                 startKeyguardTransition(lockscreenShowing, aodVisible)
             } else {
                 try {
                     if (
                         SceneContainerFlag.isEnabled &&
                             SysuiFlags.endGoingAwayTransitionOnLockscreenShown()
-                    )
+                    ) {
                         if (lockscreenShowing && isKeyguardGoingAway) {
                             Log.d(
                                 TAG,
@@ -383,7 +389,14 @@ constructor(
                             // If we're showing lockscreen explicitly while keyguard is going away,
                             // cancel the going away animation since we're no longer going away.
                             endKeyguardGoingAwayAnimation()
+                        } else if (
+                            !lockscreenShowing &&
+                                isKeyguardGoingAway &&
+                                goingAwayRemoteAnimationParams == null
+                        ) {
+                            endKeyguardGoingAwayAnimation()
                         }
+                    }
                     activityTaskManagerService.setLockScreenShown(lockscreenShowing, aodVisible)
                 } catch (e: RemoteException) {
                     Log.e(TAG, "Remote exception", e)

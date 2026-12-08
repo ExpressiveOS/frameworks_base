@@ -564,9 +564,8 @@ constructor(
 
         val kgState = keyguardStateController.get()
         if (
-            (kgState.isShowing && !kgState.isOccluded) ||
-                kgState.isPrimaryBouncerShowing ||
-                kgState.isKeyguardGoingAway
+            (kgState.isShowing && (!kgState.isOccluded || kgState.isKeyguardGoingAway)) ||
+                kgState.isPrimaryBouncerShowing
         ) {
             return false
         }

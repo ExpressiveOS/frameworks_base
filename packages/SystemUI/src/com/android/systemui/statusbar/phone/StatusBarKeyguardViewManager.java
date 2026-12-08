@@ -1324,7 +1324,7 @@ public class StatusBarKeyguardViewManager implements RemoteInputController.Callb
             hideBouncer(true /* destroyView */);
 
             boolean staying = mStatusBarStateController.leaveOpenOnKeyguardHide();
-            if (!staying) {
+            if (!staying && !SceneContainerFlag.isEnabled()) {
                 mNotificationShadeWindowController.setKeyguardFadingAway(true);
                 wakeAndUnlockDejank();
                 mCentralSurfaces.hideKeyguard();
@@ -1334,6 +1334,13 @@ public class StatusBarKeyguardViewManager implements RemoteInputController.Callb
                 // the fadingAway state.
                 mCentralSurfaces.updateScrimController();
             } else {
+                // Under SceneContainerFlag, hide(0, 0) runs after lockscreenVisible and
+                // surfaceBehindAnimating are already false and CentralSurfaces#updateScrimController
+                // is a no-op, so finishKeyguardFadingAway() must complete synchronously here instead
+                // of waiting on a legacy ScrimController callback that never fires.
+                if (!staying) {
+                    wakeAndUnlockDejank();
+                }
                 mCentralSurfaces.hideKeyguard();
                 mCentralSurfaces.finishKeyguardFadingAway();
                 mBiometricUnlockController.finishKeyguardFadingAway();
