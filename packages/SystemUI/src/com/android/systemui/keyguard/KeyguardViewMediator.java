@@ -4034,6 +4034,11 @@ public class KeyguardViewMediator implements CoreStartable,
         return mSurfaceBehindRemoteAnimationRequested;
     }
 
+    /** Clears any requested surface-behind flag when SceneContainer finishes keyguard fade-out. */
+    public void onSceneContainerKeyguardDoneFading() {
+        mSurfaceBehindRemoteAnimationRequested = false;
+    }
+
     public boolean isAnimatingBetweenKeyguardAndSurfaceBehind() {
         return mSurfaceBehindRemoteAnimationRunning;
     }

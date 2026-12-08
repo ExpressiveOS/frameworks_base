@@ -689,6 +689,80 @@ class StatusBarScrollToTopGestureHandlerTest : SysuiTestCase() {
         assertThat(scrollCount).isEqualTo(0)
     }
 
+    @Test(timeout = 10_000)
+    fun composeSingleTapAndDoubleTap_whenUnlockedWithStaleKeyguardGoingAway_stillFireCleanly() {
+        setSetting(StatusBarScrollToTopGestureHandler.KEY_SCROLL_TO_TOP, 1)
+        setSetting(StatusBarScrollToTopGestureHandler.KEY_DOUBLE_TAP_SLEEP, 1)
+        setSetting(StatusBarScrollToTopGestureHandler.KEY_TRIPLE_TAP_FREEFORM, 0)
+
+        // Simulate post-unlock SceneContainer state (mShowing=false, mOccluded=false) even if
+        // isKeyguardGoingAway / isKeyguardFadingAway are true.
+        whenever(keyguardStateController.isShowing).thenReturn(false)
+        whenever(keyguardStateController.isOccluded).thenReturn(false)
+        whenever(keyguardStateController.isPrimaryBouncerShowing).thenReturn(false)
+        whenever(keyguardStateController.isKeyguardGoingAway).thenReturn(true)
+        whenever(keyguardStateController.isKeyguardFadingAway).thenReturn(true)
+
+        val sleepTimes = mutableListOf<Long>()
+        var scrollAllowedCount = 0
+        underTest.sleepAction = { sleepTimes.add(it) }
+
+        // 1. Single Compose tap -> fires scroll-to-top after 220ms multi-tap arbitration window.
+        val t0 = fakeClock.uptimeMillis()
+        underTest.handleComposeTap(540f, 24f, statusBarView, nowUptimeMillis = t0) {
+            scrollAllowedCount++
+        }
+        assertThat(scrollAllowedCount).isEqualTo(0)
+        fakeClock.advanceTime(220L)
+        assertThat(scrollAllowedCount).isEqualTo(1)
+        assertThat(sleepTimes).isEmpty()
+
+        // 2. Double Compose tap (120ms gap) after burst cooldown -> preempts scroll, fires sleep.
+        fakeClock.advanceTime(400L)
+        val d0 = fakeClock.uptimeMillis()
+        underTest.handleComposeTap(540f, 24f, statusBarView, nowUptimeMillis = d0) {
+            scrollAllowedCount++
+        }
+        fakeClock.advanceTime(120L)
+        val d1 = fakeClock.uptimeMillis()
+        underTest.handleComposeTap(542f, 25f, statusBarView, nowUptimeMillis = d1) {
+            scrollAllowedCount++
+        }
+        assertThat(sleepTimes).containsExactly(d1)
+        fakeClock.advanceTime(500L)
+        assertThat(scrollAllowedCount).isEqualTo(1)
+    }
+
+    @Test(timeout = 10_000)
+    fun composeTap_whenKeyguardShowingOccludedAndGoingAway_blocksDuringExitThenAllowsWhenSettled() {
+        setSetting(StatusBarScrollToTopGestureHandler.KEY_SCROLL_TO_TOP, 1)
+        setSetting(StatusBarScrollToTopGestureHandler.KEY_DOUBLE_TAP_SLEEP, 0)
+        setSetting(StatusBarScrollToTopGestureHandler.KEY_TRIPLE_TAP_FREEFORM, 0)
+
+        whenever(keyguardStateController.isShowing).thenReturn(true)
+        whenever(keyguardStateController.isOccluded).thenReturn(true)
+        whenever(keyguardStateController.isKeyguardGoingAway).thenReturn(true)
+
+        var scrollAllowedCount = 0
+        val t0 = fakeClock.uptimeMillis()
+        underTest.handleComposeTap(540f, 24f, statusBarView, nowUptimeMillis = t0) {
+            scrollAllowedCount++
+        }
+        assertThat(scrollAllowedCount).isEqualTo(0)
+
+        whenever(keyguardStateController.isKeyguardGoingAway).thenReturn(false)
+        fakeClock.advanceTime(400L)
+        underTest.handleComposeTap(
+            540f,
+            24f,
+            statusBarView,
+            nowUptimeMillis = fakeClock.uptimeMillis(),
+        ) {
+            scrollAllowedCount++
+        }
+        assertThat(scrollAllowedCount).isEqualTo(1)
+    }
+
     private fun setSetting(key: String, value: Int, userId: Int = PRIMARY_USER_ID) {
         fakeSettings.putIntForUser(key, value, userId)
         if (::underTest.isInitialized) {

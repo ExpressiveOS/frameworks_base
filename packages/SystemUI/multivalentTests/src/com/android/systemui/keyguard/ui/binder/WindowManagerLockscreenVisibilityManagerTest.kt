@@ -523,4 +523,25 @@ class WindowManagerLockscreenVisibilityManagerTest : SysuiTestCase() {
         executor.runAllReady()
         verify(notificationShadeWindowController).setKeyguardGoingAway(false)
     }
+
+    @Test
+    @EnableSceneContainer
+    @RequiresFlagsEnabled(Flags.FLAG_ENSURE_KEYGUARD_DOES_TRANSITION_STARTING_BUG_FIX)
+    fun setLockscreenShowingFalse_afterGoingAwayWithShellTransitions_clearsKeyguardGoingAway() {
+        underTest.setLockscreenShowing(true)
+        uiBgExecutor.runAllReady()
+        executor.runAllReady()
+
+        underTest.setSurfaceBehindVisibility(true)
+        uiBgExecutor.runAllReady()
+        executor.runAllReady()
+        verify(keyguardStateController).notifyKeyguardGoingAway(true)
+
+        clearInvocations(keyguardStateController)
+        underTest.setLockscreenShowing(false, "Scenes.Gone finished")
+        uiBgExecutor.runAllReady()
+        executor.runAllReady()
+
+        verify(keyguardStateController).notifyKeyguardGoingAway(false)
+    }
 }
