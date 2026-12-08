@@ -18,8 +18,16 @@ package com.android.systemui.keyguard.ui.composable.elements
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.database.ContentObserver
 import android.graphics.Rect
+import android.os.PowerManager
+import android.os.SystemClock
+import android.os.UserHandle
+import android.provider.Settings
 import android.view.LayoutInflater
+import android.view.ViewConfiguration
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.foundation.layout.Arrangement
@@ -73,6 +81,8 @@ import com.android.systemui.statusbar.phone.domain.interactor.IsAreaDark
 import com.android.systemui.statusbar.pipeline.battery.ui.composable.UnifiedBattery
 import com.android.systemui.statusbar.pipeline.battery.ui.viewmodel.BatteryViewModel
 import com.android.systemui.statusbar.pipeline.shared.ui.composable.WithAdaptiveTint
+import com.android.systemui.statusbar.pipeline.shared.ui.composable.rememberStatusBarBrightnessControlEnabled
+import com.android.systemui.statusbar.pipeline.shared.ui.composable.statusBarHorizontalBrightnessControl
 import com.android.systemui.statusbar.systemstatusicons.SystemStatusIconsInCompose
 import com.android.systemui.statusbar.systemstatusicons.domain.interactor.SystemStatusIconBlocklistInteractor
 import com.android.systemui.statusbar.systemstatusicons.ui.compose.SystemStatusIcons
@@ -137,6 +147,10 @@ constructor(
 
         val context = LocalContext.current
         val displayCutout = LocalDisplayCutout.current
+        val touchSlop = remember(context) { ViewConfiguration.get(context).scaledTouchSlop.toFloat() }
+        val lockscreenBrightnessEnabled =
+            rememberStatusBarBrightnessControlEnabled(context, requireLockscreenToggle = true)
+        val lockscreenDt2sEnabled = rememberLockscreenDoubleTapSleepEnabled(context)
 
         @SuppressLint("InflateParams")
         val view =
@@ -198,7 +212,29 @@ constructor(
                 view
             },
             modifier =
-                modifier.fillMaxWidth().height { Utils.getStatusBarHeaderHeightKeyguard(context) },
+                modifier
+                    .fillMaxWidth()
+                    .height { Utils.getStatusBarHeaderHeightKeyguard(context) }
+                    .statusBarHorizontalBrightnessControl(
+                        context = context,
+                        touchSlop = touchSlop,
+                        enabled = lockscreenBrightnessEnabled,
+                    )
+                    .then(
+                        if (lockscreenDt2sEnabled) {
+                            Modifier.pointerInput(context) {
+                                detectTapGestures(
+                                    onDoubleTap = {
+                                        context
+                                            .getSystemService(PowerManager::class.java)
+                                            ?.goToSleep(SystemClock.uptimeMillis())
+                                    }
+                                )
+                            }
+                        } else {
+                            Modifier
+                        }
+                    ),
             update = { view ->
                 viewController.setDisplayCutout(
                     displayCutout().viewDisplayCutoutKeyguardStatusBarView
@@ -298,4 +334,52 @@ private fun SystemStatusIconsContainer(
             isDarkProvider = { isDark },
         )
     }
+}
+
+@Composable
+private fun rememberLockscreenDoubleTapSleepEnabled(context: Context): Boolean {
+    val cr = remember(context) { context.contentResolver }
+    val defaultDt2s =
+        remember(context) {
+            runCatching {
+                    if (
+                        context.resources.getBoolean(
+                            com.android.internal.R.bool.config_dt2sGestureEnabledByDefault
+                        )
+                    ) {
+                        1
+                    } else {
+                        0
+                    }
+                }
+                .getOrDefault(1)
+        }
+    fun readEnabled(): Boolean =
+        runCatching {
+                Settings.System.getIntForUser(
+                    cr,
+                    Settings.System.DOUBLE_TAP_SLEEP_GESTURE,
+                    defaultDt2s,
+                    UserHandle.USER_CURRENT,
+                ) != 0
+            }
+            .getOrDefault(defaultDt2s != 0)
+
+    var enabled by remember(context) { mutableStateOf(readEnabled()) }
+    DisposableEffect(context) {
+        val observer =
+            object : ContentObserver(null) {
+                override fun onChange(selfChange: Boolean) {
+                    context.mainExecutor.execute { enabled = readEnabled() }
+                }
+            }
+        cr.registerContentObserver(
+            Settings.System.getUriFor(Settings.System.DOUBLE_TAP_SLEEP_GESTURE),
+            false,
+            observer,
+            UserHandle.USER_ALL,
+        )
+        onDispose { cr.unregisterContentObserver(observer) }
+    }
+    return enabled
 }

@@ -76,6 +76,9 @@ import com.android.systemui.scene.shared.model.Scenes
 import com.android.systemui.scene.ui.view.SceneJankMonitor
 import com.android.systemui.scene.ui.view.SceneTransitionLatencyMonitor
 import com.android.systemui.scene.ui.viewmodel.SceneContainerSwipeDetector
+import com.android.systemui.util.ScrimUtils
+import com.android.systemui.util.WallpaperDepthUtils
+import com.android.systemui.scene.ui.viewmodel.SingleShadeTopEdgeSplitDetector
 import com.android.systemui.scene.ui.viewmodel.SceneContainerViewModel
 import com.android.systemui.statusbar.notification.stack.ui.viewbinder.SharedNotificationContainerBinderNotifier
 import kotlinx.coroutines.CoroutineScope
@@ -315,7 +318,23 @@ private fun InternalSceneContainer(
         rememberSwipeSourceDetector(
             statusBarHeightPx = viewModel.statusBarHeightPx,
             useSplitEdgeGesture = viewModel.useSplitEdgeGestureDetection,
+            useSingleShadeQuickPulldownSplit = viewModel.useSingleShadeQuickPulldownSplit,
         )
+
+    val currentSceneForScrim = state.currentScene
+    val currentOverlaysForScrim = state.currentOverlays
+    LaunchedEffect(currentSceneForScrim, currentOverlaysForScrim) {
+        val qsShowing =
+            currentSceneForScrim == Scenes.QuickSettings ||
+                Overlays.QuickSettingsShade in currentOverlaysForScrim
+        val panelShowing =
+            qsShowing ||
+                currentSceneForScrim == Scenes.Shade ||
+                Overlays.NotificationsShade in currentOverlaysForScrim
+        ScrimUtils.get().setQsVisible(qsShowing)
+        ScrimUtils.get().setExpandedFraction(if (panelShowing) 1f else 0f)
+        WallpaperDepthUtils.get()?.updateDepthWallpaperVisibility()
+    }
 
     val aodOrDozing = viewModel.isAodOrDozing
     val isGestureNavigation = viewModel.isGestureNavigation
@@ -478,23 +497,35 @@ private fun InternalSceneContainer(
 private fun rememberSwipeSourceDetector(
     statusBarHeightPx: Int,
     useSplitEdgeGesture: Boolean,
+    useSingleShadeQuickPulldownSplit: Boolean = false,
 ): SwipeSourceDetector {
     val layoutDirection = LocalLayoutDirection.current
     val localResources = LocalResources.current
     val ltrSplitRatio =
         ResourcesCompat.getFloat(localResources, R.dimen.config_invocationGestureSplitRatio)
 
-    return remember(statusBarHeightPx, useSplitEdgeGesture, layoutDirection, ltrSplitRatio) {
+    return remember(
+        statusBarHeightPx,
+        useSplitEdgeGesture,
+        useSingleShadeQuickPulldownSplit,
+        layoutDirection,
+        ltrSplitRatio,
+    ) {
         val dynamicSizeEdgeDetector = DynamicSizeEdgeDetector { statusBarHeightPx }
-        if (useSplitEdgeGesture) {
-            val resolvedSplitRatio =
-                if (layoutDirection == LayoutDirection.Ltr) ltrSplitRatio else 1 - ltrSplitRatio
-            SceneContainerSwipeDetector(
-                dynamicSizeEdgeDetector = dynamicSizeEdgeDetector,
-                invocationGestureSplitRatio = resolvedSplitRatio,
-            )
-        } else {
-            dynamicSizeEdgeDetector
+        val resolvedSplitRatio =
+            if (layoutDirection == LayoutDirection.Ltr) ltrSplitRatio else 1 - ltrSplitRatio
+        when {
+            useSplitEdgeGesture ->
+                SceneContainerSwipeDetector(
+                    dynamicSizeEdgeDetector = dynamicSizeEdgeDetector,
+                    invocationGestureSplitRatio = resolvedSplitRatio,
+                )
+            useSingleShadeQuickPulldownSplit ->
+                SingleShadeTopEdgeSplitDetector(
+                    dynamicSizeEdgeDetector = dynamicSizeEdgeDetector,
+                    invocationGestureSplitRatio = resolvedSplitRatio,
+                )
+            else -> dynamicSizeEdgeDetector
         }
     }
 }

@@ -77,7 +77,9 @@ import com.android.systemui.shade.ui.composable.LocalStatusIconContext
 import com.android.systemui.shade.ui.composable.rememberStatusIconContext
 import com.android.systemui.statusbar.notification.stack.ui.view.SharedNotificationContainer
 import com.android.systemui.statusbar.notification.stack.ui.viewbinder.SharedNotificationContainerBinderNotifier
+import com.android.systemui.media.MediaViewController
 import com.android.systemui.statusbar.phone.ui.TintedIconManager
+import com.android.systemui.util.WallpaperDepthUtils
 import com.android.tunable.LocalTunableRegistry
 import com.android.tunable.TunableRegistry
 import kotlinx.coroutines.CoroutineScope
@@ -181,6 +183,28 @@ object SceneWindowRootViewBinder {
                     val legacyView = view.requireViewById<View>(R.id.legacy_window_root)
                     legacyView.isVisible = false
 
+                    // Ensure lockscreen MediaArtScrim sits behind SceneContainer and
+                    // WallpaperDepth subject sits between SceneContainer (Clock) and
+                    // SharedNotificationContainer (Notifications).
+                    MediaViewController.getOrNull()?.getMediaArtScrim()?.let { artView ->
+                        if (artView.parent === view) {
+                            val sceneView = view.findViewById<View>(R.id.scene_container_root_composable)
+                            val sceneIdx = if (sceneView != null) view.indexOfChild(sceneView) else -1
+                            val artIdx = view.indexOfChild(artView)
+                            if (sceneIdx >= 0 && artIdx > sceneIdx) {
+                                view.removeView(artView)
+                                view.addView(artView, sceneIdx)
+                            }
+                        }
+                    }
+
+                    WallpaperDepthUtils.get()?.depthWallpaperView?.let { depthView ->
+                        (depthView.parent as? ViewGroup)?.removeView(depthView)
+                        view.clipChildren = false
+                        view.clipToPadding = false
+                        view.addView(depthView)
+                    }
+
                     // This moves the SharedNotificationContainer to the WindowRootView just after
                     // the SceneContainerView. This SharedNotificationContainer should contain NSSL
                     // due to the NotificationStackScrollLayoutSection (legacy) or
@@ -210,6 +234,10 @@ object SceneWindowRootViewBinder {
                             )
                         )
                     }
+
+                    // Keep non-interactive visual overlays (Pulse, EdgeLight, ChargingAnimation)
+                    // above SceneContainer and SharedNotificationContainer.
+                    view.findViewById<View>(R.id.custom_overlay_container)?.bringToFront()
 
                     // If the Bouncer overlay is present in the build, add a view to host it so it
                     // renders above the notifications view. The scene container that shows all

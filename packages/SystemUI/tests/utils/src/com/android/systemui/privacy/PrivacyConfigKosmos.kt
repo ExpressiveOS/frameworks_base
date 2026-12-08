@@ -17,17 +17,21 @@
 package com.android.systemui.privacy
 
 import android.content.testableContext
+import android.os.fakeExecutorHandler
 import com.android.systemui.concurrency.fakeExecutor
 import com.android.systemui.dump.dumpManager
 import com.android.systemui.kosmos.Kosmos
-import com.android.systemui.util.deviceConfigProxy
+import com.android.systemui.settings.userTracker
+import com.android.systemui.util.settings.fakeSettings
 
 val Kosmos.privacyConfig by
     Kosmos.Fixture {
         PrivacyConfig(
             context = testableContext,
             uiExecutor = fakeExecutor,
-            deviceConfigProxy = deviceConfigProxy,
+            secureSettings = fakeSettings,
+            handler = fakeExecutorHandler,
             dumpManager = dumpManager,
+            userTracker = userTracker,
         )
     }

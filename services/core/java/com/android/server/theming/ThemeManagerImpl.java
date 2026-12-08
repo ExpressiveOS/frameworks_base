@@ -341,6 +341,10 @@ public class ThemeManagerImpl implements ThemeManagerInternal, ThemeEventDispatc
             ThemeSettings oldSettings = mThemeSettingsManager.getSettings(userId, resolver);
             boolean success = mThemeSettingsManager.setSettings(userId, resolver, newSettings);
             if (success) {
+                CustomMonetConfig customMonet = CustomMonetConfig.fromResolver(resolver, userId);
+                if (!customMonet.isDefault() || mStateManager.hasNonDefaultCustomMonet(userId)) {
+                    mStateManager.onCustomMonetChange(userId, customMonet);
+                }
                 mStateManager.onSeedColorChange(userId, ThemeSeeds.of(newSettings.seedColors()),
                         true);
                 mStateManager.onStyleChange(userId, newSettings.themeStyle());
@@ -627,7 +631,12 @@ public class ThemeManagerImpl implements ThemeManagerInternal, ThemeEventDispatc
         float contrast = uiModeManager != null ? uiModeManager.getContrast(userId) : 0f;
         boolean blackTheme = isBlackThemeEnabled(resolver, userId);
 
-        if (blackTheme) {
+        CustomMonetConfig customMonet = CustomMonetConfig.fromResolver(resolver, userId);
+        if (!customMonet.isDefault()) {
+            mStateManager.onUserStart(UserHandle.of(userId), isSetup,
+                    ThemeSeeds.of(userSettings.seedColors()), contrast, userSettings.themeStyle(),
+                    blackTheme, customMonet);
+        } else if (blackTheme) {
             mStateManager.onUserStart(UserHandle.of(userId), isSetup,
                     ThemeSeeds.of(userSettings.seedColors()), contrast, userSettings.themeStyle(),
                     true);
@@ -657,6 +666,10 @@ public class ThemeManagerImpl implements ThemeManagerInternal, ThemeEventDispatc
         mThemeSettingsManager.invalidateCache(userId);
         ThemeSettings userSettings = mThemeSettingsManager.getSettingsOrDefault(userId, resolver);
 
+        CustomMonetConfig customMonet = CustomMonetConfig.fromResolver(resolver, userId);
+        if (!customMonet.isDefault() || mStateManager.hasNonDefaultCustomMonet(userId)) {
+            mStateManager.onCustomMonetChange(userId, customMonet);
+        }
         mStateManager.onSeedColorChange(userId, ThemeSeeds.of(userSettings.seedColors()), true);
         mStateManager.onStyleChange(userId, userSettings.themeStyle());
         notifySettingsChange(userId, oldSettings, userSettings);

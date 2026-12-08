@@ -79,6 +79,12 @@ public class ThemeStatePair {
     private ColorScheme mDarkScheme;
     @GuardedBy("mLock")
     private ColorScheme mLightScheme;
+    @GuardedBy("mLock")
+    @Nullable
+    private ColorScheme mSecondaryDarkScheme;
+    @GuardedBy("mLock")
+    @Nullable
+    private ColorScheme mSecondaryLightScheme;
 
     /**
      * Constructs a new ThemeStatePair object.
@@ -110,18 +116,46 @@ public class ThemeStatePair {
             @ThemeStyle.Type Integer style,
             boolean blackTheme,
             ThemeEnvironment environment) {
+        this(userId, isSetup, seedColors, contrast, style, blackTheme, CustomMonetConfig.DEFAULT,
+                environment);
+    }
+
+    @SuppressLint("WrongConstant")
+    ThemeStatePair(
+            int userId,
+            boolean isSetup,
+            ThemeSeeds seedColors,
+            float contrast,
+            @ThemeStyle.Type Integer style,
+            boolean blackTheme,
+            CustomMonetConfig customMonet,
+            ThemeEnvironment environment) {
 
         this.userId = userId;
         this.mEnvironment = environment;
 
+        CustomMonetConfig resolvedMonet =
+                customMonet == null ? CustomMonetConfig.DEFAULT : customMonet;
         ThemeState initialState = new ThemeState(userId, isSetup, seedColors, contrast, style,
-                Collections.unmodifiableSet(new HashSet<>()), 0, blackTheme);
+                Collections.unmodifiableSet(new HashSet<>()), 0, blackTheme, resolvedMonet);
 
-        List<Integer> seedArgb = toArgbList(seedColors.getAllSeeds());
-        mDarkScheme = new ColorScheme(seedArgb, true, style, contrast,
+        int baseStyle = style == null ? 0 : style.intValue();
+        int effectiveStyle = resolvedMonet.resolveStyle(baseStyle);
+        float effectiveContrast = resolvedMonet.resolveContrast(contrast);
+        List<Integer> seedArgb =
+                resolvedMonet.resolvePrimarySeeds(toArgbList(seedColors.getAllSeeds()));
+        mDarkScheme = new ColorScheme(seedArgb, true, effectiveStyle, effectiveContrast,
                 environment.getConfig().specVersion(), environment.getConfig().platform());
-        mLightScheme = new ColorScheme(seedArgb, false, style, contrast,
+        mLightScheme = new ColorScheme(seedArgb, false, effectiveStyle, effectiveContrast,
                 environment.getConfig().specVersion(), environment.getConfig().platform());
+        if (resolvedMonet.secondarySeedColor() != null) {
+            List<Integer> secSeed = List.of(resolvedMonet.secondarySeedColor());
+            mSecondaryDarkScheme = new ColorScheme(secSeed, true, effectiveStyle, effectiveContrast,
+                    environment.getConfig().specVersion(), environment.getConfig().platform());
+            mSecondaryLightScheme = new ColorScheme(secSeed, false, effectiveStyle,
+                    effectiveContrast, environment.getConfig().specVersion(),
+                    environment.getConfig().platform());
+        }
 
         mPending = initialState;
         mCurrent = initialState;
@@ -178,6 +212,32 @@ public class ThemeStatePair {
     boolean isBlackTheme() {
         synchronized (mLock) {
             return mCurrent.blackTheme();
+        }
+    }
+
+    void applyCustomMonet(CustomMonetConfig customMonet) {
+        synchronized (mLock) {
+            mPending = mPending.withCustomMonet(customMonet);
+        }
+    }
+
+    CustomMonetConfig getCustomMonet() {
+        synchronized (mLock) {
+            return mCurrent.customMonet();
+        }
+    }
+
+    @Nullable
+    ColorScheme getSecondaryDarkScheme() {
+        synchronized (mLock) {
+            return mSecondaryDarkScheme;
+        }
+    }
+
+    @Nullable
+    ColorScheme getSecondaryLightScheme() {
+        synchronized (mLock) {
+            return mSecondaryLightScheme;
         }
     }
 
@@ -353,21 +413,39 @@ public class ThemeStatePair {
             if (!shouldUpdateOverlaysLocked() && !forceContentChange) {
                 mCurrent = mPending;
                 return new OverlaySnapshot(userId, mPending.childProfiles(), mLightScheme,
-                        mDarkScheme, /*contentChanged*/ false, mPending.blackTheme());
+                        mDarkScheme, /*contentChanged*/ false, mPending.blackTheme(),
+                        mPending.customMonet(), mSecondaryLightScheme, mSecondaryDarkScheme);
             }
             stateToCommit = mPending;
         }
 
         Trace.traceBegin(Trace.TRACE_TAG_SYSTEM_SERVER, "ThemeManager: Monet Calculation");
-        List<Integer> seedArgb = toArgbList(stateToCommit.seeds().getAllSeeds());
+        CustomMonetConfig monet = stateToCommit.customMonet();
+        int effectiveStyle = monet.resolveStyle(stateToCommit.style());
+        float effectiveContrast = monet.resolveContrast(stateToCommit.contrast());
+        List<Integer> seedArgb =
+                monet.resolvePrimarySeeds(toArgbList(stateToCommit.seeds().getAllSeeds()));
         ColorScheme newDarkScheme = new ColorScheme(seedArgb, true,
-                stateToCommit.style(), stateToCommit.contrast(),
+                effectiveStyle, effectiveContrast,
                 mEnvironment.getConfig().specVersion(),
                 mEnvironment.getConfig().platform());
         ColorScheme newLightScheme = new ColorScheme(seedArgb, false,
-                stateToCommit.style(), stateToCommit.contrast(),
+                effectiveStyle, effectiveContrast,
                 mEnvironment.getConfig().specVersion(),
                 mEnvironment.getConfig().platform());
+        ColorScheme newSecondaryDarkScheme = null;
+        ColorScheme newSecondaryLightScheme = null;
+        if (monet.secondarySeedColor() != null) {
+            List<Integer> secSeed = List.of(monet.secondarySeedColor());
+            newSecondaryDarkScheme = new ColorScheme(secSeed, true,
+                    effectiveStyle, effectiveContrast,
+                    mEnvironment.getConfig().specVersion(),
+                    mEnvironment.getConfig().platform());
+            newSecondaryLightScheme = new ColorScheme(secSeed, false,
+                    effectiveStyle, effectiveContrast,
+                    mEnvironment.getConfig().specVersion(),
+                    mEnvironment.getConfig().platform());
+        }
         Trace.traceEnd(Trace.TRACE_TAG_SYSTEM_SERVER);
 
         synchronized (mLock) {
@@ -381,11 +459,14 @@ public class ThemeStatePair {
 
             mDarkScheme = newDarkScheme;
             mLightScheme = newLightScheme;
+            mSecondaryDarkScheme = newSecondaryDarkScheme;
+            mSecondaryLightScheme = newSecondaryLightScheme;
             Slog.d(TAG, "User " + userId + " generating new overlays");
             mCurrent = stateToCommit;
 
             return new OverlaySnapshot(userId, mCurrent.childProfiles(), mLightScheme, mDarkScheme,
-                    /*contentChanged*/ true, mCurrent.blackTheme());
+                    /*contentChanged*/ true, mCurrent.blackTheme(), mCurrent.customMonet(),
+                    mSecondaryLightScheme, mSecondaryDarkScheme);
         }
     }
 
@@ -418,7 +499,8 @@ public class ThemeStatePair {
         if (Objects.equals(mCurrent.seeds(), mPending.seeds())
                 && mCurrent.contrast() == mPending.contrast()
                 && mCurrent.style() == mPending.style()
-                && mCurrent.blackTheme() == mPending.blackTheme()) {
+                && mCurrent.blackTheme() == mPending.blackTheme()
+                && Objects.equals(mCurrent.customMonet(), mPending.customMonet())) {
             Slog.d(TAG, "User " + userId + " state updated, but new overlay was not necessary");
             return false;
         }
@@ -477,10 +559,24 @@ public class ThemeStatePair {
      * Immutable snapshot of the data required to apply overlays.
      */
     record OverlaySnapshot(int userId, Set<Integer> profiles, ColorScheme lightScheme,
-                           ColorScheme darkScheme, boolean contentChanged, boolean blackTheme) {
+                           ColorScheme darkScheme, boolean contentChanged, boolean blackTheme,
+                           CustomMonetConfig customMonet,
+                           @Nullable ColorScheme secondaryLightScheme,
+                           @Nullable ColorScheme secondaryDarkScheme) {
+        public OverlaySnapshot {
+            customMonet = customMonet == null ? CustomMonetConfig.DEFAULT : customMonet;
+        }
+
         OverlaySnapshot(int userId, Set<Integer> profiles, ColorScheme lightScheme,
                 ColorScheme darkScheme, boolean contentChanged) {
-            this(userId, profiles, lightScheme, darkScheme, contentChanged, false);
+            this(userId, profiles, lightScheme, darkScheme, contentChanged, false,
+                    CustomMonetConfig.DEFAULT, null, null);
+        }
+
+        OverlaySnapshot(int userId, Set<Integer> profiles, ColorScheme lightScheme,
+                ColorScheme darkScheme, boolean contentChanged, boolean blackTheme) {
+            this(userId, profiles, lightScheme, darkScheme, contentChanged, blackTheme,
+                    CustomMonetConfig.DEFAULT, null, null);
         }
     }
 

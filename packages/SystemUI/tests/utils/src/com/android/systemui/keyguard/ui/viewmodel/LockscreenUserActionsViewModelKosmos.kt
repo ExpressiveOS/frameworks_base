@@ -22,6 +22,7 @@ import com.android.systemui.kosmos.Kosmos
 import com.android.systemui.kosmos.Kosmos.Fixture
 import com.android.systemui.shade.domain.interactor.shadeInteractor
 import com.android.systemui.shade.domain.interactor.shadeModeInteractor
+import com.android.systemui.util.settings.fakeSettings
 
 val Kosmos.lockscreenUserActionsViewModel by Fixture {
     LockscreenUserActionsViewModel(
@@ -29,6 +30,8 @@ val Kosmos.lockscreenUserActionsViewModel by Fixture {
         communalInteractor = communalInteractor,
         shadeInteractor = shadeInteractor,
         shadeModeInteractor = shadeModeInteractor,
+        secureSettings = fakeSettings,
+        systemSettings = fakeSettings,
     )
 }
 

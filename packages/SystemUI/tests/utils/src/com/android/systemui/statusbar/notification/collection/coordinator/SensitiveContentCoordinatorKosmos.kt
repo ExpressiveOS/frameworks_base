@@ -27,6 +27,7 @@ import com.android.systemui.statusbar.notificationLockscreenUserManager
 import com.android.systemui.statusbar.policy.keyguardStateController
 import com.android.systemui.statusbar.policy.sensitiveNotificationProtectionController
 import com.android.systemui.user.domain.interactor.selectedUserInteractor
+import com.android.systemui.util.mockito.mock
 
 var Kosmos.sensitiveContentCoordinator: SensitiveContentCoordinator by
     Kosmos.Fixture {
@@ -40,6 +41,7 @@ var Kosmos.sensitiveContentCoordinator: SensitiveContentCoordinator by
             sensitiveNotificationProtectionController,
             deviceEntryInteractor,
             sceneInteractor,
+            mock(),
             testScope.backgroundScope,
         )
     }

@@ -232,6 +232,7 @@ private fun ContentScope.QuickSettingsScene(
         // This is the background for the whole scene, as the elements don't necessarily provide
         // a background that extends to the edges.
         ShadePanelScrim(viewModel.isTransparencyEnabled)
+        QsCustomHeaderImage(Modifier.fillMaxWidth().align(Alignment.TopCenter))
 
         val sceneState =
             rememberMutableSceneTransitionLayoutState(

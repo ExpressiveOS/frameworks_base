@@ -34,6 +34,7 @@ private val splitShadeUserActionResult = UserActionResult(Scenes.Shade, ToSplitS
 fun singleShadeActions(
     isDownFromTopEdgeEnabled: Boolean = true,
     requireTwoPointersForTopEdgeForQs: Boolean = false,
+    quickPulldown: Int = 0,
 ): Array<Pair<UserAction, UserActionResult>> {
 
     return buildList {
@@ -41,14 +42,74 @@ fun singleShadeActions(
             add(Swipe.Down to singleShadeUserActionResult)
             add(Swipe.Down(pointerCount = 2) to singleShadeUserActionResult)
             if (isDownFromTopEdgeEnabled) {
-                add(
-                    swipeDownFromTopEdge() to
-                        if (requireTwoPointersForTopEdgeForQs) {
-                            singleShadeUserActionResult
-                        } else {
-                            quickSettingsSceneUserActionResult
-                        }
-                )
+                val defaultTopResult =
+                    if (requireTwoPointersForTopEdgeForQs) {
+                        singleShadeUserActionResult
+                    } else {
+                        quickSettingsSceneUserActionResult
+                    }
+                when (quickPulldown) {
+                    1 -> { // Right / End side opens Quick Settings
+                        add(swipeDownFromTopEdge() to defaultTopResult)
+                        add(
+                            Swipe.Down(fromSource = SceneContainerArea.TopEdgeStartHalf) to
+                                defaultTopResult
+                        )
+                        add(
+                            Swipe.Down(fromSource = SceneContainerArea.TopEdgeEndHalf) to
+                                quickSettingsSceneUserActionResult
+                        )
+                        add(
+                            Swipe.Down(
+                                fromSource = SceneContainerArea.TopEdgeStartHalf,
+                                pointerCount = 2,
+                            ) to quickSettingsSceneUserActionResult
+                        )
+                        add(
+                            Swipe.Down(
+                                fromSource = SceneContainerArea.TopEdgeEndHalf,
+                                pointerCount = 2,
+                            ) to quickSettingsSceneUserActionResult
+                        )
+                    }
+                    2 -> { // Left / Start side opens Quick Settings
+                        add(swipeDownFromTopEdge() to defaultTopResult)
+                        add(
+                            Swipe.Down(fromSource = SceneContainerArea.TopEdgeEndHalf) to
+                                defaultTopResult
+                        )
+                        add(
+                            Swipe.Down(fromSource = SceneContainerArea.TopEdgeStartHalf) to
+                                quickSettingsSceneUserActionResult
+                        )
+                        add(
+                            Swipe.Down(
+                                fromSource = SceneContainerArea.TopEdgeStartHalf,
+                                pointerCount = 2,
+                            ) to quickSettingsSceneUserActionResult
+                        )
+                        add(
+                            Swipe.Down(
+                                fromSource = SceneContainerArea.TopEdgeEndHalf,
+                                pointerCount = 2,
+                            ) to quickSettingsSceneUserActionResult
+                        )
+                    }
+                    3 -> { // Always open Quick Settings from top edge
+                        add(swipeDownFromTopEdge() to quickSettingsSceneUserActionResult)
+                        add(
+                            Swipe.Down(fromSource = SceneContainerArea.TopEdgeStartHalf) to
+                                quickSettingsSceneUserActionResult
+                        )
+                        add(
+                            Swipe.Down(fromSource = SceneContainerArea.TopEdgeEndHalf) to
+                                quickSettingsSceneUserActionResult
+                        )
+                    }
+                    else -> {
+                        add(swipeDownFromTopEdge() to defaultTopResult)
+                    }
+                }
                 add(swipeDownFromTopEdge(pointerCount = 2) to quickSettingsSceneUserActionResult)
             }
         }
@@ -69,17 +130,46 @@ fun splitShadeActions(): Array<Pair<UserAction, UserActionResult>> {
 
 /** Returns collection of [UserAction] to [UserActionResult] pairs for opening the dual shade. */
 fun dualShadeActions(
-    twoFingerSwipeEnabled: Boolean = true
+    twoFingerSwipeEnabled: Boolean = true,
+    quickPulldown: Int = 0,
 ): Array<Pair<UserAction, UserActionResult>> {
     return buildList {
             allPointerTypesButMouse {
                 // Don't add the "single pointer swipe down" actions for PointerType.Mouse because
                 // it is easy to accidentally trigger them when trying to dragging windows.
                 add(Swipe.Down(pointerType = it) to Overlays.NotificationsShade)
-                add(
-                    Swipe.Down(fromSource = SceneContainerArea.TopEdgeEndHalf, pointerType = it) to
-                        Overlays.QuickSettingsShade
-                )
+                when (quickPulldown) {
+                    2 -> {
+                        add(
+                            Swipe.Down(
+                                fromSource = SceneContainerArea.TopEdgeStartHalf,
+                                pointerType = it,
+                            ) to Overlays.QuickSettingsShade
+                        )
+                    }
+                    3 -> {
+                        add(
+                            Swipe.Down(
+                                fromSource = SceneContainerArea.TopEdgeStartHalf,
+                                pointerType = it,
+                            ) to Overlays.QuickSettingsShade
+                        )
+                        add(
+                            Swipe.Down(
+                                fromSource = SceneContainerArea.TopEdgeEndHalf,
+                                pointerType = it,
+                            ) to Overlays.QuickSettingsShade
+                        )
+                    }
+                    else -> {
+                        add(
+                            Swipe.Down(
+                                fromSource = SceneContainerArea.TopEdgeEndHalf,
+                                pointerType = it,
+                            ) to Overlays.QuickSettingsShade
+                        )
+                    }
+                }
             }
             if (twoFingerSwipeEnabled) {
                 add(Swipe.Down(pointerCount = 2) to Overlays.QuickSettingsShade)

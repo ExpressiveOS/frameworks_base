@@ -405,6 +405,9 @@ public final class SystemFonts {
      */
     @Hide
     public static @NonNull FontConfig getSystemPreinstalledFontConfig() {
+        if (!new File(FONTS_XML).canRead() && new File(LEGACY_FONTS_XML).canRead()) {
+            return getSystemPreinstalledFontConfigFromLegacyXml();
+        }
         return getSystemFontConfigInternal(FONTS_XML, SYSTEM_FONT_DIR, OEM_XML,
                 getEmojiCustomizationXml(), OEM_FONT_DIR, null, 0, 0);
     }

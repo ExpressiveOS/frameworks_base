@@ -17,6 +17,7 @@
 package com.android.systemui.statusbar.notification.icon
 
 import android.content.applicationContext
+import android.os.fakeExecutorHandler
 import android.content.pm.launcherApps
 import com.android.systemui.kosmos.Kosmos
 import com.android.systemui.kosmos.applicationCoroutineScope
@@ -34,5 +35,6 @@ val Kosmos.iconManager by
             backgroundCoroutineContext,
             mainCoroutineContext,
             applicationContext,
+            fakeExecutorHandler,
         )
     }

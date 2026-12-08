@@ -80,6 +80,10 @@ public class FakeStatusBarIconController extends BaseLeakChecker<IconManager>
     }
 
     @Override
+    public void setNetworkTraffic(String slot) {
+    }
+
+    @Override
     public void setNewMobileIconSubIds(List<Integer> subIds) {
     }
 

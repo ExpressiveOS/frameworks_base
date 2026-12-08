@@ -47,6 +47,7 @@ import android.widget.FrameLayout;
 
 import com.android.systemui.Dependency;
 import com.android.systemui.media.MediaViewController;
+import com.android.systemui.scene.shared.flag.SceneContainerFlag;
 import com.android.systemui.statusbar.phone.ScrimController;
 import com.android.systemui.statusbar.phone.ScrimState;
 import com.android.systemui.tuner.TunerService;
@@ -455,7 +456,7 @@ public class WallpaperDepthUtils {
     }
 
     private boolean canShowDepthWallpaper() {
-        boolean onKeyguard = mScrimController != null
+        boolean onKeyguard = (!SceneContainerFlag.isEnabled() && mScrimController != null)
                 ? mScrimController.getState() == ScrimState.KEYGUARD
                 : (ScrimUtils.get().isKeyguardShowing()
                         && !ScrimUtils.get().isPulsing()

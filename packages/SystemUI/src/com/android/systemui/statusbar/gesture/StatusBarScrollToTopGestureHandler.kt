@@ -17,13 +17,18 @@
 package com.android.systemui.statusbar.gesture
 
 import com.android.systemui.display.DisplayLifecycleListener
+import android.app.ActivityManager
+import android.app.WindowConfiguration
 import android.content.Context
+import android.content.Intent
 import android.content.res.Resources
 import android.database.ContentObserver
 import android.graphics.Rect
+import android.os.PowerManager
 import android.os.SystemClock
 import android.os.UserHandle
 import android.provider.Settings
+import android.util.Log
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -50,6 +55,7 @@ import com.android.systemui.statusbar.phone.PhoneStatusBarView
 import com.android.systemui.statusbar.policy.KeyguardStateController
 import com.android.systemui.statusbar.window.StatusBarWindowStateController
 import com.android.systemui.util.concurrency.DelayableExecutor
+import com.android.systemui.shared.system.ActivityManagerWrapper
 import com.android.systemui.util.settings.SystemSettings
 import dagger.Lazy
 import javax.inject.Inject
@@ -110,9 +116,20 @@ constructor(
     private var downTime = 0L
 
     private var pendingCancelRunnable: Runnable? = null
+    private var composePendingTapCount = 0
     private var inMultiTapBurst = false
     private var lastBurstDownUptimeMillis = -1L
     private var lastBurstUpUptimeMillis = -1L
+
+    internal var sleepAction: (Long) -> Unit = { uptimeMillis ->
+        try {
+            context.getSystemService(PowerManager::class.java)?.goToSleep(uptimeMillis)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to put device to sleep on status bar double-tap", e)
+        }
+    }
+
+    internal var freeformAction: () -> Unit = { launchCurrentTaskInFreeform() }
 
     private val settingsObserver =
         object : ContentObserver(null) {
@@ -324,22 +341,107 @@ constructor(
         return !isExcludedChipTouch(rawX, rawY, view)
     }
 
+    private fun shouldAllowMultiTap(
+        localX: Float,
+        localY: Float,
+        statusBarView: PhoneStatusBarView?,
+    ): Boolean {
+        if (!isTapContextAllowed(statusBarView)) {
+            return false
+        }
+        val view = statusBarView ?: return false
+        if (localY < TOP_EDGE_GUARD_PX || localY >= view.height) {
+            return false
+        }
+        view.getLocationOnScreen(tmpScreenLoc)
+        val rawX = tmpScreenLoc[0] + localX
+        val rawY = tmpScreenLoc[1] + localY
+        return !isExcludedChipTouch(rawX, rawY, view)
+    }
+
+    private fun launchCurrentTaskInFreeform() {
+        if (statusBarStateController.get().state != StatusBarState.SHADE) {
+            return
+        }
+        val task: ActivityManager.RunningTaskInfo? =
+            try {
+                ActivityManagerWrapper.getInstance().runningTask
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not query running task for freeform gesture", e)
+                null
+            }
+        val topActivity = task?.topActivity ?: return
+        if (task.displayId != displayId) {
+            return
+        }
+        val activityType = task.activityType
+        if (
+            activityType == WindowConfiguration.ACTIVITY_TYPE_HOME ||
+                activityType == WindowConfiguration.ACTIVITY_TYPE_RECENTS ||
+                activityType == WindowConfiguration.ACTIVITY_TYPE_DREAM
+        ) {
+            return
+        }
+        val intent =
+            Intent(LMO_FREEFORM_START_ACTION)
+                .setPackage(LMO_FREEFORM_PACKAGE)
+                .putExtra("packageName", topActivity.packageName)
+                .putExtra("activityName", topActivity.className)
+                .putExtra("userId", task.userId)
+                .putExtra("taskId", task.taskId)
+        context.sendBroadcastAsUser(intent, UserHandle.CURRENT)
+    }
+
     /**
-     * Handles a Compose Flexiglass tap from `StatusBarRoot`, honoring multi-tap burst preemption
-     * and [DEFER_MULTI_TAP_MS] deferral when double-tap sleep or triple-tap freeform is enabled.
+     * Handles a Compose Flexiglass tap from `StatusBarRoot`, arbitrating and executing single-tap
+     * scroll-to-top, double-tap to sleep, and triple-tap freeform window launch.
      */
+    @JvmOverloads
     fun handleComposeTap(
         localX: Float,
         localY: Float,
         statusBarView: PhoneStatusBarView?,
+        nowUptimeMillis: Long = SystemClock.uptimeMillis(),
         onAllowed: () -> Unit,
     ) {
-        val now = SystemClock.uptimeMillis()
+        if (!isEnabled && !isDoubleTapSleepEnabled && !isTripleTapFreeformEnabled) {
+            return
+        }
+        val now = nowUptimeMillis
         if (pendingCancelRunnable != null) {
+            val prevTapCount = composePendingTapCount
             cancelPendingRunnable()
+            composePendingTapCount = 0
             inMultiTapBurst = true
             lastBurstDownUptimeMillis = now
             lastBurstUpUptimeMillis = now
+
+            if (!shouldAllowMultiTap(localX, localY, statusBarView)) {
+                return
+            }
+
+            if (prevTapCount == 1) {
+                if (isTripleTapFreeformEnabled) {
+                    composePendingTapCount = 2
+                    pendingCancelRunnable =
+                        mainExecutor.executeDelayed(
+                            {
+                                pendingCancelRunnable = null
+                                composePendingTapCount = 0
+                                if (isDoubleTapSleepEnabled && isTapContextAllowed(statusBarView)) {
+                                    sleepAction(now)
+                                }
+                            },
+                            DEFER_MULTI_TAP_MS,
+                        )
+                } else if (isDoubleTapSleepEnabled) {
+                    sleepAction(now)
+                }
+            } else if (prevTapCount == 2) {
+                if (isTripleTapFreeformEnabled) {
+                    freeformAction()
+                }
+            }
             return
         }
         if (inMultiTapBurst) {
@@ -359,22 +461,30 @@ constructor(
             lastBurstDownUptimeMillis = -1L
             lastBurstUpUptimeMillis = -1L
         }
-        if (!shouldAllowTap(localX, localY, statusBarView)) {
+
+        val allowScroll = shouldAllowTap(localX, localY, statusBarView)
+        val allowMulti =
+            (isDoubleTapSleepEnabled || isTripleTapFreeformEnabled) &&
+                shouldAllowMultiTap(localX, localY, statusBarView)
+        if (!allowScroll && !allowMulti) {
             return
         }
+
         if (isDoubleTapSleepEnabled || isTripleTapFreeformEnabled) {
             cancelPendingRunnable()
+            composePendingTapCount = 1
             pendingCancelRunnable =
                 mainExecutor.executeDelayed(
                     {
                         pendingCancelRunnable = null
-                        if (!inMultiTapBurst && isContextAllowed(statusBarView)) {
+                        composePendingTapCount = 0
+                        if (!inMultiTapBurst && allowScroll && isContextAllowed(statusBarView)) {
                             onAllowed()
                         }
                     },
                     DEFER_MULTI_TAP_MS,
                 )
-        } else {
+        } else if (allowScroll) {
             onAllowed()
         }
     }
@@ -383,6 +493,7 @@ constructor(
     fun cancelCurrentGesture() {
         isTrackingTap = false
         cancelPendingRunnable()
+        composePendingTapCount = 0
         inMultiTapBurst = false
         lastBurstDownUptimeMillis = -1L
         lastBurstUpUptimeMillis = -1L
@@ -439,7 +550,10 @@ constructor(
     }
 
     private fun isContextAllowed(statusBarView: PhoneStatusBarView?): Boolean {
-        if (!isEnabled) return false
+        return isEnabled && isTapContextAllowed(statusBarView)
+    }
+
+    private fun isTapContextAllowed(statusBarView: PhoneStatusBarView?): Boolean {
         if (accessibilityManager.get().isTouchExplorationEnabled) return false
 
         val sbState = statusBarStateController.get()
@@ -657,7 +771,7 @@ constructor(
         val dt2s = systemSettings.getIntForUser(KEY_DOUBLE_TAP_SLEEP, dt2sDefault, userId) != 0
         val tripleTap = systemSettings.getIntForUser(KEY_TRIPLE_TAP_FREEFORM, 0, userId) != 0
 
-        if (!enabled) {
+        if (!enabled && !dt2s && !tripleTap) {
             cancelCurrentGesture()
         }
         isEnabled = enabled
@@ -696,7 +810,10 @@ constructor(
         const val DEFER_MULTI_TAP_MS = 220L
         const val MULTI_TAP_BURST_RESET_MS = 250L
 
-        const val DYNAMIC_ISLAND_VIEW_TAG = "status_bar_dynamic_island_container"
+        private const val TAG = "StatusBarScrollToTop"
+        private const val LMO_FREEFORM_PACKAGE = "com.libremobileos.freeform"
+        private const val LMO_FREEFORM_START_ACTION = "com.libremobileos.freeform.START_FREEFORM"
+        const val DYNAMIC_ISLAND_VIEW_TAG = "status_bar_dynamic_island_container" 
 
         private const val TOP_EDGE_GUARD_PX = 1f
         private const val PALM_BEVEL_DP = 8f

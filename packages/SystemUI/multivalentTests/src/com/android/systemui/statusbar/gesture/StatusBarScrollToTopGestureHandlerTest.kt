@@ -627,6 +627,68 @@ class StatusBarScrollToTopGestureHandlerTest : SysuiTestCase() {
         assertThat(scrollRecorder.calls).containsExactly(DISPLAY_ID to 540)
     }
 
+    @Test(timeout = 10_000)
+    fun composeDoubleTap_whenScrollToTopDisabled_invokesSleepAction() {
+        setSetting(StatusBarScrollToTopGestureHandler.KEY_SCROLL_TO_TOP, 0)
+        setSetting(StatusBarScrollToTopGestureHandler.KEY_DOUBLE_TAP_SLEEP, 1)
+        setSetting(StatusBarScrollToTopGestureHandler.KEY_TRIPLE_TAP_FREEFORM, 0)
+
+        val sleepTimes = mutableListOf<Long>()
+        val scrollCalls = mutableListOf<Int>()
+        underTest.sleepAction = { sleepTimes.add(it) }
+
+        val t0 = fakeClock.uptimeMillis()
+        underTest.handleComposeTap(540f, 24f, statusBarView, nowUptimeMillis = t0) {
+            scrollCalls.add(1)
+        }
+        assertThat(sleepTimes).isEmpty()
+        assertThat(scrollCalls).isEmpty()
+
+        fakeClock.advanceTime(120L)
+        val t1 = fakeClock.uptimeMillis()
+        underTest.handleComposeTap(542f, 25f, statusBarView, nowUptimeMillis = t1) {
+            scrollCalls.add(2)
+        }
+
+        assertThat(sleepTimes).containsExactly(t1)
+        fakeClock.advanceTime(500L)
+        assertThat(scrollCalls).isEmpty()
+    }
+
+    @Test(timeout = 10_000)
+    fun composeTripleTap_whenDoubleAndTripleEnabled_cancelsSleepAndInvokesFreeform() {
+        setSetting(StatusBarScrollToTopGestureHandler.KEY_SCROLL_TO_TOP, 1)
+        setSetting(StatusBarScrollToTopGestureHandler.KEY_DOUBLE_TAP_SLEEP, 1)
+        setSetting(StatusBarScrollToTopGestureHandler.KEY_TRIPLE_TAP_FREEFORM, 1)
+
+        val sleepTimes = mutableListOf<Long>()
+        var freeformCount = 0
+        var scrollCount = 0
+        underTest.sleepAction = { sleepTimes.add(it) }
+        underTest.freeformAction = { freeformCount++ }
+
+        val t0 = fakeClock.uptimeMillis()
+        underTest.handleComposeTap(500f, 24f, statusBarView, nowUptimeMillis = t0) {
+            scrollCount++
+        }
+        fakeClock.advanceTime(100L)
+        underTest.handleComposeTap(500f, 24f, statusBarView, nowUptimeMillis = t0 + 100L) {
+            scrollCount++
+        }
+        assertThat(sleepTimes).isEmpty()
+        assertThat(freeformCount).isEqualTo(0)
+
+        fakeClock.advanceTime(100L)
+        underTest.handleComposeTap(500f, 24f, statusBarView, nowUptimeMillis = t0 + 200L) {
+            scrollCount++
+        }
+
+        assertThat(freeformCount).isEqualTo(1)
+        fakeClock.advanceTime(500L)
+        assertThat(sleepTimes).isEmpty()
+        assertThat(scrollCount).isEqualTo(0)
+    }
+
     private fun setSetting(key: String, value: Int, userId: Int = PRIMARY_USER_ID) {
         fakeSettings.putIntForUser(key, value, userId)
         if (::underTest.isInitialized) {

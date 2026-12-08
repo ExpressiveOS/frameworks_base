@@ -23,5 +23,5 @@ import com.android.systemui.kosmos.testCase
 val Kosmos.quickQuickSettingsRowRepository by
     Kosmos.Fixture {
         testCase.context.orCreateTestableResources
-        QuickQuickSettingsRowRepository(testCase.context.resources, configurationRepository)
+        QuickQuickSettingsRowRepository(testCase.context, testCase.context.resources, configurationRepository)
     }

@@ -159,3 +159,33 @@ class SceneContainerSwipeDetector(
         }
     }
 }
+
+/**
+ * Splits only [Edge.Resolved.Top] into [SceneContainerArea.Resolved.TopEdgeLeftHalf] and
+ * [SceneContainerArea.Resolved.TopEdgeRightHalf] for Single Shade Quick QS Pulldown, while
+ * preserving [Edge.Resolved.Bottom], [Edge.Resolved.Left], [Edge.Resolved.Right], and `null`
+ * (non-edge) swipe sources unchanged.
+ */
+class SingleShadeTopEdgeSplitDetector(
+    private val dynamicSizeEdgeDetector: DynamicSizeEdgeDetector,
+    private val invocationGestureSplitRatio: Float,
+) : SwipeSourceDetector {
+
+    override fun source(
+        layoutSize: IntSize,
+        position: IntOffset,
+        density: Density,
+        orientation: Orientation,
+    ): SwipeSource.Resolved? {
+        val detectedEdge =
+            dynamicSizeEdgeDetector.source(layoutSize, position, density, orientation)
+        if (detectedEdge == Edge.Resolved.Top) {
+            return if (position.x < layoutSize.width * invocationGestureSplitRatio) {
+                SceneContainerArea.Resolved.TopEdgeLeftHalf
+            } else {
+                SceneContainerArea.Resolved.TopEdgeRightHalf
+            }
+        }
+        return detectedEdge
+    }
+}

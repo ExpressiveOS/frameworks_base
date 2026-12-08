@@ -67,6 +67,24 @@ public class FingerprintSensorPropertiesInternal extends SensorPropertiesInterna
     }
 
     /**
+     * Backwards-compatible 8-argument convenience constructor defaulting
+     * {@code halHandlesDisplayTouches} to {@code false}.
+     */
+    public FingerprintSensorPropertiesInternal(int sensorId,
+            @SensorProperties.Strength int strength, int maxEnrollmentsPerUser,
+            @NonNull List<ComponentInfoInternal> componentInfo,
+            @FingerprintSensorProperties.SensorType int sensorType,
+            boolean halControlsIllumination,
+            boolean resetLockoutRequiresHardwareAuthToken,
+            @NonNull List<SensorLocationInternal> sensorLocations) {
+        this(sensorId, strength, maxEnrollmentsPerUser, componentInfo, sensorType,
+                halControlsIllumination,
+                false /* halHandlesDisplayTouches */,
+                resetLockoutRequiresHardwareAuthToken,
+                sensorLocations);
+    }
+
+    /**
      * Initializes SensorProperties with specified values
      */
     public FingerprintSensorPropertiesInternal(int sensorId,

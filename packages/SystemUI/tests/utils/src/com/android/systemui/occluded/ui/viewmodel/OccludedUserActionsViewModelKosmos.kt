@@ -17,15 +17,20 @@
 package com.android.systemui.occluded.ui.viewmodel
 
 import android.content.res.mainResources
+import com.android.systemui.deviceentry.domain.interactor.deviceEntryInteractor
 import com.android.systemui.kosmos.Kosmos
 import com.android.systemui.kosmos.Kosmos.Fixture
 import com.android.systemui.scene.ui.viewmodel.OccludedUserActionsViewModel
 import com.android.systemui.shade.domain.interactor.shadeModeInteractor
+import com.android.systemui.util.settings.fakeSettings
 
 val Kosmos.occludedUserActionsViewModel by Fixture {
     OccludedUserActionsViewModel(
         shadeModeInteractor = shadeModeInteractor,
         resources = mainResources,
+        deviceEntryInteractor = deviceEntryInteractor,
+        secureSettings = fakeSettings,
+        systemSettings = fakeSettings,
     )
 }
 

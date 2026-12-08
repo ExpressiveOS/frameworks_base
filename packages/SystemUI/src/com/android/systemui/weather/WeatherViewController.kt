@@ -71,6 +71,7 @@ class WeatherViewController(
             showWindInfo = false,
             showHumidityInfo = false,
             customClockWeather = true,
+            customClockEnabled = false,
         )
     )
 
@@ -115,6 +116,10 @@ class WeatherViewController(
                 Settings.Secure.getUriFor(CUSTOM_CLOCK_WEATHER),
                 false, settingsObserver, UserHandle.USER_ALL
             )
+            resolver.registerContentObserver(
+                Settings.Secure.getUriFor(Settings.Secure.LOCK_SCREEN_CUSTOM_CLOCK_STYLE),
+                false, settingsObserver, UserHandle.USER_ALL
+            )
             isObserving = true
         } catch (_: Exception) {
             isObserving = false
@@ -149,6 +154,8 @@ class WeatherViewController(
         showWindInfo = getSystemSetting(LOCKSCREEN_WEATHER_WIND_INFO),
         showHumidityInfo = getSystemSetting(LOCKSCREEN_WEATHER_HUMIDITY_INFO),
         customClockWeather = getSecureSetting(CUSTOM_CLOCK_WEATHER, defaultValue = 1),
+        customClockEnabled =
+            getSecureSetting(Settings.Secure.LOCK_SCREEN_CUSTOM_CLOCK_STYLE, defaultValue = 0),
     )
 
     private fun getSystemSetting(setting: String, defaultValue: Int = 0) =
@@ -191,8 +198,12 @@ class WeatherViewController(
             return
         }
 
-        val shouldShow = if (isCustomClock) settings.customClockWeather
-                         else !settings.customClockWeather
+        val shouldShow =
+            if (isCustomClock) {
+                settings.customClockEnabled && settings.customClockWeather
+            } else {
+                !settings.customClockEnabled || !settings.customClockWeather
+            }
         if (!shouldShow) {
             weatherFetchJob?.cancel()
             hideAllViews()
@@ -242,10 +253,13 @@ class WeatherViewController(
     }
 
     private fun applyElementVisibility(settings: WeatherSettings) {
-        val show = settings.weatherEnabled && (
-            if (isCustomClock) settings.customClockWeather
-            else !settings.customClockWeather
-        )
+        val show =
+            settings.weatherEnabled &&
+                if (isCustomClock) {
+                    settings.customClockEnabled && settings.customClockWeather
+                } else {
+                    !settings.customClockEnabled || !settings.customClockWeather
+                }
         val visibility = if (show) View.VISIBLE else View.GONE
         weatherInfoView.visibility = visibility
         weatherIcon.visibility = visibility
@@ -298,6 +312,7 @@ class WeatherViewController(
         val showWindInfo: Boolean,
         val showHumidityInfo: Boolean,
         val customClockWeather: Boolean,
+        val customClockEnabled: Boolean = false,
     )
 
     companion object {

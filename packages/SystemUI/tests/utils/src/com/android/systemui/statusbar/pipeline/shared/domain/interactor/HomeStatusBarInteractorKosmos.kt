@@ -31,6 +31,7 @@ import com.android.systemui.statusbar.pipeline.mobile.data.repository.configWith
 import com.android.systemui.statusbar.pipeline.mobile.data.repository.fake
 import com.android.systemui.statusbar.pipeline.mobile.domain.interactor.carrierConfigInteractor
 import com.android.systemui.statusbar.pipeline.mobile.domain.interactor.fakeMobileIconsInteractor
+import com.android.systemui.shared.settings.data.repository.systemSettingsRepository
 import com.android.systemui.statusbar.window.data.repository.fakeStatusBarWindowStatePerDisplayRepository
 
 val Kosmos.homeStatusBarInteractor: HomeStatusBarInteractor by
@@ -40,11 +41,11 @@ val Kosmos.homeStatusBarInteractor: HomeStatusBarInteractor by
             backgroundScope,
             fakeStatusBarWindowStatePerDisplayRepository,
             airplaneModeInteractor,
-            carrierConfigInteractor,
             disableFlagsInteractor,
             keyguardInteractor,
             keyguardOcclusionInteractor,
             tableLogBufferFactory,
+            systemSettingsRepository,
         )
     }
 

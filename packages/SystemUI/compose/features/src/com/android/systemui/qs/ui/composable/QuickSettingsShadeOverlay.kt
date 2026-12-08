@@ -482,6 +482,11 @@ private fun ContentScope.QuickSettingsLayout(
         VerticalSeparator(QuickSettingsShade.Dimensions.ToolbarBottomPadding)
 
         // Create the QsShadeComponentsViewModel only if layout mode is enabled
+        val brightnessSettings = rememberQsBrightnessSettings()
+        val showBrightnessSlider =
+            qsContainerViewModel.isBrightnessSliderVisible && brightnessSettings.showSlider != 0
+        val showAnySliders = showBrightnessSlider || volumeSliderViewModel != null
+
         val shadeComponentsViewModel =
             if (QsLayoutMode.isEnabled) {
                 rememberViewModel("QuickSettingsLayout") {
@@ -495,6 +500,8 @@ private fun ContentScope.QuickSettingsLayout(
             buildNumberViewModelFactory = buildNumberViewModelFactory,
             showMedia = qsContainerViewModel.showMedia,
             shadeComponentsViewModel = shadeComponentsViewModel,
+            showSliders = showAnySliders,
+            sliderAtTop = brightnessSettings.sliderAtTop,
             media = {
                 Media(
                     viewModelFactory = qsContainerViewModel.mediaViewModelFactory,
@@ -506,7 +513,7 @@ private fun ContentScope.QuickSettingsLayout(
                 )
             },
             sliders = {
-                if (qsContainerViewModel.isBrightnessSliderVisible) {
+                if (showBrightnessSlider) {
                     Box(
                         Modifier.systemGestureExclusionInShade(
                             enabled = { layoutState.transitionState is TransitionState.Idle }
@@ -628,6 +635,8 @@ private fun ContentScope.QuickSettingsLayoutContent(
     sliders: @Composable ColumnScope.() -> Unit,
     tiles: @Composable ColumnScope.() -> Unit,
     modifier: Modifier = Modifier,
+    showSliders: Boolean = true,
+    sliderAtTop: Boolean = true,
 ) {
     val buildNumberViewModel =
         rememberViewModel("QuickSettingsShadeOverlay.BuildNumber") {
@@ -643,6 +652,8 @@ private fun ContentScope.QuickSettingsLayoutContent(
             sliders = sliders,
             tiles = tiles,
             modifier = modifier,
+            showSliders = showSliders,
+            sliderAtTop = sliderAtTop,
         )
     } else {
         LegacyQuickSettingsLayoutContent(
@@ -652,6 +663,8 @@ private fun ContentScope.QuickSettingsLayoutContent(
             sliders = sliders,
             tiles = tiles,
             modifier = modifier,
+            showSliders = showSliders,
+            sliderAtTop = sliderAtTop,
         )
     }
 }
@@ -665,6 +678,8 @@ private fun ContentScope.QuickSettingsLayoutWithAdaptiveScrolling(
     sliders: @Composable ColumnScope.() -> Unit,
     tiles: @Composable ColumnScope.() -> Unit,
     modifier: Modifier = Modifier,
+    showSliders: Boolean = true,
+    sliderAtTop: Boolean = true,
 ) {
     val elements = ordering.elements
 
@@ -716,6 +731,8 @@ private fun ContentScope.QuickSettingsLayoutWithAdaptiveScrolling(
         footerBar = if (buildNumberViewModel.buildNumber != null) footerBarContent else null,
         bottomContentPadding = QuickSettingsShade.Dimensions.VerticalPadding,
         modifier = scrollModifier,
+        showBrightness = showSliders,
+        sliderAtTop = sliderAtTop,
     )
 }
 
@@ -727,6 +744,8 @@ private fun ContentScope.LegacyQuickSettingsLayoutContent(
     sliders: @Composable ColumnScope.() -> Unit,
     tiles: @Composable ColumnScope.() -> Unit,
     modifier: Modifier = Modifier,
+    showSliders: Boolean = true,
+    sliderAtTop: Boolean = true,
 ) {
     val scrollState = rememberScrollState()
 
@@ -738,11 +757,17 @@ private fun ContentScope.LegacyQuickSettingsLayoutContent(
             VerticalSeparator(QuickSettingsShade.Dimensions.VerticalPadding)
         }
 
-        sliders()
-
-        VerticalSeparator(QuickSettingsShade.Dimensions.VerticalPadding)
+        if (showSliders && sliderAtTop) {
+            sliders()
+            VerticalSeparator(QuickSettingsShade.Dimensions.VerticalPadding)
+        }
 
         tiles()
+
+        if (showSliders && !sliderAtTop) {
+            VerticalSeparator(QuickSettingsShade.Dimensions.VerticalPadding)
+            sliders()
+        }
 
         if (buildNumberViewModel.buildNumber != null) {
             VerticalSeparator(QuickSettingsShade.Dimensions.ShortPadding)

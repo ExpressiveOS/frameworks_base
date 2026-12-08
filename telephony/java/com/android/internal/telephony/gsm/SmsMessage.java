@@ -36,6 +36,7 @@ import android.provider.Settings;
 import android.telephony.PhoneNumberUtils;
 import android.text.TextUtils;
 
+import com.android.internal.annotations.VisibleForTesting;
 import com.android.internal.telephony.EncodeException;
 import com.android.internal.telephony.GsmAlphabet;
 import com.android.internal.telephony.GsmAlphabet.TextEncodingDetails;
@@ -1696,7 +1697,8 @@ public class SmsMessage extends SmsMessageBase {
                     Context context = ActivityThread.currentApplication();
                     if (context != null) {
                         disableFlash = Settings.System.getInt(
-                                context.getContentResolver(), "disable_flash_sms", 0) == 1;
+                                context.getContentResolver(),
+                                Settings.System.DISABLE_FLASH_SMS, 0) == 1;
                     }
                 } catch (Exception e) {
                     Rlog.e(LOG_TAG, "Failed to read disable_flash_sms setting", e);
@@ -1705,6 +1707,10 @@ public class SmsMessage extends SmsMessageBase {
 
                 if (disableFlash) {
                     messageClass = MessageClass.CLASS_1;
+                    mPdu = normalizeClass0SmsDeliverPdu(mPdu);
+                    if ((mDataCodingScheme & 0x03) == 0) {
+                        mDataCodingScheme = (mDataCodingScheme & ~0x03) | 0x01;
+                    }
                 } else {
                     messageClass = MessageClass.CLASS_0;
                 }
@@ -1746,6 +1752,52 @@ public class SmsMessage extends SmsMessageBase {
      *
      * @return true if this is a USIM data download message; false otherwise
      */
+    /**
+     * Normalizes a Class-0 (Flash) GSM SMS-DELIVER raw PDU's TP-DCS byte to Class 1 (ME-specific)
+     * so downstream consumers reading {@link #getPdu()} (InboundSmsTracker and SMS_DELIVER_ACTION
+     * receivers) treat it as a standard inbox SMS when {@link Settings.System#DISABLE_FLASH_SMS}
+     * is enabled.
+     *
+     * @hide
+     */
+    @VisibleForTesting
+    public static byte[] normalizeClass0SmsDeliverPdu(byte[] rawPdu) {
+        if (rawPdu == null || rawPdu.length < 4) {
+            return rawPdu;
+        }
+        int pos = 0;
+        int scLen = rawPdu[pos++] & 0xff;
+        pos += scLen;
+        if (pos >= rawPdu.length) {
+            return rawPdu;
+        }
+        int firstByte = rawPdu[pos++] & 0xff;
+        int mti = firstByte & 0x03;
+        // 3GPP TS 23.040 9.2.3.1: MTI 0 is SMS-DELIVER; MTI 3 (reserved) is parsed as Deliver.
+        if (mti != 0 && mti != 3) {
+            return rawPdu;
+        }
+        if (pos >= rawPdu.length) {
+            return rawPdu;
+        }
+        int oaDigits = rawPdu[pos] & 0xff;
+        int oaLengthBytes = 2 + (oaDigits + 1) / 2;
+        pos += oaLengthBytes + 1; // skip TP-OA and 1-byte TP-PID
+        if (pos >= rawPdu.length) {
+            return rawPdu;
+        }
+        int dcs = rawPdu[pos] & 0xff;
+        boolean isClass0 =
+                (((dcs & 0x80) == 0) && ((dcs & 0x10) != 0) && ((dcs & 0x03) == 0))
+                        || (((dcs & 0xf0) == 0xf0) && ((dcs & 0x03) == 0));
+        if (!isClass0) {
+            return rawPdu;
+        }
+        byte[] normalized = rawPdu.clone();
+        normalized[pos] = (byte) ((dcs & ~0x03) | 0x01);
+        return normalized;
+    }
+
     boolean isUsimDataDownload() {
         return messageClass == MessageClass.CLASS_2 &&
                 (mProtocolIdentifier == 0x7f || mProtocolIdentifier == 0x7c);

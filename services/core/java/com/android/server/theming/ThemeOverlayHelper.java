@@ -19,6 +19,7 @@ package com.android.server.theming;
 import static android.util.TypedValue.TYPE_INT_COLOR_ARGB8;
 
 import android.annotation.Hide;
+import android.annotation.Nullable;
 import android.content.Context;
 import android.content.om.FabricatedOverlay;
 import android.content.om.OverlayIdentifier;
@@ -153,45 +154,72 @@ public class ThemeOverlayHelper {
     @VisibleForTesting(visibility = VisibleForTesting.Visibility.PACKAGE)
     public boolean isColorSchemeApplied(Context context, int userId, ColorScheme darkScheme,
             ColorScheme lightScheme, boolean blackTheme) {
+        return isColorSchemeApplied(context, userId, darkScheme, lightScheme, blackTheme,
+                CustomMonetConfig.DEFAULT, null, null);
+    }
+
+    @VisibleForTesting(visibility = VisibleForTesting.Visibility.PACKAGE)
+    public boolean isColorSchemeApplied(Context context, int userId, ColorScheme darkScheme,
+            ColorScheme lightScheme, boolean blackTheme, CustomMonetConfig customMonet,
+            @Nullable ColorScheme secondaryDarkScheme,
+            @Nullable ColorScheme secondaryLightScheme) {
         Resources res = context.createContextAsUser(UserHandle.of(userId), 0).getResources();
 
+        CustomMonetConfig monet = customMonet == null ? CustomMonetConfig.DEFAULT : customMonet;
+        ColorScheme secDark = (monet.secondarySeedColor() != null && secondaryDarkScheme != null)
+                ? secondaryDarkScheme : darkScheme;
+        ColorScheme secLight = (monet.secondarySeedColor() != null && secondaryLightScheme != null)
+                ? secondaryLightScheme : lightScheme;
         try {
             boolean result = checkColorMatch(res, R.color.system_accent1_500_dark,
-                    darkScheme.getAccent1().getS500()) && checkColorMatch(res,
-                    R.color.system_accent1_500_light, lightScheme.getAccent1().getS500())
+                    monet.transformColor(darkScheme.getAccent1().getS500(), "accent1_500", true))
+                    && checkColorMatch(res, R.color.system_accent1_500_light,
+                    monet.transformColor(lightScheme.getAccent1().getS500(), "accent1_500", false))
 
                     && checkColorMatch(res, R.color.system_accent2_500_dark,
-                    darkScheme.getAccent2().getS500()) && checkColorMatch(res,
-                    R.color.system_accent2_500_light, lightScheme.getAccent2().getS500())
+                    monet.transformColor(secDark.getAccent2().getS500(), "accent2_500", true))
+                    && checkColorMatch(res, R.color.system_accent2_500_light,
+                    monet.transformColor(secLight.getAccent2().getS500(), "accent2_500", false))
 
                     && checkColorMatch(res, R.color.system_accent3_500_dark,
-                    darkScheme.getAccent3().getS500()) && checkColorMatch(res,
-                    R.color.system_accent3_500_light, lightScheme.getAccent3().getS500())
+                    monet.transformColor(secDark.getAccent3().getS500(), "accent3_500", true))
+                    && checkColorMatch(res, R.color.system_accent3_500_light,
+                    monet.transformColor(secLight.getAccent3().getS500(), "accent3_500", false))
 
                     && checkColorMatch(res, R.color.system_neutral1_500_dark,
-                    blackTheme ? 0xFF74767F : darkScheme.getNeutral1().getS500())
-                    && checkColorMatch(res,
-                    R.color.system_neutral1_500_light, lightScheme.getNeutral1().getS500())
+                    blackTheme ? 0xFF74767F : monet.transformColor(
+                            darkScheme.getNeutral1().getS500(), "neutral1_500", true))
+                    && checkColorMatch(res, R.color.system_neutral1_500_light,
+                    monet.transformColor(lightScheme.getNeutral1().getS500(), "neutral1_500",
+                            false))
 
                     && checkColorMatch(res, R.color.system_neutral2_500_dark,
-                    blackTheme ? 0xFF74767F : darkScheme.getNeutral2().getS500())
-                    && checkColorMatch(res,
-                    R.color.system_neutral2_500_light, lightScheme.getNeutral2().getS500())
+                    blackTheme ? 0xFF74767F : monet.transformColor(
+                            darkScheme.getNeutral2().getS500(), "neutral2_500", true))
+                    && checkColorMatch(res, R.color.system_neutral2_500_light,
+                    monet.transformColor(lightScheme.getNeutral2().getS500(), "neutral2_500",
+                            false))
 
                     && checkColorMatch(res, android.R.color.system_surface_dark,
                     blackTheme ? BLACK_SURFACE_DARK
-                            : darkScheme.getMaterialScheme().getSurface())
+                            : monet.transformColor(darkScheme.getMaterialScheme().getSurface(),
+                                    "surface", true))
                     && checkColorMatch(res, android.R.color.system_outline_variant_dark,
                     blackTheme ? BLACK_OUTLINE_VARIANT_DARK
-                            : darkScheme.getMaterialScheme().getOutlineVariant())
+                            : monet.transformColor(
+                                    darkScheme.getMaterialScheme().getOutlineVariant(),
+                                    "outline_variant", true))
                     && checkColorMatch(res,
                     android.R.color.system_outline_variant_light,
-                    lightScheme.getMaterialScheme().getOutlineVariant())
+                    monet.transformColor(lightScheme.getMaterialScheme().getOutlineVariant(),
+                            "outline_variant", false))
 
                     && checkColorMatch(res, android.R.color.system_primary_container_dark,
-                    darkScheme.getMaterialScheme().getPrimaryContainer()) && checkColorMatch(res,
-                    android.R.color.system_primary_container_light,
-                    lightScheme.getMaterialScheme().getPrimaryContainer());
+                    monet.transformColor(darkScheme.getMaterialScheme().getPrimaryContainer(),
+                            "primary_container", true))
+                    && checkColorMatch(res, android.R.color.system_primary_container_light,
+                    monet.transformColor(lightScheme.getMaterialScheme().getPrimaryContainer(),
+                            "primary_container", false));
 
             return result;
         } catch (Resources.NotFoundException e) {
@@ -263,10 +291,18 @@ public class ThemeOverlayHelper {
         Trace.traceBegin(Trace.TRACE_TAG_SYSTEM_SERVER, "ThemeManager: registerAndEnableOverlays");
         try {
             final int userId = snapshot.userId();
-            final FabricatedOverlay overlay = snapshot.blackTheme()
-                    ? createDynamicOverlay(snapshot.lightScheme(), snapshot.darkScheme(), userId,
-                            true)
-                    : createDynamicOverlay(snapshot.lightScheme(), snapshot.darkScheme(), userId);
+            final FabricatedOverlay overlay;
+            if (!snapshot.customMonet().isDefault()) {
+                overlay = createDynamicOverlay(snapshot.lightScheme(), snapshot.darkScheme(),
+                        userId, snapshot.blackTheme(), snapshot.customMonet(),
+                        snapshot.secondaryLightScheme(), snapshot.secondaryDarkScheme());
+            } else {
+                overlay = snapshot.blackTheme()
+                        ? createDynamicOverlay(snapshot.lightScheme(), snapshot.darkScheme(),
+                                userId, true)
+                        : createDynamicOverlay(snapshot.lightScheme(), snapshot.darkScheme(),
+                                userId);
+            }
 
             Slog.d(TAG, "Registering and Enabling overlay " + OVERLAY_NAME_DYNAMIC + " for user "
                     + userId + " (blackTheme=" + snapshot.blackTheme() + ")");
@@ -405,26 +441,43 @@ public class ThemeOverlayHelper {
     @VisibleForTesting(visibility = VisibleForTesting.Visibility.PACKAGE)
     public FabricatedOverlay createDynamicOverlay(ColorScheme lightColorScheme,
             ColorScheme darkColorScheme, int userId, boolean blackTheme) {
+        return createDynamicOverlay(lightColorScheme, darkColorScheme, userId, blackTheme,
+                CustomMonetConfig.DEFAULT, null, null);
+    }
+
+    @VisibleForTesting(visibility = VisibleForTesting.Visibility.PACKAGE)
+    public FabricatedOverlay createDynamicOverlay(ColorScheme lightColorScheme,
+            ColorScheme darkColorScheme, int userId, boolean blackTheme,
+            CustomMonetConfig customMonet,
+            @Nullable ColorScheme secondaryLightScheme,
+            @Nullable ColorScheme secondaryDarkScheme) {
         Trace.traceBegin(Trace.TRACE_TAG_SYSTEM_SERVER, "ThemeManager: createDynamicOverlay");
         try {
             FabricatedOverlay overlay = new FabricatedOverlay.Builder(ANDROID_PACKAGE,
                     OVERLAY_NAME_DYNAMIC + "_" + userId, ANDROID_PACKAGE).build();
 
+            CustomMonetConfig monet =
+                    customMonet == null ? CustomMonetConfig.DEFAULT : customMonet;
+
             // Neutral palette
             assignColorsToOverlay(overlay, DynamicColors.getAllNeutralPalette(),
-                    lightColorScheme, darkColorScheme, "neutral");
+                    lightColorScheme, darkColorScheme, "neutral", monet,
+                    secondaryLightScheme, secondaryDarkScheme);
 
             // Accent palette
             assignColorsToOverlay(overlay, DynamicColors.getAllAccentPalette(),
-                    lightColorScheme, darkColorScheme, "accent");
+                    lightColorScheme, darkColorScheme, "accent", monet,
+                    secondaryLightScheme, secondaryDarkScheme);
 
             //Themed Colors
             assignColorsToOverlay(overlay, DynamicColors.getAllDynamicColorsMapped(),
-                    lightColorScheme, darkColorScheme, "dynamic");
+                    lightColorScheme, darkColorScheme, "dynamic", monet,
+                    secondaryLightScheme, secondaryDarkScheme);
 
             //Custom Colors
             assignColorsToOverlay(overlay, DynamicColors.getCustomColorsMapped(),
-                    lightColorScheme, darkColorScheme, "custom");
+                    lightColorScheme, darkColorScheme, "custom", monet,
+                    secondaryLightScheme, secondaryDarkScheme);
 
             if (blackTheme) {
                 applyBlackThemeDarkRamp(overlay);
@@ -508,14 +561,30 @@ public class ThemeOverlayHelper {
 
     private void assignColorsToOverlay(FabricatedOverlay overlay,
             Map<String, DynamicColor> colors, ColorScheme lightColorScheme,
-            ColorScheme darkColorScheme, String category) {
+            ColorScheme darkColorScheme, String category,
+            CustomMonetConfig customMonet,
+            @Nullable ColorScheme secondaryLightScheme,
+            @Nullable ColorScheme secondaryDarkScheme) {
         final Map<String, int[]> resolvedColors = new HashMap<>(colors.size());
+        final CustomMonetConfig monet =
+                customMonet == null ? CustomMonetConfig.DEFAULT : customMonet;
+        final boolean hasCustomTransform = !monet.isDefault();
 
         // 1. Calculate all Monet values
         Trace.traceBegin(Trace.TRACE_TAG_SYSTEM_SERVER, "ThemeManager: calculate_" + category);
         colors.forEach((name, color) -> {
-            int lightArgb = color.getArgb(lightColorScheme.getMaterialScheme());
-            int darkArgb = color.getArgb(darkColorScheme.getMaterialScheme());
+            boolean useSecondary = hasCustomTransform
+                    && secondaryLightScheme != null
+                    && secondaryDarkScheme != null
+                    && monet.isSecondaryToken(name);
+            ColorScheme targetLight = useSecondary ? secondaryLightScheme : lightColorScheme;
+            ColorScheme targetDark = useSecondary ? secondaryDarkScheme : darkColorScheme;
+            int lightArgb = color.getArgb(targetLight.getMaterialScheme());
+            int darkArgb = color.getArgb(targetDark.getMaterialScheme());
+            if (hasCustomTransform) {
+                lightArgb = monet.transformColor(lightArgb, name, false);
+                darkArgb = monet.transformColor(darkArgb, name, true);
+            }
             resolvedColors.put(name, new int[]{lightArgb, darkArgb});
         });
         Trace.traceEnd(Trace.TRACE_TAG_SYSTEM_SERVER);
