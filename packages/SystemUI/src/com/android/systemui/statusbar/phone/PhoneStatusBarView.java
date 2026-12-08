@@ -294,11 +294,13 @@ public class PhoneStatusBarView extends FrameLayout {
             return false;
         }
 
-        if (mStatusBarLongPressGestureDetector != null && !Flags.scrollToTopFeature()) {
+        if (mStatusBarLongPressGestureDetector != null
+                && !Flags.scrollToTopFeature()
+                && !StatusBarEventForwardingModernization.isEnabled()) {
             mStatusBarLongPressGestureDetector.handleTouch(event);
         }
         if (mTouchEventHandler == null) {
-            if (Flags.scrollToTopFeature()) {
+            if (Flags.scrollToTopFeature() || StatusBarEventForwardingModernization.isEnabled()) {
                 return false;
             }
             Log.w(
