@@ -16,7 +16,9 @@
 
 package com.android.systemui.shade
 
+import android.content.applicationContext
 import android.hardware.display.ambientDisplayConfiguration
+import org.mockito.kotlin.whenever
 import com.android.systemui.classifier.falsingManager
 import com.android.systemui.dock.dockManager
 import com.android.systemui.dump.dumpManager
@@ -30,6 +32,7 @@ import com.android.systemui.util.mockito.mock
 
 val Kosmos.pulsingGestureListener by Fixture {
     PulsingGestureListener(
+        notificationShadeWindowView = mock { whenever(this.context).thenReturn(applicationContext) },
         falsingManager = falsingManager,
         dockManager = dockManager,
         powerInteractor = powerInteractor,

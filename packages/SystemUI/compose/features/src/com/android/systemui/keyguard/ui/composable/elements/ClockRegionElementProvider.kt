@@ -17,6 +17,15 @@
 package com.android.systemui.keyguard.ui.composable.elements
 
 import android.content.Context
+import android.database.ContentObserver
+import android.os.UserHandle
+import android.provider.Settings
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -29,17 +38,24 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.dimensionResource
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.compose.animation.scene.ElementContentScope
 import com.android.systemui.Flags
+import com.android.systemui.clocks.ClockStyle
 import com.android.systemui.customization.clocks.R as clocksR
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.deviceentry.domain.interactor.DeviceEntryInteractor
@@ -56,8 +72,11 @@ import com.android.systemui.plugins.keyguard.ui.composable.elements.LockscreenSc
 import com.android.systemui.plugins.keyguard.ui.composable.elements.LockscreenScope.Companion.LockscreenElement
 import com.android.systemui.res.R
 import com.android.systemui.shade.ShadeDisplayAware
+import com.android.systemui.weather.WeatherImageView
+import com.android.systemui.weather.WeatherTextView
 import dagger.Lazy
 import javax.inject.Inject
+import kotlin.math.roundToInt
 
 @SysUISingleton
 /** Provides default clock regions, if not overridden by the clock itself */
@@ -86,47 +105,67 @@ constructor(
             val clockBounds: VRectF by
                 keyguardClockViewModel.clockEventController.smallClockBounds
                     .collectAsStateWithLifecycle()
+            val customClockStyle = rememberCustomLockscreenClockStyle()
 
             val clockXPadding = dimensionResource(clocksR.dimen.small_clock_horizontal_padding)
             val smartspaceXPadding = dimensionResource(R.dimen.smartspace_padding_horizontal)
             val clockTopPadding = dimensionResource(R.dimen.keyguard_clock_top_margin)
 
-            Column {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(top = clockTopPadding),
-                ) {
-                    with(LocalDensity.current) {
-                        LockscreenElement(
-                            Clock.Small,
-                            Modifier.padding(horizontal = clockXPadding)
-                                .widthIn(min = clockBounds.width.toDp())
-                                .heightIn(
-                                    min = clockBounds.height.toDp(),
-                                    max = dimensionResource(clocksR.dimen.small_clock_height),
-                                ),
-                        )
-                    }
+            Column(modifier = Modifier.fillMaxWidth()) {
+                ExpressiveAodStyleRow(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = smartspaceXPadding)
+                )
 
-                    if (!shouldDateWeatherBeBelowSmallClock) {
-                        LockscreenElement(
-                            Smartspace.DWA.SmallClock.Column,
-                            Modifier.padding(horizontal = smartspaceXPadding),
-                        )
-                    }
-                }
-
-                if (shouldDateWeatherBeBelowSmallClock) {
+                if (customClockStyle != 0) {
+                    ExpressiveCustomClockView(
+                        customClockStyle = customClockStyle,
+                        modifier = Modifier.fillMaxWidth().padding(top = clockTopPadding),
+                    )
                     LockscreenElement(
                         Smartspace.DWA.SmallClock.Row,
                         Modifier.padding(horizontal = smartspaceXPadding),
                     )
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(top = clockTopPadding),
+                    ) {
+                        with(LocalDensity.current) {
+                            LockscreenElement(
+                                Clock.Small,
+                                Modifier.padding(horizontal = clockXPadding)
+                                    .widthIn(min = clockBounds.width.toDp())
+                                    .heightIn(
+                                        min = clockBounds.height.toDp(),
+                                        max = dimensionResource(clocksR.dimen.small_clock_height),
+                                    ),
+                            )
+                        }
+
+                        if (!shouldDateWeatherBeBelowSmallClock) {
+                            LockscreenElement(
+                                Smartspace.DWA.SmallClock.Column,
+                                Modifier.padding(horizontal = smartspaceXPadding),
+                            )
+                        }
+                    }
+
+                    if (shouldDateWeatherBeBelowSmallClock) {
+                        LockscreenElement(
+                            Smartspace.DWA.SmallClock.Row,
+                            Modifier.padding(horizontal = smartspaceXPadding),
+                        )
+                    }
                 }
                 if (keyguardSmartspaceViewModel.isSmartspaceEnabled) {
                     LockscreenElement(Smartspace.Cards)
                 } else if (Flags.flexiglassAospSliceView()) {
                     LockscreenElement(Smartspace.SliceView)
                 }
+
+                ExpressiveLockscreenExtras(
+                    horizontalPaddingModifier = Modifier.padding(horizontal = smartspaceXPadding)
+                )
             }
         }
     }
@@ -144,6 +183,8 @@ constructor(
             val clockBounds: VRectF by
                 keyguardClockViewModel.clockEventController.largeClockBounds
                     .collectAsStateWithLifecycle()
+            val customClockStyle = rememberCustomLockscreenClockStyle()
+            val smartspaceXPadding = dimensionResource(R.dimen.smartspace_padding_horizontal)
 
             Column(
                 horizontalAlignment = Alignment.Start,
@@ -152,68 +193,255 @@ constructor(
                     Modifier.fillMaxSize()
                         .padding(top = dimensionResource(R.dimen.keyguard_clock_top_margin)),
             ) {
-                Column(
-                    horizontalAlignment = Alignment.Start,
-                    verticalArrangement = Arrangement.Top,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+                ExpressiveAodStyleRow(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = smartspaceXPadding)
+                )
+
+                if (customClockStyle != 0) {
+                    ExpressiveCustomClockView(
+                        customClockStyle = customClockStyle,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     if (!shouldDateWeatherBeBelowLargeClock) {
                         LockscreenElement(Smartspace.DWA.LargeClock.Above)
                     }
-
                     if (keyguardSmartspaceViewModel.isSmartspaceEnabled) {
-                        LockscreenElement(
-                            Smartspace.Cards,
-                            // Always reserve space for smartspace cards, even if they're not
-                            // visible. This keeps the clock position stable when smartspace
-                            // enters/exits.
-                            Modifier.heightIn(
-                                min = dimensionResource(clocksR.dimen.enhanced_smartspace_height)
-                            ),
-                        )
+                        LockscreenElement(Smartspace.Cards)
                     } else if (Flags.flexiglassAospSliceView()) {
                         LockscreenElement(Smartspace.SliceView)
                     }
-                }
-
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                ) {
-                    with(LocalDensity.current) {
-                        LockscreenElement(
-                            Clock.Large,
-                            Modifier.widthIn(min = clockBounds.width.toDp())
-                                .heightIn(min = clockBounds.height.toDp())
-                                .pointerInput(deviceEntryInteractor) {
-                                    awaitEachGesture {
-                                        val down = awaitFirstDown(pass = PointerEventPass.Initial)
-                                        if (down.type == PointerType.Mouse) {
-                                            val up =
-                                                waitForUpOrCancellation(
-                                                    pass = PointerEventPass.Initial
-                                                )
-                                            if (
-                                                up != null &&
-                                                    (up.position - down.position).getDistance() <
-                                                        viewConfiguration.touchSlop
-                                            ) {
-                                                up.consume()
-                                                deviceEntryInteractor
-                                                    .get()
-                                                    .attemptDeviceEntry("Clock clicked")
-                                            }
-                                        }
-                                    }
-                                },
-                        )
-                    }
                     if (shouldDateWeatherBeBelowLargeClock) {
                         LockscreenElement(Smartspace.DWA.LargeClock.Below)
+                    }
+                    ExpressiveLockscreenExtras(
+                        horizontalPaddingModifier =
+                            Modifier.padding(horizontal = smartspaceXPadding)
+                    )
+                } else {
+                    Column(
+                        horizontalAlignment = Alignment.Start,
+                        verticalArrangement = Arrangement.Top,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (!shouldDateWeatherBeBelowLargeClock) {
+                            LockscreenElement(Smartspace.DWA.LargeClock.Above)
+                        }
+
+                        if (keyguardSmartspaceViewModel.isSmartspaceEnabled) {
+                            LockscreenElement(
+                                Smartspace.Cards,
+                                // Always reserve space for smartspace cards, even if they're not
+                                // visible. This keeps the clock position stable when smartspace
+                                // enters/exits.
+                                Modifier.heightIn(
+                                    min =
+                                        dimensionResource(clocksR.dimen.enhanced_smartspace_height)
+                                ),
+                            )
+                        } else if (Flags.flexiglassAospSliceView()) {
+                            LockscreenElement(Smartspace.SliceView)
+                        }
+
+                        ExpressiveLockscreenExtras(
+                            horizontalPaddingModifier =
+                                Modifier.padding(horizontal = smartspaceXPadding)
+                        )
+                    }
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                    ) {
+                        with(LocalDensity.current) {
+                            LockscreenElement(
+                                Clock.Large,
+                                Modifier.widthIn(min = clockBounds.width.toDp())
+                                    .heightIn(min = clockBounds.height.toDp())
+                                    .pointerInput(deviceEntryInteractor) {
+                                        awaitEachGesture {
+                                            val down =
+                                                awaitFirstDown(pass = PointerEventPass.Initial)
+                                            if (down.type == PointerType.Mouse) {
+                                                val up =
+                                                    waitForUpOrCancellation(
+                                                        pass = PointerEventPass.Initial
+                                                    )
+                                                if (
+                                                    up != null &&
+                                                        (up.position - down.position)
+                                                            .getDistance() <
+                                                            viewConfiguration.touchSlop
+                                                ) {
+                                                    up.consume()
+                                                    deviceEntryInteractor
+                                                        .get()
+                                                        .attemptDeviceEntry("Clock clicked")
+                                                }
+                                            }
+                                        }
+                                    },
+                            )
+                        }
+                        if (shouldDateWeatherBeBelowLargeClock) {
+                            LockscreenElement(Smartspace.DWA.LargeClock.Below)
+                        }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun rememberCustomLockscreenClockStyle(): Int {
+    val context = LocalContext.current
+    val cr = remember(context) { context.contentResolver }
+    fun readStyle(): Int =
+        runCatching {
+                Settings.Secure.getIntForUser(
+                    cr,
+                    Settings.Secure.LOCK_SCREEN_CUSTOM_CLOCK_STYLE,
+                    0,
+                    UserHandle.USER_CURRENT,
+                )
+            }
+            .getOrDefault(0)
+
+    var style by remember(context) { mutableStateOf(readStyle()) }
+    DisposableEffect(context) {
+        val observer =
+            object : ContentObserver(null) {
+                override fun onChange(selfChange: Boolean) {
+                    context.mainExecutor.execute { style = readStyle() }
+                }
+            }
+        cr.registerContentObserver(
+            Settings.Secure.getUriFor(Settings.Secure.LOCK_SCREEN_CUSTOM_CLOCK_STYLE),
+            false,
+            observer,
+            UserHandle.USER_ALL,
+        )
+        onDispose { cr.unregisterContentObserver(observer) }
+    }
+    return style
+}
+
+@Composable
+private fun ExpressiveAodStyleRow(modifier: Modifier = Modifier) {
+    AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            LayoutInflater.from(ctx).inflate(R.layout.keyguard_aod_style, null, false).apply {
+                layoutParams =
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    )
+            }
+        },
+    )
+}
+
+@Composable
+private fun ExpressiveCustomClockView(customClockStyle: Int, modifier: Modifier = Modifier) {
+    AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            (LayoutInflater.from(ctx).inflate(R.layout.keyguard_clock_style, null, false)
+                    as ClockStyle)
+                .apply {
+                    layoutParams =
+                        ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                        )
+                    visibility = View.VISIBLE
+                }
+        },
+        update = { clockView ->
+            if (customClockStyle != 0) {
+                clockView.onTimeChanged()
+                clockView.requestLayout()
+            }
+        },
+    )
+}
+
+@Composable
+private fun ExpressiveLockscreenExtras(horizontalPaddingModifier: Modifier = Modifier) {
+    // 1. Standalone Lockscreen Weather row (auto-hides to GONE when disabled or when custom clock
+    //    renders its own embedded weather)
+    AndroidView(
+        modifier = Modifier.fillMaxWidth().then(horizontalPaddingModifier),
+        factory = { ctx ->
+            LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams =
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    )
+                val icon =
+                    WeatherImageView(ctx, isCustomClock = false).apply {
+                        layoutParams =
+                            LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.WRAP_CONTENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT,
+                            )
+                        visibility = View.GONE
+                    }
+                val gapPx =
+                    TypedValue.applyDimension(
+                            TypedValue.COMPLEX_UNIT_DIP,
+                            10f,
+                            ctx.resources.displayMetrics,
+                        )
+                        .roundToInt()
+                val text =
+                    WeatherTextView(ctx, isCustomClock = false).apply {
+                        layoutParams =
+                            LinearLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                                )
+                                .apply { marginStart = gapPx }
+                        setTextColor(ctx.getColor(android.R.color.white))
+                        textSize = 16f
+                        visibility = View.GONE
+                    }
+                addView(icon)
+                addView(text)
+            }
+        },
+    )
+
+    // 2. Lockscreen Info Widgets (circular progress gauges)
+    AndroidView(
+        modifier = Modifier.fillMaxWidth(),
+        factory = { ctx ->
+            LayoutInflater.from(ctx).inflate(R.layout.keyguard_info_widgets, null, false).apply {
+                layoutParams =
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    )
+            }
+        },
+    )
+
+    // 3. Lockscreen Quick Action Widgets
+    AndroidView(
+        modifier = Modifier.fillMaxWidth(),
+        factory = { ctx ->
+            LayoutInflater.from(ctx).inflate(R.layout.keyguard_clock_widgets, null, false).apply {
+                layoutParams =
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    )
+            }
+        },
+    )
 }

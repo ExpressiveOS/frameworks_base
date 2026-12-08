@@ -18,6 +18,7 @@ package com.android.systemui.statusbar.pipeline.mobile.data.repository
 
 import android.telephony.TelephonyManager.UNKNOWN_CARRIER_ID
 import com.android.systemui.log.table.TableLogBuffer
+import com.android.systemui.statusbar.pipeline.ims.data.model.ImsStateModel
 import com.android.systemui.statusbar.pipeline.mobile.data.model.DataConnectionState
 import com.android.systemui.statusbar.pipeline.mobile.data.model.NetworkNameModel
 import com.android.systemui.statusbar.pipeline.mobile.data.model.ResolvedNetworkType
@@ -65,6 +66,8 @@ class FakeMobileConnectionRepository(
     override val isAllowedDuringAirplaneMode = MutableStateFlow(false)
 
     override val hasPrioritizedNetworkCapabilities = MutableStateFlow(false)
+
+    override val imsState = MutableStateFlow(ImsStateModel())
 
     private var isInEcmMode: Boolean = false
 

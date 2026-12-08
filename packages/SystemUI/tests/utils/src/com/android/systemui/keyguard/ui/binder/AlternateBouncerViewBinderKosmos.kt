@@ -48,6 +48,7 @@ val Kosmos.alternateBouncerViewBinder by
             alternateBouncerDependencies = { alternateBouncerDependencies },
             windowManager = { windowManager },
             layoutInflater = { mockedLayoutInflater },
+            tunerService = mock(),
         )
     }
 

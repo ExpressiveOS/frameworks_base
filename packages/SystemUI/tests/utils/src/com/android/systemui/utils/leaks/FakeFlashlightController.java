@@ -83,6 +83,35 @@ public class FakeFlashlightController extends BaseLeakChecker<FlashlightListener
     }
 
     @Override
+    public boolean isStrengthControlSupported() {
+        return false;
+    }
+
+    @Override
+    public int getMaxLevel() {
+        return 1;
+    }
+
+    @Override
+    public int getDefaultLevel() {
+        return 1;
+    }
+
+    @Override
+    public int getCurrentLevel() {
+        return 1;
+    }
+
+    @Override
+    public float getCurrentPercent() {
+        return 1f;
+    }
+
+    @Override
+    public void setFlashlightStrengthLevel(int level) {
+    }
+
+    @Override
     public void addCallback(FlashlightListener listener) {
         super.addCallback(listener);
         callbacks.add(listener);

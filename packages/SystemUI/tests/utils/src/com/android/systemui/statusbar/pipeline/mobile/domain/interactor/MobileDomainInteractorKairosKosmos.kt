@@ -40,12 +40,27 @@ import com.android.systemui.statusbar.pipeline.mobile.domain.model.SignalIconMod
 import com.android.systemui.statusbar.pipeline.shared.data.model.DataActivityModel
 import com.android.systemui.statusbar.pipeline.shared.domain.interactor.connectivityInteractor
 import com.android.systemui.statusbar.policy.data.repository.userSetupRepository
+import com.android.systemui.statusbar.pipeline.ims.data.model.ImsIconModel
+import com.android.systemui.statusbar.pipeline.ims.data.model.ImsStateModel
+import com.android.systemui.statusbar.pipeline.ims.data.repository.CommonImsRepository
+import com.android.systemui.statusbar.pipeline.ims.data.repository.ImsRepository
 import com.android.systemui.util.carrierConfigTracker
+import com.android.systemui.util.mockito.mock
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 var Kosmos.mobileIconsInteractorKairos: MobileIconsInteractorKairos by
     Kosmos.Fixture { mobileIconsInteractorKairosImpl }
+
+val Kosmos.fakeCommonImsRepository: CommonImsRepository by
+    Kosmos.Fixture {
+        object : CommonImsRepository {
+            override val imsStates = MutableStateFlow<List<ImsStateModel>>(emptyList())
+            override val imsIconState = MutableStateFlow(ImsIconModel())
+            override fun getRepoForSubId(subId: Int): ImsRepository = mock()
+        }
+    }
 
 val Kosmos.mobileIconsInteractorKairosImpl by ActivatedKairosFixture {
     MobileIconsInteractorKairosImpl(
@@ -55,6 +70,7 @@ val Kosmos.mobileIconsInteractorKairosImpl by ActivatedKairosFixture {
         connectivityInteractor,
         userSetupRepository,
         applicationContext,
+        fakeCommonImsRepository,
     )
 }
 
@@ -114,6 +130,9 @@ fun BuildScope.wrappedMobileIconsInteractor(
         isForceHidden = interactor.isForceHidden.toState(false),
         isDeviceInEmergencyCallsOnlyMode =
             interactor.isDeviceInEmergencyCallsOnlyMode.toState(false),
+        isMobileHdForceHidden = interactor.isMobileHdForceHidden.toState(false),
+        isRoamingForceHidden = interactor.isRoamingForceHidden.toState(false),
+        isVoWifiForceHidden = interactor.isVoWifiForceHidden.toState(false),
     )
 }
 
@@ -156,6 +175,7 @@ private fun BuildScope.wrappedMobileIconInteractor(
                         numberOfLevels = 4,
                         showExclamationMark = false,
                         carrierNetworkChange = false,
+                        showRoaming = false,
                     )
             )
 
@@ -191,6 +211,19 @@ private fun BuildScope.wrappedMobileIconInteractor(
 
         override val carrierNetworkChangeActive: State<Boolean> =
             interactor.carrierNetworkChangeActive.toState(initialValue = false)
+
+        override val isMobileHd: State<Boolean> =
+            interactor.isMobileHd.toState(initialValue = false)
+        override val isMobileHdForceHidden: State<Boolean> =
+            interactor.isMobileHdForceHidden.toState(initialValue = false)
+        override val isRoamingForceHidden: State<Boolean> =
+            interactor.isRoamingForceHidden.toState(initialValue = false)
+        override val isVoWifi: State<Boolean> =
+            interactor.isVoWifi.toState(initialValue = false)
+        override val isVoWifiForceHidden: State<Boolean> =
+            interactor.isVoWifiForceHidden.toState(initialValue = false)
+        override val shouldShowFourgIcon: State<Boolean> =
+            interactor.shouldShowFourgIcon.toState(initialValue = false)
     }
 }
 
@@ -211,4 +244,7 @@ private class InteractorWrapper(
     override val isUserSetUp: State<Boolean>,
     override val isForceHidden: State<Boolean>,
     override val isDeviceInEmergencyCallsOnlyMode: State<Boolean>,
+    override val isMobileHdForceHidden: State<Boolean>,
+    override val isRoamingForceHidden: State<Boolean>,
+    override val isVoWifiForceHidden: State<Boolean>,
 ) : MobileIconsInteractorKairos

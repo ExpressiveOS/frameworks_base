@@ -27,6 +27,12 @@ import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.view.Gravity
 import android.view.LayoutInflater
+import android.database.ContentObserver
+import androidx.compose.ui.input.pointer.PointerType
+import android.hardware.display.DisplayManager
+import android.os.PowerManager
+import android.os.UserHandle
+import android.provider.Settings
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -429,6 +435,11 @@ fun StatusBarRoot(
                         statusBarViewModel.onShadeExpansionIntent(position.x, size.width)
                     }
                 }
+                .statusBarHorizontalBrightnessControl(
+                    context = LocalContext.current,
+                    touchSlop = touchSlop,
+                    enabled = rememberStatusBarBrightnessControlEnabled(LocalContext.current),
+                )
     ) {
         if (shouldShowAgentIconUi || StatusBarHeadline.isEnabled) {
             val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -598,35 +609,27 @@ fun StatusBarRoot(
                                         .contains(offset)
                             }
 
-                            if (Flags.scrollToTopFeature()) {
-                                detectTapGesturesStrict(
-                                    onTap = {
-                                        val handler = statusBarScrollToTopGestureHandler
-                                        if (handler == null) {
+                            detectTapGesturesStrict(
+                                onTap = {
+                                    val handler = statusBarScrollToTopGestureHandler
+                                    if (handler == null) {
+                                        statusBarViewModel.onStatusBarTap(it.x)
+                                    } else {
+                                        handler.handleComposeTap(
+                                            it.x,
+                                            it.y,
+                                            phoneStatusBarViewRef,
+                                        ) {
                                             statusBarViewModel.onStatusBarTap(it.x)
-                                        } else {
-                                            handler.handleComposeTap(
-                                                it.x,
-                                                it.y,
-                                                phoneStatusBarViewRef,
-                                            ) {
-                                                statusBarViewModel.onStatusBarTap(it.x)
-                                            }
                                         }
-                                    },
-                                    onLongPress = { offset ->
-                                        if (!isClickOnExpandedHeadline(offset)) {
-                                            statusBarViewModel.onStatusBarLongPressed()
-                                        }
-                                    },
-                                )
-                            } else {
-                                detectLongPressGesture { offset ->
+                                    }
+                                },
+                                onLongPress = { offset ->
                                     if (!isClickOnExpandedHeadline(offset)) {
                                         statusBarViewModel.onStatusBarLongPressed()
                                     }
-                                }
-                            }
+                                },
+                            )
                         }
                     }
                     .drawWithHeadlineScrim(headlineViewModel),
@@ -1301,6 +1304,133 @@ private fun dispatchAndConsume(event: PointerEvent, legacyView: View) {
 
 internal fun PointerInputChange.exceedsTouchSlop(downPosition: Offset, touchSlop: Float): Boolean {
     return (position - downPosition).getDistance() > touchSlop
+}
+
+@Composable
+fun rememberStatusBarBrightnessControlEnabled(
+    context: Context,
+    requireLockscreenToggle: Boolean = false,
+): Boolean {
+    val cr = remember(context) { context.contentResolver }
+    fun readEnabled(): Boolean {
+        val mainEnabled =
+            runCatching {
+                    Settings.System.getIntForUser(
+                        cr,
+                        Settings.System.STATUS_BAR_BRIGHTNESS_CONTROL,
+                        0,
+                        UserHandle.USER_CURRENT,
+                    ) != 0
+                }
+                .getOrDefault(false)
+        if (!mainEnabled) return false
+        if (!requireLockscreenToggle) return true
+        return runCatching {
+                Settings.System.getIntForUser(
+                    cr,
+                    "status_bar_brightness_control_lockscreen",
+                    0,
+                    UserHandle.USER_CURRENT,
+                ) != 0
+            }
+            .getOrDefault(false)
+    }
+
+    var enabled by remember(context, requireLockscreenToggle) { mutableStateOf(readEnabled()) }
+    DisposableEffect(context, requireLockscreenToggle) {
+        val observer =
+            object : ContentObserver(null) {
+                override fun onChange(selfChange: Boolean) {
+                    context.mainExecutor.execute { enabled = readEnabled() }
+                }
+            }
+        cr.registerContentObserver(
+            Settings.System.getUriFor(Settings.System.STATUS_BAR_BRIGHTNESS_CONTROL),
+            false,
+            observer,
+            UserHandle.USER_ALL,
+        )
+        if (requireLockscreenToggle) {
+            cr.registerContentObserver(
+                Settings.System.getUriFor("status_bar_brightness_control_lockscreen"),
+                false,
+                observer,
+                UserHandle.USER_ALL,
+            )
+        }
+        onDispose { cr.unregisterContentObserver(observer) }
+    }
+    return enabled
+}
+
+fun Modifier.statusBarHorizontalBrightnessControl(
+    context: Context,
+    touchSlop: Float,
+    enabled: Boolean,
+): Modifier {
+    if (!enabled) return this
+    return this.pointerInput(context, touchSlop) {
+        val displayManager = context.getSystemService(DisplayManager::class.java)
+        val powerManager = context.getSystemService(PowerManager::class.java)
+        val minBrightness =
+            powerManager?.getBrightnessConstraint(PowerManager.BRIGHTNESS_CONSTRAINT_TYPE_MINIMUM)
+                ?: 0f
+        val maxBrightness =
+            powerManager?.getBrightnessConstraint(PowerManager.BRIGHTNESS_CONSTRAINT_TYPE_MAXIMUM)
+                ?: 1f
+        val range = (maxBrightness - minBrightness).coerceAtLeast(0.01f)
+
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (down.type == PointerType.Mouse) {
+                return@awaitEachGesture
+            }
+            val displayId = context.displayId
+            var currentBrightness =
+                (displayManager?.getBrightness(displayId) ?: 0.5f).coerceIn(
+                    minBrightness,
+                    maxBrightness,
+                )
+            var lastX = down.position.x
+            var isAdjusting = false
+            var aborted = false
+
+            try {
+                do {
+                    val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                    if (event.changes.size > 1 && !isAdjusting) {
+                        aborted = true
+                    }
+                    val mainChange = event.changes.first()
+                    val dx = mainChange.position.x - down.position.x
+                    val dy = mainChange.position.y - down.position.y
+
+                    if (!isAdjusting && !aborted) {
+                        if (kotlin.math.abs(dy) > touchSlop && kotlin.math.abs(dy) >= kotlin.math.abs(dx)) {
+                            aborted = true
+                        } else if (kotlin.math.abs(dx) > touchSlop && kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
+                            isAdjusting = true
+                            lastX = mainChange.position.x
+                        }
+                    }
+
+                    if (isAdjusting) {
+                        val width = size.width.coerceAtLeast(1).toFloat()
+                        val delta = ((mainChange.position.x - lastX) / width) * range
+                        lastX = mainChange.position.x
+                        currentBrightness =
+                            (currentBrightness + delta).coerceIn(minBrightness, maxBrightness)
+                        displayManager?.setTemporaryBrightness(displayId, currentBrightness)
+                        event.changes.forEach { it.consume() }
+                    }
+                } while (event.changes.any { it.pressed })
+            } finally {
+                if (isAdjusting) {
+                    displayManager?.setBrightness(displayId, currentBrightness)
+                }
+            }
+        }
+    }
 }
 
 /**

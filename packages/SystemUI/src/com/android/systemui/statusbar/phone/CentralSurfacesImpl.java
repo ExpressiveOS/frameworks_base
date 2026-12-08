@@ -975,6 +975,9 @@ public class CentralSurfacesImpl implements CoreStartable, CentralSurfaces,
 
         container = new FrameLayout(mContext);
         container.setId(R.id.custom_overlay_container);
+        container.setClickable(false);
+        container.setFocusable(false);
+        container.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         container.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
@@ -1030,6 +1033,15 @@ public class CentralSurfacesImpl implements CoreStartable, CentralSurfaces,
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT);
         detachFromParent(art);
+        if (SceneContainerFlag.isEnabled()) {
+            final View sceneView = root.findViewById(R.id.scene_container_root_composable);
+            if (sceneView != null) {
+                root.addView(art, Math.max(root.indexOfChild(sceneView), 0), lp);
+            } else {
+                root.addView(art, 0, lp);
+            }
+            return;
+        }
         final View panel = root.findViewById(R.id.notification_panel);
         if (mMediaViewController.isStatusBarAboveArt() && panel != null) {
             root.addView(art, Math.max(root.indexOfChild(panel), 0), lp);

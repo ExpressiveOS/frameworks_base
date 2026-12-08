@@ -167,6 +167,7 @@ class ExpandableNotificationRowBuilder(
                 mBgCoroutineContext,
                 mMainCoroutineContext,
                 context,
+                android.os.Handler(android.os.Looper.getMainLooper()),
             )
 
         mSmartReplyConstants = SmartReplyConstants(context)
@@ -478,6 +479,7 @@ class ExpandableNotificationRowBuilder(
             Mockito.mock(NotificationActivityStarter::class.java, STUB_ONLY),
             kosmos.animatedNotificationBackgroundProvider,
             animationStatusRepository,
+            Mockito.mock(com.axion.applocker.AxAppLockerHelper::class.java, STUB_ONLY),
         )
         row.setAboveShelfChangedListener {}
         return row

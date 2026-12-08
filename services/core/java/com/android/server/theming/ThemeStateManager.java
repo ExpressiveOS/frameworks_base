@@ -204,6 +204,25 @@ public class ThemeStateManager {
         reevaluateSystemTheme();
     }
 
+    @VisibleForTesting(visibility = VisibleForTesting.Visibility.PACKAGE)
+    public void onCustomMonetChange(int userId, CustomMonetConfig customMonet) {
+        ThemeStatePair statePair = getState(userId);
+        if (statePair.areUpdatesDeferredOnLock()) {
+            Slog.d(TAG, "User explicitly changed Custom Monet settings, clearing deferral.");
+            statePair.setDeferUpdatesOnLock(false);
+        }
+        statePair.applyCustomMonet(customMonet);
+        reevaluateSystemTheme();
+    }
+
+    @VisibleForTesting(visibility = VisibleForTesting.Visibility.PACKAGE)
+    public boolean hasNonDefaultCustomMonet(int userId) {
+        synchronized (mLock) {
+            ThemeStatePair state = mThemeStates.get(userId);
+            return state != null && !state.getCustomMonet().isDefault();
+        }
+    }
+
     /**
      * Called when the setup process is completed for a user.
      *
@@ -269,6 +288,13 @@ public class ThemeStateManager {
     @VisibleForTesting(visibility = VisibleForTesting.Visibility.PACKAGE)
     public void onUserLoad(int userId, boolean isSetup, ThemeSeeds seedColors, float contrast,
             @ThemeStyle.Type Integer style, boolean blackTheme) {
+        onUserLoad(userId, isSetup, seedColors, contrast, style, blackTheme,
+                CustomMonetConfig.DEFAULT);
+    }
+
+    @VisibleForTesting(visibility = VisibleForTesting.Visibility.PACKAGE)
+    public void onUserLoad(int userId, boolean isSetup, ThemeSeeds seedColors, float contrast,
+            @ThemeStyle.Type Integer style, boolean blackTheme, CustomMonetConfig customMonet) {
         synchronized (mLock) {
             Integer parentId = mEnvironment.parentOf(userId);
 
@@ -286,12 +312,14 @@ public class ThemeStateManager {
             } else if (mThemeStates.contains(userId)) {
                 // CASE 2: userId is an existing user
                 Slog.w(TAG, "ThemeStatePair already exists for user " + userId);
-                mThemeStates.get(userId).applyBlackTheme(blackTheme);
+                ThemeStatePair existing = mThemeStates.get(userId);
+                existing.applyBlackTheme(blackTheme);
+                existing.applyCustomMonet(customMonet);
             } else {
                 // CASE 3: userId is a new user
                 Slog.d(TAG, "New user " + userId + " loaded.");
                 ThemeStatePair newState = new ThemeStatePair(userId, isSetup, seedColors, contrast,
-                        style, blackTheme, mEnvironment);
+                        style, blackTheme, customMonet, mEnvironment);
                 int[] profiles = mEnvironment.getProfileIds(userId);
 
                 for (int profileId : profiles) {
@@ -325,6 +353,15 @@ public class ThemeStateManager {
             float contrast, @ThemeStyle.Type Integer style, boolean blackTheme) {
         // Ensure state is loaded. This is idempotent.
         onUserLoad(userHandle.getIdentifier(), isSetup, seedColors, contrast, style, blackTheme);
+        reevaluateSystemTheme();
+    }
+
+    @VisibleForTesting(visibility = VisibleForTesting.Visibility.PACKAGE)
+    public void onUserStart(UserHandle userHandle, boolean isSetup, ThemeSeeds seedColors,
+            float contrast, @ThemeStyle.Type Integer style, boolean blackTheme,
+            CustomMonetConfig customMonet) {
+        onUserLoad(userHandle.getIdentifier(), isSetup, seedColors, contrast, style, blackTheme,
+                customMonet);
         reevaluateSystemTheme();
     }
 
@@ -373,11 +410,20 @@ public class ThemeStateManager {
 
         for (ThemeStatePair statePair : getPairsSnapshot()) {
             Slog.d(TAG, "Evaluating user state: " + statePair);
-            boolean colorsMatch = statePair.isBlackTheme()
-                    ? mThemeOverlayHelper.isColorSchemeApplied(mContext, statePair.userId,
-                            statePair.getDarkScheme(), statePair.getLightScheme(), true)
-                    : mThemeOverlayHelper.isColorSchemeApplied(mContext, statePair.userId,
-                            statePair.getDarkScheme(), statePair.getLightScheme());
+            CustomMonetConfig customMonet = statePair.getCustomMonet();
+            boolean colorsMatch;
+            if (customMonet != null && !customMonet.isDefault()) {
+                colorsMatch = mThemeOverlayHelper.isColorSchemeApplied(mContext, statePair.userId,
+                        statePair.getDarkScheme(), statePair.getLightScheme(),
+                        statePair.isBlackTheme(), customMonet,
+                        statePair.getSecondaryDarkScheme(), statePair.getSecondaryLightScheme());
+            } else {
+                colorsMatch = statePair.isBlackTheme()
+                        ? mThemeOverlayHelper.isColorSchemeApplied(mContext, statePair.userId,
+                                statePair.getDarkScheme(), statePair.getLightScheme(), true)
+                        : mThemeOverlayHelper.isColorSchemeApplied(mContext, statePair.userId,
+                                statePair.getDarkScheme(), statePair.getLightScheme());
+            }
             boolean overlayEnabled = mThemeOverlayHelper.isOverlayEnabled(statePair.userId);
 
             if (!colorsMatch || !overlayEnabled || isPaletteOutdated) {

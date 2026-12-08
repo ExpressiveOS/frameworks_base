@@ -20,7 +20,16 @@ import com.android.systemui.classifier.domain.interactor.falsingInteractor
 import com.android.systemui.development.ui.viewmodel.buildNumberViewModelFactory
 import com.android.systemui.inputdevice.domain.interactor.pointerDeviceInteractor
 import com.android.systemui.kosmos.Kosmos
+import com.android.systemui.qs.panels.domain.interactor.QSPaginatedRowsInteractor
 import com.android.systemui.qs.panels.ui.viewmodel.toolbar.editModeButtonViewModelFactory
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.mock
+
+val Kosmos.qsPaginatedRowsInteractor: QSPaginatedRowsInteractor by
+    Kosmos.Fixture {
+        mock<QSPaginatedRowsInteractor> { on { rows } doReturn MutableStateFlow(4) }
+    }
 
 val Kosmos.paginatedGridViewModel by
     Kosmos.Fixture {
@@ -31,6 +40,7 @@ val Kosmos.paginatedGridViewModel by
             editModeButtonViewModelFactory,
             falsingInteractor,
             pointerDeviceInteractor,
+            qsPaginatedRowsInteractor,
         )
     }
 
@@ -45,6 +55,7 @@ val Kosmos.paginatedGridViewModelFactory by
                     editModeButtonViewModelFactory,
                     falsingInteractor,
                     pointerDeviceInteractor,
+                    qsPaginatedRowsInteractor,
                 )
         }
     }

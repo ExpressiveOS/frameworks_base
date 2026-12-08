@@ -37,6 +37,7 @@ import com.android.systemui.statusbar.phone.keyguardBypassController
 import com.android.systemui.statusbar.phone.lsShadeTransitionLogger
 import com.android.systemui.statusbar.policy.configurationController
 import com.android.systemui.statusbar.policy.splitShadeStateController
+import com.android.systemui.util.mockito.mock
 
 var Kosmos.lockscreenShadeTransitionController by Fixture {
     LockscreenShadeTransitionController(
@@ -67,5 +68,6 @@ var Kosmos.lockscreenShadeTransitionController by Fixture {
         shadeLockscreenInteractorLazy = { shadeLockscreenInteractor },
         naturalScrollingSettingObserver = naturalScrollingSettingObserver,
         deviceEntryInteractor = deviceEntryInteractor,
+        forbiddenSwipeDownQSController = mock(),
     )
 }

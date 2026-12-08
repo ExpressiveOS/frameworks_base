@@ -54,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.findRootCoordinates
@@ -136,6 +137,10 @@ import com.android.systemui.qs.shared.ui.QuickSettings
 import com.android.systemui.qs.shared.ui.QuickSettings.Elements.SplitShadeQuickSettings
 import com.android.systemui.qs.ui.composable.QuickSettingsContent
 import com.android.systemui.qs.ui.composable.QuickSettingsShade
+import com.android.systemui.brightness.ui.compose.BrightnessSliderContainer
+import com.android.systemui.brightness.ui.compose.ContainerColors
+import com.android.systemui.qs.ui.composable.QsCustomHeaderImage
+import com.android.systemui.qs.ui.composable.rememberQsBrightnessSettings
 import com.android.systemui.qs.ui.composable.TileRevealFlag
 import com.android.systemui.res.R
 import com.android.systemui.scene.session.ui.composable.SaveableSession
@@ -365,8 +370,44 @@ private fun ContentScope.SingleShade(
         )
 
     val shadeContainerState = remember { ContainerState() }
+    val brightnessSettings = rememberQsBrightnessSettings()
+    val showQqsBrightness = viewModel.isQsEnabled && brightnessSettings.showSlider == 2
+    val qqsQsContainerViewModel =
+        if (showQqsBrightness) {
+            rememberViewModel(traceName = "SingleShade.QSContainerViewModel") {
+                viewModel.qsContainerViewModelFactory.create(supportsBrightnessMirroring = true)
+            }
+        } else {
+            null
+        }
+    val qqsBrightnessMirrorShowing =
+        qqsQsContainerViewModel?.brightnessSliderViewModel?.showMirror == true
+    val qqsContentAlpha by
+        animateFloatAsState(
+            targetValue = if (qqsBrightnessMirrorShowing) 0f else 1f,
+            label = "SingleShadeBrightnessMirrorAlpha",
+        )
+    LaunchedEffectWithLifecycle(key1 = showQqsBrightness) {
+        if (!showQqsBrightness) return@LaunchedEffectWithLifecycle
+        try {
+            snapshotFlow { qqsContentAlpha }
+                .collect { notificationsPlaceholderViewModel.setAlphaForBrightnessMirror(it) }
+        } finally {
+            notificationsPlaceholderViewModel.setAlphaForBrightnessMirror(1f)
+        }
+    }
 
-    Box(modifier.container(shadeContainerState)) {
+    Box(
+        modifier
+            .container(shadeContainerState)
+            .graphicsLayer {
+                if (showQqsBrightness) {
+                    alpha = qqsContentAlpha
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                }
+            }
+            .thenIf(qqsBrightnessMirrorShowing) { Modifier.gesturesDisabled() }
+    ) {
         val scrollState =
             shadeSession.rememberSaveableSession(
                 saver = ScrollState.Saver,
@@ -416,6 +457,7 @@ private fun ContentScope.SingleShade(
             }
 
         ShadePanelScrim(viewModel.isTransparencyEnabled)
+        QsCustomHeaderImage(Modifier.fillMaxWidth().align(Alignment.TopCenter))
         SingleShadeNestedScrollLayout(
             shadeSession = shadeSession,
             viewModel = notificationsPlaceholderViewModel,
@@ -445,6 +487,27 @@ private fun ContentScope.SingleShade(
                         }
                     }
                 MediaAndQqsLayout(
+                    brightness =
+                        if (
+                            showQqsBrightness &&
+                                qqsQsContainerViewModel != null &&
+                                qqsQsContainerViewModel.isBrightnessSliderVisible
+                        ) {
+                            @Composable {
+                                BrightnessSliderContainer(
+                                    viewModel = qqsQsContainerViewModel.brightnessSliderViewModel,
+                                    containerColors =
+                                        ContainerColors(
+                                            Color.Transparent,
+                                            ContainerColors.defaultContainerColor,
+                                        ),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                    sliderAtTop = brightnessSettings.sliderAtTop,
                     modifier =
                         Modifier.element(QuickSettings.Elements.QuickQuickSettingsAndMedia)
                             .offset {
@@ -761,37 +824,52 @@ private fun MediaAndQqsLayout(
     ordering: QsShadeComponentOrdering?,
     mediaInRow: Boolean,
     modifier: Modifier = Modifier,
+    brightness: (@Composable () -> Unit)? = null,
+    sliderAtTop: Boolean = true,
 ) {
     val modifierAnimated =
         modifier.animateContentSizeNoClip(MaterialTheme.motionScheme.defaultSpatialSpec())
     if (mediaInRow) {
-        Row(
-            modifier = modifierAnimated,
-            horizontalArrangement =
-                if (Flags.mediaComposeCompressedDefaultTransition()) {
-                    spacedBy(QuickSettingsShade.Dimensions.HorizontalPadding)
-                } else {
-                    spacedBy(dimensionResource(R.dimen.qs_tile_margin_vertical))
-                },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(modifier = Modifier.weight(1f)) { tiles() }
-            Box(modifier = Modifier.weight(1f)) { media() }
+        Column(modifier = modifierAnimated, verticalArrangement = spacedBy(16.dp)) {
+            if (brightness != null && sliderAtTop) {
+                brightness()
+            }
+            Row(
+                horizontalArrangement =
+                    if (Flags.mediaComposeCompressedDefaultTransition()) {
+                        spacedBy(QuickSettingsShade.Dimensions.HorizontalPadding)
+                    } else {
+                        spacedBy(dimensionResource(R.dimen.qs_tile_margin_vertical))
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(modifier = Modifier.weight(1f)) { tiles() }
+                Box(modifier = Modifier.weight(1f)) { media() }
+            }
+            if (brightness != null && !sliderAtTop) {
+                brightness()
+            }
         }
     } else {
         Column(modifier = modifierAnimated, verticalArrangement = spacedBy(16.dp)) {
+            if (brightness != null && sliderAtTop) {
+                brightness()
+            }
             // ordering is null if layout mode is off
             if (ordering != null) {
                 ordering.elements.forEach {
                     when (it) {
                         QsShadeComponent.MEDIA -> media()
                         QsShadeComponent.TILES_GRID -> tiles()
-                        else -> {} // No brightness displayed
+                        else -> {}
                     }
                 }
             } else {
                 tiles()
                 media()
+            }
+            if (brightness != null && !sliderAtTop) {
+                brightness()
             }
         }
     }
@@ -851,6 +929,7 @@ private fun ContentScope.SplitShade(
                 .thenIf(brightnessMirrorShowing) { Modifier.gesturesDisabled() }
     ) {
         ShadePanelScrim(viewModel.isTransparencyEnabled)
+        QsCustomHeaderImage(Modifier.fillMaxWidth().align(Alignment.TopCenter))
 
         Column(modifier = Modifier.fillMaxSize()) {
             CollapsedShadeHeader(

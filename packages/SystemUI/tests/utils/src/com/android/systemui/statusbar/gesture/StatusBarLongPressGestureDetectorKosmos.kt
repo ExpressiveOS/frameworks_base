@@ -30,6 +30,7 @@ val Kosmos.statusBarLongPressGestureDetectorImpl by
             shadeViewController,
             shadeController,
             deviceProvisionedController,
+            mock(),
         )
     }
 

@@ -17,6 +17,8 @@
 package com.android.systemui.scene.ui.viewmodel
 
 import android.annotation.StringRes
+import android.os.UserHandle
+import android.provider.Settings
 import android.view.MotionEvent
 import android.view.WindowInsetsController
 import androidx.core.view.WindowInsetsCompat
@@ -52,11 +54,14 @@ import com.android.systemui.scene.shared.model.TransitionKeys
 import com.android.systemui.scene.ui.composable.Overlay
 import com.android.systemui.shade.ShadeDisplayAware
 import com.android.systemui.shade.domain.interactor.ShadeModeInteractor
+import com.android.systemui.shade.shared.model.ShadeMode
 import com.android.systemui.statusbar.core.StatusBarForDesktop
 import com.android.systemui.statusbar.domain.interactor.RemoteInputInteractor
 import com.android.systemui.statusbar.notification.domain.interactor.NotificationContainerInteractor
 import com.android.systemui.statusbar.notification.stack.ui.view.SharedNotificationContainer
 import com.android.systemui.statusbar.ui.SystemBarUtilsState
+import com.android.systemui.util.settings.SettingsProxyExt.observerFlow
+import com.android.systemui.util.settings.SystemSettings
 import com.android.systemui.wallpapers.ui.viewmodel.WallpaperViewModel
 import dagger.Lazy
 import dagger.assisted.Assisted
@@ -65,7 +70,9 @@ import dagger.assisted.AssistedInject
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 
 /** Models UI state for the scene container. */
@@ -98,6 +105,7 @@ constructor(
     lockscreenNotificationsShadeViewModelFactory: LockscreenNotificationsShadeViewModel.Factory,
     navigationInteractor: NavigationInteractor,
     private val bouncerInteractor: Lazy<BouncerInteractor>,
+    private val systemSettings: SystemSettings,
 ) : HydratedActivatable() {
 
     /** The scene that should be rendered. */
@@ -156,6 +164,32 @@ constructor(
      */
     val useSplitEdgeGestureDetection: Boolean
         get() = shadeModeInteractor.isDualShade
+
+    private val isSingleShadeMode: Boolean by
+        shadeModeInteractor.shadeModeFlow
+            .map { it is ShadeMode.Single }
+            .hydratedStateOf(initialValue = true)
+
+    val quickQsPulldownMode: Int by
+        systemSettings
+            .observerFlow(UserHandle.USER_ALL, Settings.System.STATUS_BAR_QUICK_QS_PULLDOWN)
+            .onStart { emit(Unit) }
+            .map {
+                systemSettings.getIntForUser(
+                    Settings.System.STATUS_BAR_QUICK_QS_PULLDOWN,
+                    0,
+                    UserHandle.USER_CURRENT,
+                )
+            }
+            .distinctUntilChanged()
+            .hydratedStateOf(initialValue = 0)
+
+    /**
+     * Whether to split only the top edge into start/end halves for Single Shade Quick QS Pulldown
+     * while preserving standard edge detection for bottom/side edges.
+     */
+    val useSingleShadeQuickPulldownSplit: Boolean
+        get() = !useSplitEdgeGestureDetection && isSingleShadeMode && quickQsPulldownMode in 1..2
 
     /** The height of the status bar, in pixels. */
     val statusBarHeightPx: Int by

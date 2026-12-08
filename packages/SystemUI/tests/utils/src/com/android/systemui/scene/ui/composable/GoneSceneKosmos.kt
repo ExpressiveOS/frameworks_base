@@ -22,6 +22,7 @@ import com.android.systemui.kosmos.Kosmos
 import com.android.systemui.kosmos.Kosmos.Fixture
 import com.android.systemui.scene.ui.viewmodel.GoneUserActionsViewModel
 import com.android.systemui.shade.domain.interactor.shadeModeInteractor
+import com.android.systemui.util.settings.fakeSettings
 import com.android.systemui.statusbar.notification.stack.ui.view.notificationScrollView
 import com.android.systemui.statusbar.notification.stack.ui.viewmodel.notificationsPlaceholderViewModelFactory
 
@@ -33,7 +34,7 @@ val Kosmos.goneScene by Fixture {
         viewModelFactory =
             object : GoneUserActionsViewModel.Factory {
                 override fun create(): GoneUserActionsViewModel {
-                    return GoneUserActionsViewModel(shadeModeInteractor, mainResources)
+                    return GoneUserActionsViewModel(shadeModeInteractor, mainResources, fakeSettings)
                 }
             },
     )

@@ -7065,6 +7065,9 @@ public final class Settings {
         public static final String DOUBLE_TAP_SLEEP_GESTURE = "double_tap_sleep_gesture";
         @Hide
         @Readable
+        public static final String DISABLE_FLASH_SMS = "disable_flash_sms";
+        @Hide
+        @Readable
         public static final String KEY_THREE_FINGERS_SWIPE_ACTION = "key_three_fingers_swipe_action";
         @Hide
         @Readable

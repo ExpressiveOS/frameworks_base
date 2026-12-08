@@ -49,6 +49,7 @@ import com.android.systemui.statusbar.notificationPresenter
 import com.android.systemui.statusbar.notificationRemoteInputManager
 import com.android.systemui.statusbar.notificationShadeWindowController
 import com.android.systemui.statusbar.policy.keyguardStateController
+import com.android.systemui.util.mockito.mock
 import com.android.systemui.wmshell.bubblesManager
 import java.util.Optional
 
@@ -92,5 +93,6 @@ val Kosmos.statusBarNotificationActivityStarter by
             powerInteractor,
             userTracker,
             frameworkStatsLogWrapper,
+            mock(),
         )
     }

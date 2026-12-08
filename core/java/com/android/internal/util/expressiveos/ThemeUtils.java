@@ -87,12 +87,25 @@ public class ThemeUtils {
                 .findFirst()
                 .orElse(null);
         try {
+            final int currentUserId = UserHandle.myUserId();
             if (target.equals(packageName)) {
                 if (currentPackageName != null) {
                     mOverlayManager.setEnabled(currentPackageName, false, USER_SYSTEM);
+                    if (currentUserId != USER_SYSTEM) {
+                        try {
+                            mOverlayManager.setEnabled(currentPackageName, false, currentUserId);
+                        } catch (Exception ignored) {
+                        }
+                    }
                 }
             } else {
                 mOverlayManager.setEnabledExclusiveInCategory(packageName, USER_SYSTEM);
+                if (currentUserId != USER_SYSTEM) {
+                    try {
+                        mOverlayManager.setEnabledExclusiveInCategory(packageName, currentUserId);
+                    } catch (Exception ignored) {
+                    }
+                }
             }
             writeSettings(category, packageName, target.equals(packageName));
         } catch (RemoteException e) {

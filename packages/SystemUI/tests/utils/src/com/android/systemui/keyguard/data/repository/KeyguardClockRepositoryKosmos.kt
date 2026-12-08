@@ -78,6 +78,7 @@ val Kosmos.keyguardClockRepositoryImpl by
     Kosmos.Fixture {
         KeyguardClockRepositoryImpl(
             secureSettings = FakeSettings(testDispatcher),
+            systemSettings = FakeSettings(testDispatcher),
             clockRegistry = clockRegistry,
             clockEventController =
                 ClockEventController(

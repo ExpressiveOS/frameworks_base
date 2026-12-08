@@ -68,6 +68,10 @@ class FakeFooterActionInteractor : FooterActionsInteractor {
         // EMPTY
     }
 
+    override fun showCustomSettings(expandable: Expandable) {
+        // EMPTY
+    }
+
     override fun showUserSwitcher(expandable: Expandable) {
         // EMPTY
     }

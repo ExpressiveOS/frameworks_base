@@ -23,6 +23,7 @@ import com.android.systemui.keyguard.ui.composable.lockscreenScene
 import com.android.systemui.keyguard.ui.transitions.blurConfig
 import com.android.systemui.keyguard.ui.viewmodel.lightRevealScrimViewModel
 import com.android.systemui.kosmos.Kosmos
+import com.android.systemui.util.settings.fakeSettings
 import com.android.systemui.kosmos.Kosmos.Fixture
 import com.android.systemui.navigation.domain.interactor.navigationInteractor
 import com.android.systemui.notifications.ui.composable.notificationsShadeOverlay
@@ -216,6 +217,7 @@ val Kosmos.sceneContainerViewModelFactory by Fixture {
                     lockscreenNotificationsShadeViewModelFactory,
                 navigationInteractor = navigationInteractor,
                 bouncerInteractor = { bouncerInteractor },
+                systemSettings = fakeSettings,
             )
     }
 }

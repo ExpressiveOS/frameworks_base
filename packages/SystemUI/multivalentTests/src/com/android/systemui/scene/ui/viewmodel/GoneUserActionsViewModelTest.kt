@@ -44,8 +44,11 @@ import com.android.systemui.scene.shared.model.TransitionKeys.ToSplitShade
 import com.android.systemui.shade.domain.interactor.enableDualShade
 import com.android.systemui.shade.domain.interactor.enableSingleShade
 import com.android.systemui.shade.domain.interactor.enableSplitShade
+import android.os.UserHandle
+import android.provider.Settings
 import com.android.systemui.shade.domain.interactor.shadeModeInteractor
 import com.android.systemui.testKosmos
+import com.android.systemui.util.settings.fakeSettings
 import com.google.common.truth.Expect
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
@@ -66,6 +69,7 @@ class GoneUserActionsViewModelTest : SysuiTestCase() {
             GoneUserActionsViewModel(
                 shadeModeInteractor = shadeModeInteractor,
                 resources = mainResources,
+                systemSettings = fakeSettings,
             )
         }
 
@@ -211,4 +215,64 @@ class GoneUserActionsViewModelTest : SysuiTestCase() {
     private fun swipeDownFromTopWithTwoFingers(): UserAction {
         return Swipe.Down(pointerCount = 2, fromSource = Edge.Top)
     }
+
+    @Test
+    fun quickPulldown_right_singleShade_opensQuickSettingsFromEndHalf() =
+        kosmos.runTest {
+            fakeSettings.putIntForUser(
+                Settings.System.STATUS_BAR_QUICK_QS_PULLDOWN,
+                1,
+                UserHandle.USER_CURRENT,
+            )
+            underTest.activateIn(testScope)
+            val userActions by collectLastValue(underTest.actions)
+            enableSingleShade()
+
+            expect
+                .that(userActions?.get(Swipe.Down(fromSource = SceneContainerArea.TopEdgeEndHalf)))
+                .isEqualTo(UserActionResult(Scenes.QuickSettings))
+            expect
+                .that(
+                    userActions?.get(Swipe.Down(fromSource = SceneContainerArea.TopEdgeStartHalf))
+                )
+                .isEqualTo(UserActionResult(Scenes.Shade))
+        }
+
+    @Test
+    fun quickPulldown_left_singleShade_opensQuickSettingsFromStartHalf() =
+        kosmos.runTest {
+            fakeSettings.putIntForUser(
+                Settings.System.STATUS_BAR_QUICK_QS_PULLDOWN,
+                2,
+                UserHandle.USER_CURRENT,
+            )
+            underTest.activateIn(testScope)
+            val userActions by collectLastValue(underTest.actions)
+            enableSingleShade()
+
+            expect
+                .that(
+                    userActions?.get(Swipe.Down(fromSource = SceneContainerArea.TopEdgeStartHalf))
+                )
+                .isEqualTo(UserActionResult(Scenes.QuickSettings))
+            expect
+                .that(userActions?.get(Swipe.Down(fromSource = SceneContainerArea.TopEdgeEndHalf)))
+                .isEqualTo(UserActionResult(Scenes.Shade))
+        }
+
+    @Test
+    fun quickPulldown_always_singleShade_opensQuickSettingsFromTopEdge() =
+        kosmos.runTest {
+            fakeSettings.putIntForUser(
+                Settings.System.STATUS_BAR_QUICK_QS_PULLDOWN,
+                3,
+                UserHandle.USER_CURRENT,
+            )
+            underTest.activateIn(testScope)
+            val userActions by collectLastValue(underTest.actions)
+            enableSingleShade()
+
+            assertThat(userActions?.get(Swipe.Down(fromSource = Edge.Top)))
+                .isEqualTo(UserActionResult(Scenes.QuickSettings))
+        }
 }

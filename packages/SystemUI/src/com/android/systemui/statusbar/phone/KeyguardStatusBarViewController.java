@@ -568,10 +568,12 @@ public class KeyguardStatusBarViewController extends ViewController<KeyguardStat
                     carrierLabel.getText().toString());
         }
         if (NewStatusBarIcons.isEnabled() && !SystemStatusIconsInCompose.isEnabled()) {
-            if (!SceneContainerFlag.isEnabled()) {
+            if (mBatteryComposeView == null) {
                 mBatteryComposeView = createAndBindComposeBattery();
             }
-            mSystemIconsContainer.addView(mBatteryComposeView, -1);
+            if (mBatteryComposeView.getParent() == null) {
+                mSystemIconsContainer.addView(mBatteryComposeView, -1);
+            }
             // Set the margins for the system icons appropriately
             AlphaOptimizedLinearLayout systemIcons =
                     mSystemIconsContainer.findViewById(R.id.statusIcons);
@@ -835,9 +837,13 @@ public class KeyguardStatusBarViewController extends ViewController<KeyguardStat
                 Settings.Secure.getString(mContext.getContentResolver(),
                         StatusBarIconController.ICON_HIDE_LIST));
         mMainExecutor.execute(() -> {
+            if (mBatteryComposeView == null) {
+                return;
+            }
             if (hideList.contains("battery")) {
                 mSystemIconsContainer.removeView(mBatteryComposeView);
-            } else if (mSystemIconsContainer.indexOfChild(mBatteryComposeView) == -1) {
+            } else if (mSystemIconsContainer.indexOfChild(mBatteryComposeView) == -1
+                    && mBatteryComposeView.getParent() == null) {
                 mSystemIconsContainer.addView(mBatteryComposeView, -1);
             }
         });

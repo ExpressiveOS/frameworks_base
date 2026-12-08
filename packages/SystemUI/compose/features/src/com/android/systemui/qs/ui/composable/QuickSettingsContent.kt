@@ -74,6 +74,9 @@ fun ContentScope.QuickSettingsContent(
     enableRevealEffect: Boolean = TileRevealFlag.isEnabledInSingleShade,
 ) {
     val contentScope = this
+    val brightnessSettings = rememberQsBrightnessSettings()
+    val showBrightnessSlider =
+        viewModel.isBrightnessSliderVisible && brightnessSettings.showSlider != 0
     // Create the QsShadeComponentsViewModel only if layout mode is enabled
     val shadeComponentsViewModel: QsShadeComponentsViewModel? =
         if (QsLayoutMode.isEnabled) {
@@ -87,7 +90,7 @@ fun ContentScope.QuickSettingsContent(
     QuickSettingsPanelLayout(
         brightness =
             @Composable {
-                if (viewModel.isBrightnessSliderVisible) {
+                if (showBrightnessSlider) {
                     var isBrightnessSliderInteractable by remember { mutableStateOf(false) }
                     LaunchedEffect(Unit) {
                         snapshotFlow { Elements.QuickSettingsContent.currentAlpha() }
@@ -200,6 +203,8 @@ fun ContentScope.QuickSettingsContent(
         ordering = shadeComponentsViewModel?.qsShadeComponents,
         mediaInRow = mediaInRow,
         showMedia = viewModel.showMedia,
+        showBrightness = showBrightnessSlider,
+        sliderAtTop = brightnessSettings.sliderAtTop,
         modifier =
             modifier
                 .element(Elements.QuickSettingsContent)
@@ -216,6 +221,8 @@ private fun QuickSettingsPanelLayout(
     ordering: QsShadeComponentOrdering?,
     mediaInRow: Boolean,
     showMedia: Boolean,
+    showBrightness: Boolean = true,
+    sliderAtTop: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     if (mediaInRow) {
@@ -224,13 +231,18 @@ private fun QuickSettingsPanelLayout(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = modifier,
         ) {
-            brightness()
+            if (showBrightness && sliderAtTop) {
+                brightness()
+            }
             Row(
                 horizontalArrangement = spacedBy(QuickSettingsShade.Dimensions.HorizontalPadding),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) { tiles() }
                 Column(modifier = Modifier.weight(1f)) { media() }
+            }
+            if (showBrightness && !sliderAtTop) {
+                brightness()
             }
         }
     } else {
@@ -243,6 +255,8 @@ private fun QuickSettingsPanelLayout(
                 sliders = brightness,
                 tiles = tiles,
                 modifier = modifier,
+                showBrightness = showBrightness,
+                sliderAtTop = sliderAtTop,
             )
         } else {
             Column(
@@ -250,8 +264,13 @@ private fun QuickSettingsPanelLayout(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = modifier,
             ) {
-                brightness()
+                if (showBrightness && sliderAtTop) {
+                    brightness()
+                }
                 tiles()
+                if (showBrightness && !sliderAtTop) {
+                    brightness()
+                }
                 if (showMedia) {
                     media()
                 }
@@ -270,8 +289,31 @@ fun OrderedQuickSettingsLayoutContent(
     modifier: Modifier = Modifier,
     footerBar: (@Composable ColumnScope.() -> Unit)? = null,
     bottomContentPadding: Dp? = null,
+    showBrightness: Boolean = true,
+    sliderAtTop: Boolean = true,
 ) {
-    val elements = ordering.elements
+    val elements =
+        remember(ordering.elements, showBrightness, sliderAtTop) {
+            val filtered =
+                if (showBrightness) {
+                    ordering.elements
+                } else {
+                    ordering.elements.filter { it != QsShadeComponent.BRIGHTNESS }
+                }
+            if (
+                showBrightness &&
+                    !sliderAtTop &&
+                    filtered.contains(QsShadeComponent.BRIGHTNESS) &&
+                    filtered.contains(QsShadeComponent.TILES_GRID)
+            ) {
+                val withoutBrightness = filtered.filter { it != QsShadeComponent.BRIGHTNESS }.toMutableList()
+                val tilesIdx = withoutBrightness.indexOf(QsShadeComponent.TILES_GRID)
+                withoutBrightness.add(tilesIdx + 1, QsShadeComponent.BRIGHTNESS)
+                withoutBrightness
+            } else {
+                filtered
+            }
+        }
 
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier.fillMaxWidth()) {
         val lastVisibleIndex = elements.indexOfLast { it.isVisible(showMedia) }

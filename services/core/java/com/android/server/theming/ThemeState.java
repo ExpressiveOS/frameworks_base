@@ -41,20 +41,36 @@ public record ThemeState(
         int style,
         Set<Integer> childProfiles,
         long timeStamp,
-        boolean blackTheme
+        boolean blackTheme,
+        CustomMonetConfig customMonet
 ) {
+    public ThemeState {
+        seeds = seeds == null ? ThemeSeeds.of() : seeds;
+        childProfiles = Collections.unmodifiableSet(new HashSet<>(childProfiles));
+        customMonet = customMonet == null ? CustomMonetConfig.DEFAULT : customMonet;
+    }
+
     ThemeState(int userId, boolean isSetup, ThemeSeeds seeds, float contrast,
             @ThemeStyle.Type Integer style, Set<Integer> childProfiles, long timeStamp) {
-        this(userId, isSetup, seeds, contrast, style, childProfiles, timeStamp, false);
+        this(userId, isSetup, seeds, contrast, style, childProfiles, timeStamp, false,
+                CustomMonetConfig.DEFAULT);
     }
 
     ThemeState(int userId, boolean isSetup, ThemeSeeds seeds, float contrast,
             @ThemeStyle.Type Integer style, Set<Integer> childProfiles, long timeStamp,
             boolean blackTheme) {
+        this(userId, isSetup, seeds, contrast, style, childProfiles, timeStamp, blackTheme,
+                CustomMonetConfig.DEFAULT);
+    }
+
+    ThemeState(int userId, boolean isSetup, ThemeSeeds seeds, float contrast,
+            @ThemeStyle.Type Integer style, Set<Integer> childProfiles, long timeStamp,
+            boolean blackTheme, CustomMonetConfig customMonet) {
         this(userId, isSetup, seeds == null ? ThemeSeeds.of() : seeds,
                 contrast, style == null ? 0 : style.intValue(),
                 Collections.unmodifiableSet(new HashSet<>(childProfiles)),
-                timeStamp, blackTheme);
+                timeStamp, blackTheme,
+                customMonet == null ? CustomMonetConfig.DEFAULT : customMonet);
     }
 
     ThemeState withSeedColors(ThemeSeeds newSeedColors) {
@@ -70,7 +86,8 @@ public record ThemeState(
                 style,
                 childProfiles,
                 timeStamp,
-                blackTheme
+                blackTheme,
+                customMonet
         );
     }
 
@@ -87,7 +104,8 @@ public record ThemeState(
                 newStyle,
                 childProfiles,
                 timeStamp,
-                blackTheme
+                blackTheme,
+                customMonet
         );
     }
 
@@ -104,7 +122,8 @@ public record ThemeState(
                 style,
                 childProfiles,
                 timeStamp,
-                blackTheme
+                blackTheme,
+                customMonet
         );
     }
 
@@ -121,7 +140,28 @@ public record ThemeState(
                 style,
                 childProfiles,
                 timeStamp,
-                newBlackTheme
+                newBlackTheme,
+                customMonet
+        );
+    }
+
+    ThemeState withCustomMonet(CustomMonetConfig newCustomMonet) {
+        CustomMonetConfig resolved =
+                newCustomMonet == null ? CustomMonetConfig.DEFAULT : newCustomMonet;
+        if (Objects.equals(customMonet, resolved)) {
+            return this;
+        }
+
+        return new ThemeState(
+                userId,
+                isSetup,
+                seeds,
+                contrast,
+                style,
+                childProfiles,
+                timeStamp,
+                blackTheme,
+                resolved
         );
     }
 
@@ -141,7 +181,8 @@ public record ThemeState(
                 style,
                 newChildProfiles,
                 timeStamp,
-                blackTheme
+                blackTheme,
+                customMonet
         );
     }
 
@@ -158,7 +199,8 @@ public record ThemeState(
                 style,
                 childProfiles,
                 timeStamp,
-                blackTheme
+                blackTheme,
+                customMonet
         );
     }
 
@@ -178,7 +220,8 @@ public record ThemeState(
                 style,
                 Collections.unmodifiableSet(newChildProfiles),
                 timeStamp,
-                blackTheme
+                blackTheme,
+                customMonet
         );
     }
 
@@ -192,7 +235,8 @@ public record ThemeState(
                 style,
                 childProfiles,
                 System.currentTimeMillis(),
-                blackTheme
+                blackTheme,
+                customMonet
         );
     }
 
@@ -202,7 +246,8 @@ public record ThemeState(
                 + seeds + "," + "\"contrast\":" + contrast + "," + "\"style\":\""
                 + ThemeStyle.toString(style) + "\"," + "\"childProfiles\":"
                 + childProfiles + "," + "\"timeStamp\":" + timeStamp + ","
-                + "\"blackTheme\":" + blackTheme + "}";
+                + "\"blackTheme\":" + blackTheme + ","
+                + "\"customMonet\":" + customMonet + "}";
     }
 
     void dump(PrintWriter pw, String prefix) {
@@ -210,6 +255,7 @@ public record ThemeState(
         pw.println(prefix + "contrast: " + contrast);
         pw.println(prefix + "style: " + ThemeStyle.toString(style));
         pw.println(prefix + "blackTheme: " + blackTheme);
+        pw.println(prefix + "customMonet: " + customMonet);
         pw.println(prefix + "childProfiles: " + childProfiles);
         pw.println(prefix + "timeStamp: " + timeStamp);
     }

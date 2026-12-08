@@ -16,9 +16,11 @@
 
 package com.android.systemui.screenshot
 
+import android.content.applicationContext
 import com.android.systemui.kosmos.Kosmos
 import com.android.systemui.kosmos.applicationCoroutineScope
 import com.android.systemui.screencapture.record.domain.interactor.screenCaptureRecordFeaturesInteractor
+import com.android.systemui.util.mockito.mock
 import java.util.UUID
 
 val Kosmos.screenshotActionsProviderFactory by Kosmos.Fixture {
@@ -30,6 +32,9 @@ val Kosmos.screenshotActionsProviderFactory by Kosmos.Fixture {
             actionsCallback: ScreenshotActionsController.ActionsCallback,
         ): ScreenshotActionsProvider {
             return DefaultScreenshotActionsProvider(
+                context = applicationContext,
+                actionIntentCreator = mock(),
+                screenshotLogger = mock(),
                 actionsFactory = defaultScreenshotActionsFactory,
                 screenCaptureRecordFeaturesInteractor = screenCaptureRecordFeaturesInteractor,
                 applicationScope = applicationCoroutineScope,

@@ -40,5 +40,6 @@ val Kosmos.volumeNavigator by
             uiEventLoggerFake,
             volumePanelGlobalStateInteractor,
             expandedAudioTileDetailsFeatureInteractor,
+            mock(),
         )
     }

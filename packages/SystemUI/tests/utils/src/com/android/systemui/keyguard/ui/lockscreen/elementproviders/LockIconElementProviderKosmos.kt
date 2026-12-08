@@ -29,6 +29,7 @@ import com.android.systemui.keyguard.ui.viewmodel.deviceEntryIconViewModel
 import com.android.systemui.kosmos.Kosmos
 import com.android.systemui.kosmos.applicationCoroutineScope
 import com.android.systemui.log.logcatLogBuffer
+import com.android.systemui.util.mockito.mock
 import com.android.systemui.window.domain.interactor.windowRootViewBlurInteractor
 import kotlinx.coroutines.Dispatchers
 
@@ -49,5 +50,6 @@ val Kosmos.lockIconElementProvider by
             msdlPlayer = { msdlPlayer },
             logBuffer = logcatLogBuffer("LockscreenBuffer"),
             deviceEntryIconLogger = deviceEntryIconLogger,
+            tunerService = mock(),
         )
     }

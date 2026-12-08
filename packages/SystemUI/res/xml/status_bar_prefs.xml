@@ -154,12 +154,6 @@
         android:title="@string/clock" />
 
     <com.android.systemui.tuner.TunerSwitch
-        android:icon="@drawable/ic_statusbar_priority"
-        android:key="low_priority"
-        android:title="@string/tuner_low_priority"
-        sysui:defValue="false" />
-
-    <com.android.systemui.tuner.TunerSwitch
         android:icon="@drawable/ic_statusbar_fourg"
         android:key="system:show_fourg_icon"
         android:title="@string/show_fourg_icon_title"

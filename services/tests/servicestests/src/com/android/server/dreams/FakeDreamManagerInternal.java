@@ -43,6 +43,12 @@ public class FakeDreamManagerInternal extends DreamManagerInternal {
     }
 
     @Override
+    public void stopDreamWithoutWaking(
+            boolean immediate, @DreamManager.DreamStopReason int reason) {
+        mIsDreaming = false;
+    }
+
+    @Override
     public boolean isDreaming() {
         return mIsDreaming;
     }

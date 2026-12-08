@@ -109,6 +109,7 @@ class FooterActionsTestUtils(
         selectedUserInteractor: SelectedUserInteractor = mock {
             on { isCurrentUserHeadlessSystemUser } doReturn MutableStateFlow(false)
         },
+        keyguardStateController: KeyguardStateController = mock(),
     ): FooterActionsViewModel {
         return createFooterActionsViewModel(
             context,
@@ -119,6 +120,7 @@ class FooterActionsTestUtils(
             mockActivityStarter,
             showPowerButton,
             selectedUserInteractor,
+            keyguardStateController,
         )
     }
 

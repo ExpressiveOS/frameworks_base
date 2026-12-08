@@ -69,4 +69,15 @@ public class ThemeModule {
         }
         return themeOverlayControllerProvider.get();
     }
+
+    @Provides
+    @IntoMap
+    @ClassKey(ExpressiveThemeStartable.class)
+    public CoreStartable provideExpressiveThemeStartable(
+            Provider<ExpressiveThemeStartable> provider) {
+        if (!enableThemeService()) {
+            return new NoOpCoreStartable();
+        }
+        return provider.get();
+    }
 }

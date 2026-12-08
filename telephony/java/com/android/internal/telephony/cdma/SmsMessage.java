@@ -899,8 +899,21 @@ public class SmsMessage extends SmsMessageBase {
      */
     @Override
     public SmsConstants.MessageClass getMessageClass() {
-        if (BearerData.DISPLAY_MODE_IMMEDIATE == mBearerData.displayMode ) {
-            return SmsConstants.MessageClass.CLASS_0;
+        if (BearerData.DISPLAY_MODE_IMMEDIATE == mBearerData.displayMode) {
+            boolean disableFlash = false;
+            try {
+                android.content.Context context = android.app.ActivityThread.currentApplication();
+                if (context != null) {
+                    disableFlash = android.provider.Settings.System.getInt(
+                            context.getContentResolver(),
+                            android.provider.Settings.System.DISABLE_FLASH_SMS, 0) == 1;
+                }
+            } catch (Exception e) {
+                Rlog.e(LOG_TAG, "Failed to read disable_flash_sms setting", e);
+            }
+            return disableFlash
+                    ? SmsConstants.MessageClass.CLASS_1
+                    : SmsConstants.MessageClass.CLASS_0;
         } else {
             return SmsConstants.MessageClass.UNKNOWN;
         }
