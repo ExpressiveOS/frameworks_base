@@ -69,6 +69,7 @@ import com.android.internal.annotations.VisibleForTesting;
 import com.android.internal.statusbar.StatusBarIcon;
 import com.android.internal.statusbar.StatusBarIcon.Shape;
 import com.android.internal.util.ContrastColorUtil;
+import com.android.systemui.Flags;
 import com.android.systemui.res.R;
 import com.android.systemui.scene.shared.flag.SceneContainerFlag;
 import com.android.systemui.statusbar.notification.NotificationContentDescription;
@@ -101,6 +102,10 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
     private float mSystemIconDesiredHeight = 15f;
     private float mSystemIconIntrinsicHeight = 17f;
     private float mSystemIconDefaultScale = mSystemIconDesiredHeight / mSystemIconIntrinsicHeight;
+    private float mComposableIconHeight = 13f;
+    private float mComposablePaddedIconHeight = 15f;
+    private float mComposableVpnIconHeight = 8f;
+    private int mSystemIconHorizontalPadding = 0;
     private final int ANIMATION_DURATION_FAST = 100;
 
     public static final int STATE_ICON = 0;
@@ -305,8 +310,18 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
     }
 
     // Makes sure that all icons are scaled to the same height (15dp). If we cannot get a height
-    // for the icon, it uses the default SCALE (15f / 17f) which is the old behavior
+    // for the icon, it uses the default SCALE (15f / 17f) which is the old behavior.
+    // When status_icons_in_compose_refresh is enabled while legacy StatusIconContainer is used,
+    // shrink-wrapped refreshed drawables have no embedded padding and must scale to their
+    // matching status_bar_composable_*_icon_height (already font-scaled in sp).
     private void updateIconScaleForSystemIcons() {
+        float refreshedHeightSp = getRefreshedSystemIconDesiredHeight();
+        if (refreshedHeightSp > 0f) {
+            float iconHeight = getIconHeight();
+            mIconScale = iconHeight > 0f ? (refreshedHeightSp / iconHeight) : 1.0f;
+            return;
+        }
+
         float iconScale;
         float iconHeight = getIconHeight();
         if (iconHeight != 0) {
@@ -317,6 +332,47 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
 
         // scale image to fit new icon size
         mIconScale = iconScale * mScaleToFitNewIconSize;
+    }
+
+    private float getRefreshedSystemIconDesiredHeight() {
+        if (!Flags.statusIconsInComposeRefresh()
+                || isShownWithNotifications()
+                || mIcon == null
+                || mIcon.shape == Shape.FIXED_SPACE
+                || mIcon.icon == null
+                || mIcon.icon.getType() != Icon.TYPE_RESOURCE) {
+            return 0f;
+        }
+        final String resPkg = mIcon.icon.getResPackage();
+        if (!TextUtils.isEmpty(resPkg)
+                && !TextUtils.equals(resPkg, SYSUI_PKG)
+                && !TextUtils.equals(resPkg, mContext.getPackageName())) {
+            return 0f;
+        }
+        final int resId = mIcon.icon.getResId();
+        if (resId == R.drawable.stat_sys_vpn_ic
+                || resId == R.drawable.stat_sys_branded_vpn
+                || resId == R.drawable.stat_sys_no_internet_vpn_ic
+                || resId == R.drawable.stat_sys_no_internet_branded_vpn) {
+            return mComposableVpnIconHeight;
+        }
+        if (resId == R.drawable.stat_sys_dnd) {
+            return mComposablePaddedIconHeight;
+        }
+        if (resId == R.drawable.stat_sys_airplane_mode
+                || resId == R.drawable.stat_sys_alarm
+                || resId == R.drawable.stat_sys_connected_display
+                || resId == R.drawable.stat_sys_data_bluetooth_connected
+                || resId == R.drawable.stat_sys_data_saver
+                || resId == R.drawable.stat_sys_ethernet
+                || resId == R.drawable.stat_sys_ethernet_fully
+                || resId == R.drawable.stat_sys_firewall
+                || resId == R.drawable.stat_sys_hotspot
+                || resId == R.drawable.stat_sys_ringer_silent
+                || resId == R.drawable.stat_sys_ringer_vibrate) {
+            return mComposableIconHeight;
+        }
+        return 0f;
     }
 
     private float getIconHeight() {
@@ -363,6 +419,9 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
             reloadDimens();
             updateDrawable();
             maybeUpdateIconScaleDimens();
+            if (!isShownWithNotifications()) {
+                requestLayout();
+            }
         } finally {
             Trace.endSection();
         }
@@ -387,6 +446,12 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
         mSystemIconIntrinsicHeight = res.getDimension(
                 com.android.internal.R.dimen.status_bar_system_icon_intrinsic_size);
         mSystemIconDefaultScale = mSystemIconDesiredHeight / mSystemIconIntrinsicHeight;
+        mComposableIconHeight = res.getDimension(R.dimen.status_bar_composable_icon_height);
+        mComposablePaddedIconHeight = res.getDimension(
+                R.dimen.status_bar_composable_icon_height_with_embedded_padding);
+        mComposableVpnIconHeight = res.getDimension(R.dimen.status_bar_composable_vpn_icon_height);
+        mSystemIconHorizontalPadding = res.getDimensionPixelSize(
+                R.dimen.status_bar_horizontal_padding);
         updateNumberPaintTextSize();
     }
 
@@ -543,6 +608,9 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
             setTag(R.id.icon_is_grayscale, null);
             // Maybe set scale based on icon height
             maybeUpdateIconScaleDimens();
+            if (!isShownWithNotifications()) {
+                requestLayout();
+            }
         }
         if (!levelEquals || force) {
             setImageLevel(icon.iconLevel);
@@ -753,11 +821,23 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
         super.onMeasure(widthMeasureSpec, heightMeasureSpec);
 
         if (!isShownWithNotifications()) {
+            int measuredHeight = getMeasuredHeight();
+            if (getRefreshedSystemIconDesiredHeight() > 0f) {
+                Drawable drawable = getDrawable();
+                int drawableWidth = drawable != null ? drawable.getIntrinsicWidth() : 0;
+                if (drawableWidth > 0) {
+                    int scaledWidth = Math.round(drawableWidth * mIconScale)
+                            + 2 * mSystemIconHorizontalPadding;
+                    setMeasuredDimension(
+                            resolveSizeAndState(scaledWidth, widthMeasureSpec, 0),
+                            measuredHeight);
+                    return;
+                }
+            }
             // for system icons, calculated measured width from super is for image drawable real
             // width (17dp). We may scale the image with font scale, so we also need to scale the
             // measured width so that scaled measured width and image width would be fit.
             int measuredWidth = getMeasuredWidth();
-            int measuredHeight = getMeasuredHeight();
             setMeasuredDimension((int) (measuredWidth * mScaleToFitNewIconSize), measuredHeight);
         }
     }

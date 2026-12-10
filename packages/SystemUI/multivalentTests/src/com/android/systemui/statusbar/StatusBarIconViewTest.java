@@ -40,14 +40,20 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Matrix;
+import android.graphics.RectF;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.Icon;
 import android.graphics.drawable.ShapeDrawable;
 import android.os.Bundle;
 import android.os.UserHandle;
+import android.platform.test.annotations.EnableFlags;
 import android.service.notification.StatusBarNotification;
+import android.view.View.MeasureSpec;
 import android.view.ViewGroup;
 import android.widget.ImageView;
 
@@ -438,6 +444,140 @@ public class StatusBarIconViewTest extends SysuiTestCase {
         mIconView.set(icon);
 
         assertThat(mIconView.getScaleType()).isEqualTo(ImageView.ScaleType.FIT_START);
+    }
+
+    @Test
+    @EnableFlags(com.android.systemui.Flags.FLAG_STATUS_ICONS_IN_COMPOSE_REFRESH)
+    public void refreshedSystemIcon_hotspot_scalesToComposableHeightAndAddsHorizontalPadding() {
+        StatusBarIconView hotspotView = new StatusBarIconView(mContext, "hotspot", null);
+        StatusBarIcon icon = new StatusBarIcon(
+                UserHandle.ALL,
+                mContext.getPackageName(),
+                Icon.createWithResource(mContext, R.drawable.stat_sys_hotspot),
+                0,
+                0,
+                "",
+                StatusBarIcon.Type.SystemIcon);
+
+        assertTrue(hotspotView.set(icon));
+
+        Drawable drawable = hotspotView.getDrawable();
+        assertThat(drawable).isNotNull();
+        Resources res = mContext.getResources();
+        float expectedHeight = res.getDimension(R.dimen.status_bar_composable_icon_height);
+        int horizPadding = res.getDimensionPixelSize(R.dimen.status_bar_horizontal_padding);
+        float expectedScale = expectedHeight / drawable.getIntrinsicHeight();
+        assertEquals(expectedScale, hotspotView.getIconScale(), 0.01f);
+
+        int containerHeight = res.getDimensionPixelSize(R.dimen.status_bar_icon_size_sp);
+        hotspotView.measure(
+                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+                MeasureSpec.makeMeasureSpec(containerHeight, MeasureSpec.EXACTLY));
+        int expectedMeasuredWidth =
+                Math.round(drawable.getIntrinsicWidth() * expectedScale) + 2 * horizPadding;
+        assertEquals(expectedMeasuredWidth, hotspotView.getMeasuredWidth());
+
+        hotspotView.layout(0, 0, hotspotView.getMeasuredWidth(), hotspotView.getMeasuredHeight());
+        Bitmap bitmap = Bitmap.createBitmap(
+                hotspotView.getMeasuredWidth(),
+                hotspotView.getMeasuredHeight(),
+                Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        hotspotView.draw(canvas);
+
+        Matrix totalMatrix = new Matrix(hotspotView.getImageMatrix());
+        totalMatrix.postScale(
+                hotspotView.getIconScale(),
+                hotspotView.getIconScale(),
+                hotspotView.getWidth() / 2,
+                hotspotView.getHeight() / 2);
+        RectF mappedBounds = new RectF(
+                0f, 0f, drawable.getIntrinsicWidth(), drawable.getIntrinsicHeight());
+        totalMatrix.mapRect(mappedBounds);
+        assertEquals(expectedHeight, mappedBounds.height(), 1.0f);
+        assertEquals((float) horizPadding, mappedBounds.left, 1.5f);
+        assertEquals(
+                (float) horizPadding,
+                hotspotView.getMeasuredWidth() - mappedBounds.right,
+                1.5f);
+    }
+
+    @Test
+    @EnableFlags(com.android.systemui.Flags.FLAG_STATUS_ICONS_IN_COMPOSE_REFRESH)
+    public void refreshedSystemIcon_vpnDndAndAlarm_useComposableHeightTiers() {
+        Resources res = mContext.getResources();
+        int horizPadding = res.getDimensionPixelSize(R.dimen.status_bar_horizontal_padding);
+        int containerHeight = res.getDimensionPixelSize(R.dimen.status_bar_icon_size_sp);
+
+        // VPN uses 8sp tier (status_bar_composable_vpn_icon_height)
+        StatusBarIconView vpnView = new StatusBarIconView(mContext, "vpn", null);
+        assertTrue(vpnView.set(new StatusBarIcon(
+                UserHandle.ALL,
+                mContext.getPackageName(),
+                Icon.createWithResource(mContext, R.drawable.stat_sys_vpn_ic),
+                0,
+                0,
+                "",
+                StatusBarIcon.Type.SystemIcon)));
+        float vpnExpectedScale = res.getDimension(R.dimen.status_bar_composable_vpn_icon_height)
+                / vpnView.getDrawable().getIntrinsicHeight();
+        assertEquals(vpnExpectedScale, vpnView.getIconScale(), 0.01f);
+
+        // DND uses 15sp tier (status_bar_composable_icon_height_with_embedded_padding)
+        StatusBarIconView dndView = new StatusBarIconView(mContext, "zen", null);
+        assertTrue(dndView.set(new StatusBarIcon(
+                UserHandle.ALL,
+                mContext.getPackageName(),
+                Icon.createWithResource(mContext, R.drawable.stat_sys_dnd),
+                0,
+                0,
+                "",
+                StatusBarIcon.Type.SystemIcon)));
+        float dndExpectedScale = res.getDimension(
+                R.dimen.status_bar_composable_icon_height_with_embedded_padding)
+                / dndView.getDrawable().getIntrinsicHeight();
+        assertEquals(dndExpectedScale, dndView.getIconScale(), 0.01f);
+
+        // Alarm (25.5dp x 24dp vector) shrinks measured width proportionally instead of reserving 25.5dp
+        StatusBarIconView alarmView = new StatusBarIconView(mContext, "alarm_clock", null);
+        assertTrue(alarmView.set(new StatusBarIcon(
+                UserHandle.ALL,
+                mContext.getPackageName(),
+                Icon.createWithResource(mContext, R.drawable.stat_sys_alarm),
+                0,
+                0,
+                "",
+                StatusBarIcon.Type.SystemIcon)));
+        alarmView.measure(
+                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+                MeasureSpec.makeMeasureSpec(containerHeight, MeasureSpec.EXACTLY));
+        int expectedAlarmWidth = Math.round(
+                alarmView.getDrawable().getIntrinsicWidth() * alarmView.getIconScale())
+                + 2 * horizPadding;
+        assertEquals(expectedAlarmWidth, alarmView.getMeasuredWidth());
+    }
+
+    @Test
+    @EnableFlags(com.android.systemui.Flags.FLAG_STATUS_ICONS_IN_COMPOSE_REFRESH)
+    public void nonRefreshedSystemIcon_nfc_preservesLegacySystemIconScaling() {
+        StatusBarIconView nfcView = new StatusBarIconView(mContext, "nfc", null);
+        assertTrue(nfcView.set(new StatusBarIcon(
+                UserHandle.ALL,
+                mContext.getPackageName(),
+                Icon.createWithResource(mContext, R.drawable.stat_sys_nfc),
+                0,
+                0,
+                "",
+                StatusBarIcon.Type.SystemIcon)));
+
+        int nfcHeight = nfcView.getDrawable().getIntrinsicHeight();
+        int nfcWidth = nfcView.getDrawable().getIntrinsicWidth();
+        StatusBarIconView baselineLegacyView = new StatusBarIconView(mContext, "legacy", null);
+        Bitmap bmp = Bitmap.createBitmap(nfcWidth, nfcHeight, Bitmap.Config.ARGB_8888);
+        baselineLegacyView.setImageDrawable(new BitmapDrawable(mContext.getResources(), bmp));
+        baselineLegacyView.maybeUpdateIconScaleDimens();
+
+        assertEquals(baselineLegacyView.getIconScale(), nfcView.getIconScale(), 0.01f);
     }
 
     private static StatusBarNotification getMockSbn() {
