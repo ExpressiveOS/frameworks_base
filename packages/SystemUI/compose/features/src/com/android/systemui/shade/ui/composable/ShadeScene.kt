@@ -501,7 +501,17 @@ private fun ContentScope.SingleShade(
                                             Color.Transparent,
                                             ContainerColors.defaultContainerColor,
                                         ),
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier =
+                                        Modifier.element(QuickSettings.Elements.QqsBrightnessSlider)
+                                            .fillMaxWidth()
+                                            .drawPunchHole {
+                                                notificationsPlaceholderViewModel
+                                                    .singleShadeRoundedRect(
+                                                        with(density) {
+                                                            animatedScrimCornerRadius.toPx()
+                                                        }
+                                                    )
+                                            },
                                 )
                             }
                         } else {
