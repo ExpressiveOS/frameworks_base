@@ -218,8 +218,18 @@ object SceneWindowRootViewBinder {
                     }
 
                     // Keep non-interactive visual overlays (Pulse, EdgeLight, ChargingAnimation)
-                    // above SceneContainer and SharedNotificationContainer.
-                    view.findViewById<View>(R.id.custom_overlay_container)?.bringToFront()
+                    // above SceneContainer and SharedNotificationContainer, outside legacy_window_root
+                    // which is hidden when SceneContainer is active.
+                    view.findViewById<View>(R.id.custom_overlay_container)?.let { customOverlay ->
+                        (customOverlay.parent as? ViewGroup)?.removeView(customOverlay)
+                        view.addView(
+                            customOverlay,
+                            FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            ),
+                        )
+                    }
 
                     // If the Bouncer overlay is present in the build, add a view to host it so it
                     // renders above the notifications view. The scene container that shows all

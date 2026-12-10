@@ -967,9 +967,22 @@ public class CentralSurfacesImpl implements CoreStartable, CentralSurfaces,
 
     private ViewGroup getScrimOverlayContainer() {
         ViewGroup root = (ViewGroup) getNotificationShadeWindowView();
+        ViewGroup windowRoot =
+                SceneContainerFlag.isEnabled() && root.getParent() instanceof ViewGroup
+                        ? (ViewGroup) root.getParent()
+                        : null;
+        ViewGroup searchRoot = windowRoot != null ? windowRoot : root;
 
-        FrameLayout container = root.findViewById(R.id.custom_overlay_container);
+        FrameLayout container = searchRoot.findViewById(R.id.custom_overlay_container);
         if (container != null) {
+            if (windowRoot != null
+                    && windowRoot.findViewById(R.id.scene_container_root_composable) != null
+                    && container.getParent() != windowRoot) {
+                detachFromParent(container);
+                windowRoot.addView(container, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT));
+            }
             return container;
         }
 
@@ -981,6 +994,12 @@ public class CentralSurfacesImpl implements CoreStartable, CentralSurfaces,
         container.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
+
+        if (windowRoot != null
+                && windowRoot.findViewById(R.id.scene_container_root_composable) != null) {
+            windowRoot.addView(container);
+            return container;
+        }
 
         View scrimInFront = root.findViewById(R.id.scrim_in_front);
         int scrimIndex = scrimInFront != null ? root.indexOfChild(scrimInFront) : -1;

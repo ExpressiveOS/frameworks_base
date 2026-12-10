@@ -219,6 +219,7 @@ public class KeyguardStateControllerImpl implements KeyguardStateController {
 
     private void notifyKeyguardChanged() {
         Trace.beginSection("KeyguardStateController#notifyKeyguardChanged");
+        ScrimUtils.get().setKeyguardShowing(mShowing);
         // Copy the list to allow removal during callback.
         invokeForEachCallback(Callback::onKeyguardShowingChanged);
         Trace.endSection();
