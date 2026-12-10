@@ -18,6 +18,7 @@ package com.android.systemui.screenshot
 
 import android.app.ActivityOptions
 import android.app.ExitTransitionCoordinator
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -31,6 +32,7 @@ import android.view.RemoteAnimationAdapter
 import android.view.RemoteAnimationTarget
 import android.view.WindowManager
 import android.view.WindowManagerGlobal
+import android.widget.Toast
 import com.android.app.tracing.coroutines.launchTraced as launch
 import com.android.internal.infra.ServiceConnector
 import com.android.systemui.dagger.SysUISingleton
@@ -90,7 +92,18 @@ constructor(
 
         if (user == myUserHandle()) {
             withContext(mainDispatcher) {
-                context.startActivity(intent, transitionOptions?.toBundle())
+                try {
+                    context.startActivity(intent, transitionOptions?.toBundle())
+                } catch (e: ActivityNotFoundException) {
+                    // No app handles the action, e.g. Edit with no image editor installed.
+                    Log.w(TAG, "No activity found for screenshot action", e)
+                    Toast.makeText(
+                            context,
+                            com.android.internal.R.string.noApplications,
+                            Toast.LENGTH_SHORT,
+                        )
+                        .show()
+                }
             }
         } else {
             launchCrossProfileIntent(user, intent, transitionOptions?.toBundle())
