@@ -60,7 +60,7 @@
         android:id="@+id/aerr_copy"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="@string/aerr_copy"
+        android:text="@string/zz_eos_aerr_copy"
         android:drawableStart="@drawable/ic_link"
         style="@style/aerr_list_item" />
 
