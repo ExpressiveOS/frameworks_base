@@ -79,6 +79,7 @@ import com.android.systemui.shade.domain.interactor.ShadeModeInteractor
 import com.android.systemui.statusbar.NotificationLockscreenUserManager
 import com.android.systemui.statusbar.NotificationShadeWindowController
 import com.android.systemui.statusbar.SysuiStatusBarStateController
+import com.android.systemui.util.ScrimUtils
 import com.android.systemui.statusbar.notification.domain.interactor.HeadsUpNotificationInteractor
 import com.android.systemui.statusbar.phone.CentralSurfaces
 import com.android.systemui.statusbar.policy.domain.interactor.DeviceProvisioningInteractor
@@ -200,8 +201,27 @@ constructor(
             showDismissibleKeyguardWhenFolded()
             wakeFromDozingOnContentChange()
             hydrateLockScreenUserManager()
+            hydrateScrimUtils()
         } else {
             sceneLogger.logFrameworkEnabled(isEnabled = false)
+        }
+    }
+
+    private fun hydrateScrimUtils() {
+        applicationScope.launch {
+            shadeInteractor.anyExpansion.collect { expansion ->
+                ScrimUtils.get().setExpandedFraction(expansion)
+            }
+        }
+        applicationScope.launch {
+            snapshotFlow { shadeInteractor.qsExpansion }.collect { qsExpansion ->
+                ScrimUtils.get().setQsExpansion(qsExpansion)
+            }
+        }
+        applicationScope.launch {
+            shadeInteractor.isQsExpanded.collect { isQsExpanded ->
+                ScrimUtils.get().setQsVisible(isQsExpanded)
+            }
         }
     }
 
