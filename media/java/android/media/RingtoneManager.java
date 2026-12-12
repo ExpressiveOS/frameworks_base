@@ -1051,6 +1051,9 @@ public class RingtoneManager {
      * @see #setActualDefaultRingtoneUri(Context, int, Uri)
      */
     public static Uri getActualDefaultRingtoneUri(Context context, int type) {
+        if (Flags.supportPerPhoneAccountRingtone()) {
+            return getActualDefaultRingtoneUriBySlot(context, type, 0);
+        }
         return getActualDefaultRingtoneUriBySlot(context, type,
                 SubscriptionManager.getDefaultVoicePhoneId());
     }
@@ -1124,6 +1127,13 @@ public class RingtoneManager {
      * @see #getActualDefaultRingtoneUri(Context, int)
      */
     public static void setActualDefaultRingtoneUri(Context context, int type, Uri ringtoneUri) {
+        if (Flags.supportPerPhoneAccountRingtone()) {
+            setActualDefaultRingtoneUriBySlot(context, type, ringtoneUri, 0);
+            if ((type & TYPE_RINGTONE) != 0) {
+                setActualDefaultRingtoneUriBySlot(context, TYPE_RINGTONE, ringtoneUri, 1);
+            }
+            return;
+        }
         setActualDefaultRingtoneUriBySlot(context, type, ringtoneUri,
                 SubscriptionManager.getDefaultVoicePhoneId());
     }
@@ -1310,13 +1320,14 @@ public class RingtoneManager {
 
     @Hide
     public static Uri getCacheForType(int type) {
-        return getCacheForTypeBySlot(type, UserHandle.getCallingUserId(),
-                SubscriptionManager.getDefaultVoicePhoneId());
+        return getCacheForType(type, UserHandle.getCallingUserId());
     }
 
     @Hide
     public static Uri getCacheForType(int type, int userId) {
-        return getCacheForTypeBySlot(type, userId, SubscriptionManager.getDefaultVoicePhoneId());
+        final int slotId = Flags.supportPerPhoneAccountRingtone()
+                ? 0 : SubscriptionManager.getDefaultVoicePhoneId();
+        return getCacheForTypeBySlot(type, userId, slotId);
     }
 
     @Hide
@@ -1421,7 +1432,9 @@ public class RingtoneManager {
      * @return The {@link Uri} of the default ringtone for the given type.
      */
     public static Uri getDefaultUri(int type) {
-        return getDefaultUriBySlot(type, SubscriptionManager.getDefaultVoicePhoneId());
+        final int slotId = Flags.supportPerPhoneAccountRingtone()
+                ? 0 : SubscriptionManager.getDefaultVoicePhoneId();
+        return getDefaultUriBySlot(type, slotId);
     }
 
     /**
@@ -1464,9 +1477,16 @@ public class RingtoneManager {
         // Try cached ringtone first since the actual provider may not be
         // encryption aware, or it may be stored on CE media storage
         final int type = getDefaultType(uri);
-        final Uri cacheUri = getCacheForTypeBySlot(type, context.getUserId(),
-                                    SubscriptionManager.getDefaultVoicePhoneId());
-        final Uri actualUri = getActualDefaultRingtoneUri(context, type);
+        final Uri uriWithoutUser = ContentProvider.getUriWithoutUserId(uri);
+        final boolean isSlot1DefaultUri = uriWithoutUser != null
+                && uriWithoutUser.toString().contains(
+                        Settings.System.DEFAULT_RINGTONE2_URI.toString());
+        final Uri cacheUri = isSlot1DefaultUri
+                ? getCacheForTypeBySlot(type, context.getUserId(), 1)
+                : getCacheForType(type, context.getUserId());
+        final Uri actualUri = isSlot1DefaultUri
+                ? getActualDefaultRingtoneUriBySlot(context, type, 1)
+                : getActualDefaultRingtoneUri(context, type);
         final ContentResolver resolver = context.getContentResolver();
 
         AssetFileDescriptor afd = null;
@@ -1552,19 +1572,17 @@ public class RingtoneManager {
             // Skip if we've already defined it at least once, so we don't
             // overwrite the user changing to null
             final String setting = getDefaultRingtoneSetting(type);
-            String defaultRingtone2 = Settings.System.getString(context.getContentResolver(), Settings.System.RINGTONE2);
             if (Settings.System.getInt(context.getContentResolver(), setting, 0) != 0) {
-                if (!TextUtils.isEmpty(defaultRingtone2)) {
-                    continue;
-                }
+                continue;
             }
 
             // Try finding the scanned ringtone
             Uri ringtoneUri = computeDefaultRingtoneUri(context, type);
             if (ringtoneUri != null) {
                 RingtoneManager.setActualDefaultRingtoneUri(context, type, ringtoneUri);
-                if (TextUtils.isEmpty(defaultRingtone2)) {
-                    RingtoneManager.setActualDefaultRingtoneUriBySlot(context, TYPE_RINGTONE, ringtoneUri, 1);
+                if ((type & TYPE_RINGTONE) != 0 && !Flags.supportPerPhoneAccountRingtone()) {
+                    RingtoneManager.setActualDefaultRingtoneUriBySlot(
+                            context, TYPE_RINGTONE, ringtoneUri, 1);
                 }
                 Settings.System.putInt(context.getContentResolver(), setting, 1);
             }
