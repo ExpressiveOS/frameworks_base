@@ -9764,11 +9764,12 @@ public class NotificationManagerService extends SystemService {
                     SmallHash.hash(Objects.hashCode(tag) ^ id));
         }
 
-        if (AxSandboxService.get().isPackageHidden(pkg, userId)
+        final AxSandboxService cancelSandboxService = AxSandboxService.get();
+        if (cancelSandboxService != null && cancelSandboxService.isPackageHidden(pkg, userId)
                 && (Objects.equals(pkg, opPkg) || isCallerSystemOrPhone())) {
             try {
                 String key = pkg + "|" + (tag != null ? tag : "") + "|" + id;
-                AxSandboxService.get().onHiddenNotificationRemoved(key);
+                cancelSandboxService.onHiddenNotificationRemoved(key);
                 if (DBG) {
                     Slog.d(TAG, "Removed hidden app notification: " + key);
                 }
@@ -9902,7 +9903,8 @@ public class NotificationManagerService extends SystemService {
 
         // Only intercept hidden-app notifications AFTER caller identity, uid resolution,
         // and allowlist token verification have succeeded (CP-P0-04).
-        if (AxSandboxService.get().isPackageHidden(pkg, userId)) {
+        final AxSandboxService enqueueSandboxService = AxSandboxService.get();
+        if (enqueueSandboxService != null && enqueueSandboxService.isPackageHidden(pkg, userId)) {
             try {
                 String key = pkg + "|" + (tag != null ? tag : "") + "|" + id;
                 Icon appIcon = notification.getSmallIcon();
@@ -9916,7 +9918,7 @@ public class NotificationManagerService extends SystemService {
                 HiddenNotificationInfo info = new HiddenNotificationInfo(
                         key, pkg, appIcon, title, text, contentIntent, postTime, userId);
 
-                AxSandboxService.get().onHiddenNotificationPosted(info);
+                enqueueSandboxService.onHiddenNotificationPosted(info);
                 Slog.d(TAG, "Redirected notification from hidden app: " + pkg);
                 return true;
             } catch (Exception e) {
@@ -10005,7 +10007,7 @@ public class NotificationManagerService extends SystemService {
         fixNotificationWithChannel(notification, channel, notificationUid, pkg);
 
         final NotificationRecord r = new NotificationRecord(getContext(), n, channel);
-        if (AxSandboxService.get().hasAppLock(pkg, userId)) {
+        if (enqueueSandboxService != null && enqueueSandboxService.hasAppLock(pkg, userId)) {
             notification.extras.putBoolean(AxSandboxManager.EXTRA_NOTIFICATION_APP_LOCKED, true);
         } else {
             notification.extras.remove(AxSandboxManager.EXTRA_NOTIFICATION_APP_LOCKED);
