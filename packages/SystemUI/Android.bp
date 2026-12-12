@@ -1263,6 +1263,39 @@ android_robolectric_test {
     strict_mode: false,
 }
 
+android_robolectric_test {
+    name: "SystemUiEosRoboTests",
+    strict_deps: "error",
+    srcs: [
+        "tests/robolectric/src/com/android/systemui/eos/**/*.kt",
+        "tests/robolectric/src/com/android/systemui/eos/**/*.java",
+        ":SystemUI-robotest-utils",
+    ],
+    defaults: ["systemui-non-platform-apis-defaults"],
+    static_libs: [
+        // go/keep-sorted start
+        "RoboTestLibraries",
+        "androidx.test.core",
+        "contextualeducationlib",
+        "mockito5-prebuilt-jar",
+        // go/keep-sorted end
+    ] + systemui_tests_common_static_libs,
+    libs: [
+        "android.test.runner.impl",
+        "android.test.base.impl",
+        "android.test.mock.impl",
+        "truth",
+        "androidx.test.ext.truth",
+    ],
+    associates: [
+        "SystemUI-core",
+    ],
+
+    instrumentation_for: "SystemUIRobo-stub",
+    java_resource_dirs: ["tests/robolectric/config"],
+    strict_mode: false,
+}
+
 // in-place tests which use Robolectric in the tests directory
 // instead of multivalentTests
 android_robolectric_test {

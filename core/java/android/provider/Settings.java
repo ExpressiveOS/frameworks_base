@@ -7880,6 +7880,56 @@ public final class Settings {
         public static final String FLASHLIGHT_ON_CALL_RATE = "flashlight_on_call_rate";
 
         /**
+         * Whether ExpressiveOS Pie Controls are enabled (0 = disabled, 1 = enabled).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_PIE_ENABLED = "eos_pie_enabled";
+
+        /**
+         * Screen edges enabled for Pie Controls (0 = left, 1 = right, 2 = both).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_PIE_EDGES = "eos_pie_edges";
+
+        /**
+         * Vertical trigger zone on screen edges for Pie Controls
+         * (0 = bottom third, 1 = middle third, 2 = full edge).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_PIE_ZONE = "eos_pie_zone";
+
+        /**
+         * Visual style for Pie Controls (0 = Classic, 1 = Frosted Glass, 2 = Neon).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_PIE_STYLE = "eos_pie_style";
+
+        /**
+         * Whether to display the time and battery status header above Pie Controls (1 = on, 0 = off).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_PIE_SHOW_STATUS = "eos_pie_show_status";
+
+        /**
+         * Size scale percentage for Pie Controls (60..150, default 100).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_PIE_SCALE = "eos_pie_scale";
+
+        /**
+         * Comma-separated action keys displayed in Pie Controls.
+         */
+        @Hide
+        @Readable
+        public static final String EOS_PIE_ACTIONS = "eos_pie_actions";
+
+        /**
          * Keys we no longer back up under the current schema, but want to continue to
          * process when restoring historical backup datasets.
          *
@@ -15795,6 +15845,7 @@ public final class Settings {
         @Hide
         @Readable
         public static final String STATUS_BAR_SHOW_LYRIC = "status_bar_show_lyric";
+
 
         // Sandbox / App Lock keys, read and written only by the Sandbox and AppLocker apps,
         // SystemUI and system_server. Declared without @Readable so they stay system-only.

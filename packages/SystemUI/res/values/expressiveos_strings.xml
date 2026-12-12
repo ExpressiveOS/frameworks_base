@@ -328,4 +328,6 @@
     <string name="app_volume_panel_empty">No apps are playing audio right now</string>
     <!-- Accessibility state description of an app volume slider [CHAR LIMIT=NONE] -->
     <string name="app_volume_panel_percent"><xliff:g id="percent" example="50">%d</xliff:g> percent</string>
+    <!-- Pie controls -->
+    <string name="eos_pie_overlay_title">Pie controls</string>
 </resources>

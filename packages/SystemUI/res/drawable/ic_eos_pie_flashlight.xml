@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     SPDX-FileCopyrightText: ExpressiveOS
+     SPDX-License-Identifier: Apache-2.0
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M6,2h12v3l-2,3v14H8V8L6,5V2zm2,2v0.39l2,3V20h4V7.39l2,-3V4H8zm4,8c0.83,0 1.5,0.67 1.5,1.5S12.83,15 12,15s-1.5,-0.67 -1.5,-1.5S11.17,12 12,12z" />
+</vector>

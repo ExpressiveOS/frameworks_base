@@ -35,6 +35,7 @@ import com.android.systemui.complication.DreamClockTimeComplication
 import com.android.systemui.dagger.qualifiers.PerUser
 import com.android.systemui.display.VehicleMotionCuesService
 import com.android.systemui.dreams.AssistantAttentionMonitor
+import com.android.systemui.eos.pie.ExpressivePieController
 import com.android.systemui.dreams.DreamMonitor
 import com.android.systemui.dreams.DreamOverlayRegistrant
 import com.android.systemui.dreams.homecontrols.system.HomeControlsDreamStartable
@@ -393,4 +394,9 @@ abstract class SystemUICoreStartableModule {
     @IntoMap
     @ClassKey(OverlayServicesStartable::class)
     abstract fun bindOverlayServicesStartable(impl: OverlayServicesStartable): CoreStartable
+
+    @Binds
+    @IntoMap
+    @ClassKey(ExpressivePieController::class)
+    abstract fun bindExpressivePieController(impl: ExpressivePieController): CoreStartable
 }
