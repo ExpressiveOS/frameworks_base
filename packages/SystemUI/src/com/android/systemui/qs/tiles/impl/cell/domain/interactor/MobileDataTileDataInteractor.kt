@@ -209,12 +209,14 @@ constructor(
 
     override fun availability(user: UserHandle): Flow<Boolean> {
         val isSupported = isTileSupported()
-        val mainUser = userRepository.mainUserId
+        val rawMainUser = userRepository.mainUserId
+        val effectiveMainUser =
+            if (rawMainUser == UserHandle.USER_NULL) UserHandle.USER_SYSTEM else rawMainUser
         qsTileLogger.logInfo(
             tileSpec,
-            "availability: isSupported=$isSupported, user.identifier=${user.identifier}, mainUserId=$mainUser",
+            "availability: isSupported=$isSupported, user.identifier=${user.identifier}, mainUserId=$rawMainUser, effectiveMainUser=$effectiveMainUser",
         )
-        return flowOf(isSupported && user.identifier == mainUser)
+        return flowOf(isSupported && user.identifier == effectiveMainUser)
     }
 
     fun isTileSupported(): Boolean {

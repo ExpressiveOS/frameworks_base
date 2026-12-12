@@ -1696,6 +1696,35 @@ class InternetDetailsContentManagerTest(private val isInDialog: Boolean) : Sysui
     }
 
     @Test
+    fun wifiAndMobileToggles_delegateThumbClicksInInlineDetailsView() {
+        assertThat(wifiToggleSwitch!!.isClickable).isFalse()
+        if (!isInDialog) {
+            assertThat(mobileToggleSwitch!!.isClickable).isFalse()
+        }
+    }
+
+    @Test
+    fun fivegRow_whenSupportedAndConfigured_togglesControllerFiveg() {
+        whenever(internetDetailsContentController.isAirplaneModeEnabled).thenReturn(false)
+        whenever(internetDetailsContentController.hasActiveSubIdOnDds()).thenReturn(true)
+        whenever(internetDetailsContentController.isFivegSupported).thenReturn(true)
+        whenever(internetDetailsContentController.isFivegEnabled).thenReturn(false)
+
+        internetDetailsContentManager.updateContent(true)
+        bgExecutor.runAllReady()
+
+        internetDetailsContentManager.internetContentData.observe(
+            internetDetailsContentManager.lifecycleOwner!!
+        ) {
+            val fivegLayout = contentView.findViewById<View>(R.id.fiveg_layout)
+            assertThat(fivegLayout).isNotNull()
+            assertThat(fivegLayout.visibility).isEqualTo(View.VISIBLE)
+            fivegLayout.performClick()
+            verify(internetDetailsContentController).setFivegEnabled(true)
+        }
+    }
+
+    @Test
     @EnableFlags(Flags.FLAG_QS_WIFI_COMMERCIAL_NETWORKING)
     fun unBind_clearsWifiForgetButtonClickListener() {
         whenever(internetDetailsContentController.canHsuForgetNetwork(internetWifiEntry))

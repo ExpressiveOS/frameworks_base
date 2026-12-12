@@ -1320,30 +1320,71 @@ public class InternetDetailsContentController implements AccessPointController.A
         return false;
     }
 
+    private TelephonyManager getDefaultDataTelephonyManager() {
+        if (mTelephonyManager == null) {
+            return null;
+        }
+        final int subId = SubscriptionManager.isUsableSubscriptionId(mDefaultDataSubId)
+                ? mDefaultDataSubId
+                : getDefaultDataSubscriptionId();
+        TelephonyManager tm = mSubIdTelephonyManagerMap.get(subId);
+        if (tm == null && SubscriptionManager.isUsableSubscriptionId(subId)) {
+            tm = mTelephonyManager.createForSubscriptionId(subId);
+            if (tm != null) {
+                mSubIdTelephonyManagerMap.put(subId, tm);
+            }
+        }
+        return tm != null ? tm : mTelephonyManager;
+    }
+
     boolean isFivegEnabled() {
-        if (mTelephonyManager == null
-            || (mTelephonyManager.getAllowedNetworkTypesForReason(
-                    TelephonyManager.ALLOWED_NETWORK_TYPES_REASON_USER)
-                & TelephonyManager.NETWORK_TYPE_BITMASK_NR) == 0) {
+        final TelephonyManager tm = getDefaultDataTelephonyManager();
+        if (tm == null) {
             return false;
         }
-        return true;
+        try {
+            return (tm.getAllowedNetworkTypesForReason(
+                    TelephonyManager.ALLOWED_NETWORK_TYPES_REASON_USER)
+                    & TelephonyManager.NETWORK_TYPE_BITMASK_NR) != 0;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Failed to read 5G allowed network types", e);
+            return false;
+        }
     }
 
     void setFivegEnabled(boolean enabled) {
-        if (mTelephonyManager == null)
+        final TelephonyManager tm = getDefaultDataTelephonyManager();
+        if (tm == null) {
             return;
-
-        long newType = mTelephonyManager.getAllowedNetworkTypesForReason(
-            TelephonyManager.ALLOWED_NETWORK_TYPES_REASON_USER);
-        if (enabled)
-            newType |= TelephonyManager.NETWORK_TYPE_BITMASK_NR;
-        else
-            newType &= ~TelephonyManager.NETWORK_TYPE_BITMASK_NR;
-
-        mTelephonyManager.setAllowedNetworkTypesForReason(
-                TelephonyManager.ALLOWED_NETWORK_TYPES_REASON_USER,
-                newType);
+        }
+        final Runnable updateTask = () -> {
+            try {
+                long newType = tm.getAllowedNetworkTypesForReason(
+                        TelephonyManager.ALLOWED_NETWORK_TYPES_REASON_USER);
+                if (enabled) {
+                    newType |= TelephonyManager.NETWORK_TYPE_BITMASK_NR;
+                } else {
+                    newType &= ~TelephonyManager.NETWORK_TYPE_BITMASK_NR;
+                }
+                tm.setAllowedNetworkTypesForReason(
+                        TelephonyManager.ALLOWED_NETWORK_TYPES_REASON_USER,
+                        newType);
+                if (mHandler != null) {
+                    mHandler.post(() -> {
+                        if (mCallback != null) {
+                            mCallback.onRefreshCarrierInfo();
+                        }
+                    });
+                }
+            } catch (RuntimeException e) {
+                Log.w(TAG, "Failed to update 5G allowed network types", e);
+            }
+        };
+        if (mWorkerHandler != null) {
+            mWorkerHandler.post(updateTask);
+        } else {
+            updateTask.run();
+        }
     }
 
     boolean isDataStateInService(int subId) {

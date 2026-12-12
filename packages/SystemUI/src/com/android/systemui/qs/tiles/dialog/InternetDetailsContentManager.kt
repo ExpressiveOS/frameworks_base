@@ -136,6 +136,11 @@ constructor(
     private var hotspotTitleTextView: TextView? = null
     private var hotspotSummaryTextView: TextView? = null
     private var hotspotToggle: CompoundButton? = null
+    private var fivegLayout: LinearLayout? = null
+    private var fivegIcon: ImageView? = null
+    private var fivegTitleTextView: TextView? = null
+    private var fivegToggle: CompoundButton? = null
+    private var fivegToggleDivider: View? = null
     private lateinit var turnWifiOnLayout: LinearLayout
     private lateinit var wifiToggleTitleTextView: TextView
     private lateinit var wifiScanNotifyLayout: LinearLayout
@@ -304,6 +309,7 @@ constructor(
         // Set wifi, mobile, hotspot and ethernet layouts
         setWifiLayout()
         setMobileLayout()
+        setFivegLayout()
         setHotspotLayout()
         ethernetLayout =
             contentView.requireViewById<LinearLayout>(R.id.ethernet_layout).apply {
@@ -413,15 +419,105 @@ constructor(
             val isChecked = wifiToggle.isChecked
             handleWifiToggleClicked(isChecked)
         }
-        if (isFlagEnabledAndInDialog) {
-            wifiToggle.isClickable = false
-            wifiToggle.isFocusable = false
-        }
+        wifiToggle.isClickable = false
+        wifiToggle.isFocusable = false
 
         connectedWifiListLayout.setOnClickListener(this::onClickConnectedWifi)
         if (!isFlagEnabledAndInDialog) {
             connectedWifiListLayout.background =
                 context.getDrawable(R.drawable.settingslib_entry_bg_on)
+        }
+    }
+
+    private fun setFivegLayout() {
+        val layout = contentView.findViewById<LinearLayout>(R.id.fiveg_layout) ?: return
+        fivegLayout = layout
+        fivegIcon = contentView.findViewById(R.id.fiveg_icon)
+        fivegTitleTextView = contentView.findViewById(R.id.fiveg_title)
+        fivegToggle = contentView.findViewById(R.id.fiveg_toggle)
+        fivegToggleDivider = contentView.findViewById(R.id.fiveg_toggle_divider)
+
+        if (!isFlagEnabledAndInDialog) {
+            val entryHeight =
+                contentView.context.resources.getDimensionPixelSize(
+                    R.dimen.tile_details_entry_height
+                )
+            layout.apply {
+                setEntryMargins()
+                layoutParams = layoutParams.apply { height = entryHeight }
+            }
+            fivegToggle?.isClickable = false
+            fivegToggle?.isFocusable = false
+            layout.setOnClickListener {
+                val toggle = fivegToggle ?: return@setOnClickListener
+                toggle.toggle()
+                internetDetailsContentController.setFivegEnabled(toggle.isChecked)
+            }
+        } else {
+            layout.setOnClickListener {
+                val toggle = fivegToggle ?: return@setOnClickListener
+                toggle.toggle()
+                internetDetailsContentController.setFivegEnabled(toggle.isChecked)
+            }
+            fivegToggle?.setOnClickListener {
+                internetDetailsContentController.setFivegEnabled(fivegToggle?.isChecked == true)
+            }
+        }
+    }
+
+    @MainThread
+    private fun updateFivegUI(internetContent: InternetContent) {
+        val layout = fivegLayout ?: return
+        val mobileVisible =
+            !showSatelliteUi(context, internetContent) &&
+                (internetContent.hasActiveSubIdOnDds ||
+                    (internetContent.isWifiEnabled && internetContent.isCarrierNetworkActive))
+        if (
+            !mobileVisible ||
+                internetContent.isAirplaneModeEnabled ||
+                !canConfigMobileData ||
+                !internetDetailsContentController.isFivegSupported
+        ) {
+            layout.visibility = View.GONE
+            return
+        }
+        layout.visibility = View.VISIBLE
+        fivegTitleTextView?.setText(R.string.enable_fiveg)
+        val fivegEnabled = internetDetailsContentController.isFivegEnabled
+        if (fivegToggle?.isChecked != fivegEnabled) {
+            fivegToggle?.isChecked = fivegEnabled
+        }
+        if (isFlagEnabledAndInDialog) {
+            val isNetworkConnected =
+                internetContent.activeNetworkIsCellular || internetContent.isCarrierNetworkActive
+            fivegToggle?.visibility = View.VISIBLE
+            fivegToggleDivider?.visibility = View.VISIBLE
+            val dividerColor =
+                if (isNetworkConnected) {
+                    context.getColor(R.color.connected_network_primary_color)
+                } else {
+                    context.getColor(com.android.internal.R.color.materialColorOutlineVariant)
+                }
+            fivegToggleDivider?.setBackgroundColor(dividerColor)
+            fivegIcon?.drawable?.setTint(
+                if (isNetworkConnected) {
+                    context.getColor(R.color.connected_network_primary_color)
+                } else {
+                    com.android.settingslib.Utils.getColorAttrDefaultColor(
+                        context,
+                        android.R.attr.textColorTertiary,
+                    )
+                }
+            )
+            fivegTitleTextView?.setTextAppearance(
+                if (isNetworkConnected) {
+                    R.style.TextAppearance_InternetDialog_Active
+                } else {
+                    R.style.TextAppearance_InternetDialog
+                }
+            )
+        } else {
+            layout.background = entryBackgroundInactive
         }
     }
 
@@ -546,6 +642,8 @@ constructor(
 
         // Mobile data toggle entry
         if (turnMobileOnLayout != null) {
+            mobileDataToggle.isClickable = false
+            mobileDataToggle.isFocusable = false
             turnMobileOnLayout?.setOnClickListener {
                 mobileDataToggle.toggle()
                 mobileToggleClickListener.onClick(mobileDataToggle)
@@ -625,6 +723,7 @@ constructor(
 
         updateEthernetUI(internetContent)
         updateMobileUI(internetContent)
+        updateFivegUI(internetContent)
         updateHotspotUI()
         updateWifiUI(internetContent)
         updateButtonsLayout(internetContent)
@@ -1325,6 +1424,13 @@ constructor(
         wifiForgetButton?.setOnClickListener(null)
         wifiForgetLayout = null
         wifiForgetButton = null
+        fivegLayout?.setOnClickListener(null)
+        fivegToggle?.setOnClickListener(null)
+        fivegLayout = null
+        fivegIcon = null
+        fivegTitleTextView = null
+        fivegToggle = null
+        fivegToggleDivider = null
         hotspotLayout?.setOnClickListener(null)
         hotspotToggle?.setOnClickListener(null)
         hotspotLayout = null
