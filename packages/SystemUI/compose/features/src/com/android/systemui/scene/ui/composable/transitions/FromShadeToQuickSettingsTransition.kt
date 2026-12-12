@@ -52,7 +52,10 @@ fun TransitionBuilder.shadeToQuickSettingsTransition(
     // from non first page QS. The QS content ends fading out at 0.43f, so there's a brief
     // overlap, but because they are really faint, it looks better than complete black without
     // overlap.
-    fractionRange(end = 0.5f) { fade(QqsTileElementMatcher) }
+    fractionRange(end = 0.5f) {
+        fade(QqsTileElementMatcher)
+        fade(Elements.QqsBrightnessSlider)
+    }
     anchoredTranslate(QqsTileElementMatcher, Elements.GridAnchor)
     fade(MediaCarousel)
 
