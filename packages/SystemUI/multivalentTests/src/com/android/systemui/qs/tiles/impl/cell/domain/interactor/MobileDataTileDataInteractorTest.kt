@@ -213,6 +213,18 @@ class MobileDataTileDataInteractorTest(flags: FlagsParameterization) : SysuiTest
     @Test
     @EnableFlags(QsSplitInternetTile.FLAG_NAME)
     @DisableFlags(QsSplitInternetTile.SUPPRESSION_FLAG_NAME)
+    fun availability_uninitializedMainUser_defaultsToSystemUserTrue() = kosmos.runTest {
+        assertThat(QsSplitInternetTile.isEnabled).isTrue()
+        connectivityConstants.hasDataCapabilities = true
+        fakeUserRepository.mainUserId = UserHandle.USER_NULL
+
+        val availability by collectLastValue(underTest.availability(USER))
+        assertThat(availability).isTrue()
+    }
+
+    @Test
+    @EnableFlags(QsSplitInternetTile.FLAG_NAME)
+    @DisableFlags(QsSplitInternetTile.SUPPRESSION_FLAG_NAME)
     fun availability_notMainUser_isFalse() = kosmos.runTest {
         assertThat(QsSplitInternetTile.isEnabled).isTrue()
         connectivityConstants.hasDataCapabilities = true

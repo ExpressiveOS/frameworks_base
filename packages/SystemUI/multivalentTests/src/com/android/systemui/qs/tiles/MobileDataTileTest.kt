@@ -247,6 +247,14 @@ class MobileDataTileTest : SysuiTestCase() {
     }
 
     @Test
+    fun isAvailable_uninitializedMainUser_defaultsToSystemUserTrue() {
+        userRepository.mainUserId = UserHandle.USER_NULL
+        whenever(dataInteractor.isTileSupported()).thenReturn(true)
+
+        assertThat(underTest.isAvailable).isTrue()
+    }
+
+    @Test
     fun isAvailable_notMainUser_isFalse() {
         // Arrange
         userRepository.mainUserId = host.userId + 1

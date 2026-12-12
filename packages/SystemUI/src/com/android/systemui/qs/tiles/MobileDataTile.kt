@@ -20,6 +20,7 @@ import android.app.admin.flags.Flags
 import android.app.admin.policy.DeviceConnectivityManagement.MobileNetworks
 import android.content.Intent
 import android.os.Handler
+import android.os.UserHandle
 import android.os.Looper
 import android.service.quicksettings.Tile
 import androidx.lifecycle.Lifecycle
@@ -154,12 +155,14 @@ constructor(
 
     override fun isAvailable(): Boolean {
         val isSupported = dataInteractor.isTileSupported()
-        val mainUser = userRepository.mainUserId
+        val rawMainUser = userRepository.mainUserId
+        val effectiveMainUser =
+            if (rawMainUser == UserHandle.USER_NULL) UserHandle.USER_SYSTEM else rawMainUser
         qsTileLogger.logInfo(
             MobileDataTile.tileSpec,
-            "isAvailable: isSupported=$isSupported, currentTileUser=$currentTileUser, mainUserId=$mainUser",
+            "isAvailable: isSupported=$isSupported, currentTileUser=$currentTileUser, mainUserId=$rawMainUser, effectiveMainUser=$effectiveMainUser",
         )
-        return isSupported && currentTileUser == mainUser
+        return isSupported && currentTileUser == effectiveMainUser
     }
 
     companion object {
