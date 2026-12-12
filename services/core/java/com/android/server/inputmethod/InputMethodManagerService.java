@@ -1664,7 +1664,8 @@ public final class InputMethodManagerService implements IInputMethodManagerImpl.
         final int callingUserId = UserHandle.getUserId(callingUid);
         String[] clientPackages = mContext.getPackageManager().getPackagesForUid(callingUid);
         if (clientPackages != null && clientPackages.length > 0) {
-            if (AxSandboxService.get().isPackageSandboxed(clientPackages[0], callingUserId)) {
+            final AxSandboxService sandboxService = AxSandboxService.get();
+            if (sandboxService != null && sandboxService.isPackageSandboxed(clientPackages[0], callingUserId)) {
                  final var settings = InputMethodSettingsRepository.get(userId);
                  for (InputMethodInfo imi : settings.getMethodList()) {
                      if (imi.isSystem()) return imi;
@@ -6011,7 +6012,8 @@ public final class InputMethodManagerService implements IInputMethodManagerImpl.
                 && selectedImeComponent.getPackageName().equals(targetPkgName)) {
             return true;
         }
-        if (AxSandboxService.get().isPackageSandboxed(targetPkgName, userId)) {
+        final AxSandboxService sandboxService = AxSandboxService.get();
+        if (sandboxService != null && sandboxService.isPackageSandboxed(targetPkgName, userId)) {
             if (!UserHandle.isCore(callingUid)) {
                 String[] packages = mContext.getPackageManager().getPackagesForUid(callingUid);
                 boolean isItself = false;
@@ -6030,7 +6032,7 @@ public final class InputMethodManagerService implements IInputMethodManagerImpl.
         String[] callingPackages = mContext.getPackageManager().getPackagesForUid(callingUid);
         if (callingPackages != null && callingPackages.length > 0) {
             String callingPackage = callingPackages[0];
-            if (AxSandboxService.get().isPackageSandboxed(callingPackage, userId)) {
+            if (sandboxService != null && sandboxService.isPackageSandboxed(callingPackage, userId)) {
                 if (callingPackage.equals(targetPkgName)) {
                     return true;
                 }

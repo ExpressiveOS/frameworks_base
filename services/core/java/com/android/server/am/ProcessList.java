@@ -1877,8 +1877,11 @@ public final class ProcessList extends ProcessListInternal
             }
             if (gids != null) {
                 try {
-                    int[] restrictedGids = AxSandboxService.get()
-                            .getRestrictedGids(app.info.packageName, UserHandle.getUserId(app.uid));
+                    final AxSandboxService sandboxService = AxSandboxService.get();
+                    int[] restrictedGids = sandboxService != null
+                            ? sandboxService.getRestrictedGids(
+                                    app.info.packageName, UserHandle.getUserId(app.uid))
+                            : null;
                     if (restrictedGids != null && restrictedGids.length > 0) {
                         java.util.ArrayList<Integer> filtered = new java.util.ArrayList<>();
                         for (int gid : gids) {
@@ -2513,15 +2516,8 @@ public final class ProcessList extends ProcessListInternal
 
     private boolean needsStorageDataIsolation(StorageManagerInternal storageManagerInternal,
             ProcessRecord app) {
-        boolean sandboxIsolation = false;
-        try {
-            sandboxIsolation = AxSandboxService.get()
-                    .isSandboxDataIsolationEnabled(app.info.packageName, UserHandle.getUserId(app.uid));
-        } catch (Exception e) {
-            // ignore
-        }
         final int mountMode = app.getMountMode();
-        return (mVoldAppDataIsolationEnabled || sandboxIsolation) && UserHandle.isApp(app.uid)
+        return mVoldAppDataIsolationEnabled && UserHandle.isApp(app.uid)
                 && !storageManagerInternal.isExternalStorageService(app.uid)
                 // Special mounting mode doesn't need to have data isolation as they won't
                 // access /mnt/user anyway.
@@ -2551,11 +2547,12 @@ public final class ProcessList extends ProcessListInternal
             Map<String, Pair<String, Long>> allowlistedAppDataInfoMap;
             boolean bindMountAppStorageDirs = false;
             boolean sandboxDataIsolation = false;
-            try {
-                sandboxDataIsolation = AxSandboxService.get()
-                        .isSandboxDataIsolationEnabled(app.info.packageName, UserHandle.getUserId(app.uid));
-            } catch (Exception e) {
-                // ignore
+            if (mVoldAppDataIsolationEnabled) {
+                final AxSandboxService sandboxService = AxSandboxService.get();
+                if (sandboxService != null) {
+                    sandboxDataIsolation = sandboxService.isSandboxDataIsolationEnabled(
+                            app.info.packageName, UserHandle.getUserId(app.uid));
+                }
             }
             boolean bindMountAppsData = (mAppDataIsolationEnabled || sandboxDataIsolation)
                     && (UserHandle.isApp(app.uid) || UserHandle.isIsolated(app.uid)
