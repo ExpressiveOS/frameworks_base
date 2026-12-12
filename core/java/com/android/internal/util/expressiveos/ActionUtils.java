@@ -78,7 +78,7 @@ public class ActionUtils {
         am.removeTask(foregroundTask.taskId);
 
         new Handler(Looper.getMainLooper()).post(() -> {
-            Toast.makeText(context, R.string.app_killed_message, Toast.LENGTH_SHORT).show();
+            Toast.makeText(context, R.string.zz_eos_app_killed_message, Toast.LENGTH_SHORT).show();
         });
 
         return true;
