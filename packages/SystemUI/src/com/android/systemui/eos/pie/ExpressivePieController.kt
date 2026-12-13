@@ -23,7 +23,6 @@ import android.view.InputDevice
 import android.view.InputEvent
 import android.view.MotionEvent
 import android.view.ViewConfiguration
-import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
 import android.view.accessibility.AccessibilityManager
@@ -112,6 +111,7 @@ class ExpressivePieController @Inject constructor(
     private var pureBlackActive: Boolean = false
     private var disableWindowBlurs: Boolean = false
     private var pendingConfigRefresh: Boolean = false
+    private var configRefreshGeneration: Int = 0
 
     @Volatile
     private var shadeExpanded: Boolean = false
@@ -203,9 +203,11 @@ class ExpressivePieController @Inject constructor(
             cancelPendingHold()
             detachPieView()
             pieView = null
+            val wasEnabled = currentConfig.enabled
             reloadConfig(newUser)
-            if (currentConfig.enabled) {
+            if (wasEnabled && currentConfig.enabled) {
                 refreshCachedMetrics()
+                reloadAppearanceFlags(newUser)
             }
         }
     }
@@ -254,7 +256,10 @@ class ExpressivePieController @Inject constructor(
             globalBlurObserver,
         )
 
-        userTracker.addCallback(userTrackerCallback, Executor { command -> mainExecutor.execute(command) })
+        userTracker.addCallback(
+            userTrackerCallback,
+            Executor { command -> mainExecutor.execute(command) },
+        )
         configurationController.addCallback(this)
         commandQueue.addCallback(this)
         batteryController.addCallback(this)
@@ -306,11 +311,14 @@ class ExpressivePieController @Inject constructor(
         }
         stateJobs.clear()
         pendingConfigRefresh = false
+        configRefreshGeneration++
         cancelPendingHold()
         detachPieView()
         pieView = null
         disposeInputMonitor()
         releaseUiContext()
+        cachedDisplayBounds.setEmpty()
+        imeBottomInsetPx = 0
         systemSettings.unregisterContentObserverAsync(settingsObserver)
         secureSettings.unregisterContentObserverAsync(settingsObserver)
         globalSettings.unregisterContentObserverAsync(globalBlurObserver)
@@ -369,12 +377,24 @@ class ExpressivePieController @Inject constructor(
 
     override fun dump(pw: PrintWriter, args: Array<out String>) {
         pw.println("ExpressivePieController:")
-        pw.println("  enabled=${currentConfig.enabled} edge=${currentConfig.edge} zone=${currentConfig.zone}")
-        pw.println("  style=${currentConfig.style} scale=${currentConfig.scalePercent}% showStatus=${currentConfig.showStatus}")
+        pw.println(
+            "  enabled=${currentConfig.enabled} edge=${currentConfig.edge} " +
+                "zone=${currentConfig.zone}"
+        )
+        pw.println(
+            "  style=${currentConfig.style} scale=${currentConfig.scalePercent}% " +
+                "showStatus=${currentConfig.showStatus}"
+        )
         pw.println("  actions=${currentConfig.actions.joinToString(",") { it.key }}")
         pw.println("  cachedDisplayBounds=$cachedDisplayBounds imeBottomInsetPx=$imeBottomInsetPx")
-        pw.println("  imeVisible=$imeVisibleFromCommandQueue shadeExpanded=$shadeExpanded isDreaming=$isDreaming")
-        pw.println("  deviceEntered=$isDeviceEntered pureBlack=$pureBlackActive disableWindowBlurs=$disableWindowBlurs isPieOpen=$isPieOpen")
+        pw.println(
+            "  imeVisible=$imeVisibleFromCommandQueue shadeExpanded=$shadeExpanded " +
+                "isDreaming=$isDreaming"
+        )
+        pw.println(
+            "  deviceEntered=$isDeviceEntered pureBlack=$pureBlackActive " +
+                "disableWindowBlurs=$disableWindowBlurs isPieOpen=$isPieOpen"
+        )
     }
 
     @VisibleForTesting
@@ -521,7 +541,11 @@ class ExpressivePieController @Inject constructor(
 
     private fun openPieFromHold() {
         cancelPendingHoldToken = null
-        if (!isTrackingHold || !isEnvironmentSafeForPie() || accessibilityManager.isTouchExplorationEnabled) {
+        if (
+            !isTrackingHold ||
+                !isEnvironmentSafeForPie() ||
+                accessibilityManager.isTouchExplorationEnabled
+        ) {
             isTrackingHold = false
             activePointerId = MotionEvent.INVALID_POINTER_ID
             return
@@ -594,10 +618,11 @@ class ExpressivePieController @Inject constructor(
 
     private fun updateSliceSelectionAt(x: Float, y: Float) {
         val view = pieView ?: return
-        // Require explicit drag past touch slop after Pie opens so stationary bottom-corner/scale-60
-        // holds never accidentally execute a slice on immediate finger lift.
+        // Require drag past max(touchSlop, 16dp) after Pie opens so stationary bottom-corner or
+        // scale-60 holds and minor thumb jitter never arm the slice under the thumb.
         if (!selectionArmed) {
-            if (hypot(x - openX, y - openY) <= cachedTouchSlopPx) {
+            val armThresholdPx = maxOf(cachedTouchSlopPx, MIN_ARM_DRAG_DP * cachedDensity)
+            if (hypot(x - openX, y - openY) <= armThresholdPx) {
                 view.updateSelection(null, null)
                 return
             }
@@ -671,7 +696,9 @@ class ExpressivePieController @Inject constructor(
         if (!currentConfig.enabled) return
         if (pendingConfigRefresh) return
         pendingConfigRefresh = true
+        val gen = ++configRefreshGeneration
         mainExecutor.execute {
+            if (gen != configRefreshGeneration) return@execute
             pendingConfigRefresh = false
             if (!isStarted || !currentConfig.enabled) return@execute
             refreshCachedMetrics()
@@ -698,6 +725,7 @@ class ExpressivePieController @Inject constructor(
             systemSettings.getStringForUser(Settings.System.EOS_PIE_ACTIONS, userId)
         )
 
+        val wasEnabled = currentConfig.enabled
         currentConfig = PieConfig(
             enabled = enabled,
             edge = edge,
@@ -707,17 +735,24 @@ class ExpressivePieController @Inject constructor(
             scalePercent = scalePercent,
             actions = actions,
         )
-        reloadAppearanceFlags(userId)
 
         if (enabled) {
-            if (uiContext == null || cachedDisplayBounds.isEmpty) {
+            if (!wasEnabled || uiContext == null || cachedDisplayBounds.isEmpty) {
                 refreshCachedMetrics()
             }
+            reloadAppearanceFlags(userId)
             ensureInputMonitor()
         } else {
+            reloadAppearanceFlags(userId)
+            pendingConfigRefresh = false
+            configRefreshGeneration++
             cancelPendingHold()
             detachPieView()
+            pieView = null
             disposeInputMonitor()
+            releaseUiContext()
+            cachedDisplayBounds.setEmpty()
+            imeBottomInsetPx = 0
         }
     }
 
@@ -803,13 +838,16 @@ class ExpressivePieController @Inject constructor(
     private fun activeWindowManager(): WindowManager = uiWindowManager ?: windowManager
 
     private fun refreshCachedMetrics() {
-        val ctx = ensureUiContext()
-        val metrics = activeWindowManager().currentWindowMetrics
-        cachedDisplayBounds.set(metrics.bounds)
-        imeBottomInsetPx = metrics.windowInsets.getInsets(WindowInsets.Type.ime()).bottom
-        cachedDensity = ctx.resources.displayMetrics.density
-        cachedEdgeWidthPx = TRIGGER_EDGE_WIDTH_DP * cachedDensity
-        cachedTouchSlopPx = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
+        runCatching {
+            val ctx = ensureUiContext()
+            val metrics = activeWindowManager().currentWindowMetrics
+            cachedDisplayBounds.set(metrics.bounds)
+            cachedDensity = ctx.resources.displayMetrics.density
+            cachedEdgeWidthPx = TRIGGER_EDGE_WIDTH_DP * cachedDensity
+            cachedTouchSlopPx = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to refresh cached display metrics", err)
+        }
     }
 
     private fun pointerRawX(event: MotionEvent, pointerIndex: Int): Float {
@@ -857,6 +895,7 @@ class ExpressivePieController @Inject constructor(
         private const val HOLD_TIMEOUT_MS = 250L
         private const val TRIGGER_EDGE_WIDTH_DP = 24f
         private const val EDGE_VERTICAL_MARGIN_DP = 16f
+        private const val MIN_ARM_DRAG_DP = 16f
         private const val SETTING_BERRY_BLACK_THEME = "berry_black_theme"
 
         private val OBSERVED_SYSTEM_KEYS = arrayOf(

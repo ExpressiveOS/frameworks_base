@@ -398,6 +398,63 @@ class ExpressivePieControllerTest : SysuiTestCase() {
         verify(uiWindowManager, times(1)).currentWindowMetrics
     }
 
+    @Test
+    fun reenableAfterRotationWhileDisabled_refreshesBoundsAndReleasesTokenWhileDisabled() {
+        val mockWinCtx: WindowContext = mock()
+        whenever(mockWinCtx.resources).thenReturn(mContext.resources)
+        whenever(mockWinCtx.getSystemService(WindowManager::class.java)).thenReturn(uiWindowManager)
+        controller.uiContextFactory = { ctx, _ ->
+            uiContextCreationCount++
+            if (uiContextCreationCount == 1) mockWinCtx else ctx
+        }
+
+        fakeSettings.putIntForUser(Settings.System.EOS_PIE_ZONE, PieZone.FULL_EDGE.id, 0)
+        fakeSettings.putIntForUser(Settings.System.EOS_PIE_ENABLED, 1, 0)
+        controller.start()
+        assertThat(uiContextCreationCount).isEqualTo(1)
+        assertThat(controller.cachedDisplayBoundsForTest).isEqualTo(Rect(0, 0, 1080, 2400))
+
+        // Disabling must release the WindowContext token immediately.
+        fakeSettings.putIntForUser(Settings.System.EOS_PIE_ENABLED, 0, 0)
+        fakeExecutor.runAllReady()
+        verify(mockWinCtx, times(1)).release()
+
+        // Rotate/unfold to landscape while disabled, then re-enable.
+        currentBounds = Rect(0, 0, 2400, 1080)
+        fakeConfigController.notifyConfigurationChanged()
+        fakeExecutor.runAllReady()
+        assertThat(uiContextCreationCount).isEqualTo(1)
+
+        fakeSettings.putIntForUser(Settings.System.EOS_PIE_ENABLED, 1, 0)
+        fakeExecutor.runAllReady()
+        assertThat(uiContextCreationCount).isEqualTo(2)
+        assertThat(controller.cachedDisplayBoundsForTest).isEqualTo(Rect(0, 0, 2400, 1080))
+
+        val staleEdgeDown = motionEvent(MotionEvent.ACTION_DOWN, 1060f, 600f, 100L)
+        val staleEdgeUp = motionEvent(MotionEvent.ACTION_UP, 1060f, 600f, 450L)
+        val landscapeRightDown = motionEvent(MotionEvent.ACTION_DOWN, 2390f, 600f, 600L)
+        val landscapeRightUp = motionEvent(MotionEvent.ACTION_UP, 2390f, 600f, 950L)
+        try {
+            controller.handleInputEvent(staleEdgeDown)
+            fakeClock.advanceTime(300L)
+            fakeExecutor.runAllReady()
+            verify(inputMonitor, never()).pilferPointers()
+            verify(uiWindowManager, never()).addView(any(), any())
+            controller.handleInputEvent(staleEdgeUp)
+
+            controller.handleInputEvent(landscapeRightDown)
+            fakeClock.advanceTime(300L)
+            fakeExecutor.runAllReady()
+            verify(inputMonitor, times(1)).pilferPointers()
+            verify(uiWindowManager, times(1)).addView(any(), any())
+            controller.handleInputEvent(landscapeRightUp)
+        } finally {
+            staleEdgeDown.recycle()
+            staleEdgeUp.recycle()
+            landscapeRightDown.recycle()
+            landscapeRightUp.recycle()
+        }
+    }
 
     @Test
     fun disabledAtStart_defersWindowContextUntilEnabled_andStopReleasesIt() {
@@ -701,7 +758,28 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             }
             verify(actionExecutor, never()).execute(any())
 
-            // Dragging past touchSlop after opening on clamped bottom corner still selects & executes.
+            // Minor jitter (~12.8dp <= 16dp) after opening in clamped bottom corner must not arm.
+            val jitterDown = motionEvent(MotionEvent.ACTION_DOWN, 10f, 2385f, 600L).also(events::add)
+            val jitterMove = motionEvent(
+                MotionEvent.ACTION_MOVE,
+                10f + 10f * density,
+                2385f + 8f * density,
+                860L,
+            ).also(events::add)
+            val jitterUp = motionEvent(
+                MotionEvent.ACTION_UP,
+                10f + 10f * density,
+                2385f + 8f * density,
+                880L,
+            ).also(events::add)
+            controller.handleInputEvent(jitterDown)
+            fakeClock.advanceTime(250L)
+            fakeExecutor.runAllReady()
+            controller.handleInputEvent(jitterMove)
+            controller.handleInputEvent(jitterUp)
+            verify(actionExecutor, never()).execute(any())
+
+            // Dragging past arm threshold after opening on clamped bottom corner still executes.
             val dragDown = motionEvent(MotionEvent.ACTION_DOWN, 10f, 2385f, 1000L).also(events::add)
             val dragMove = motionEvent(
                 MotionEvent.ACTION_MOVE,
