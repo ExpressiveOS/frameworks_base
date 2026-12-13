@@ -88,24 +88,18 @@ fun resolveQsTileGlassColor(
     if (!spec.isSurfaceActive(GlassSurface.QS_TILES) || baseColor.alpha < 0.05f) {
         return baseColor
     }
-    val inks = if (includeIconContrast) {
-        intArrayOf(labelColor.toArgb(), secondaryLabelColor.toArgb(), iconColor.toArgb())
-    } else {
-        intArrayOf(labelColor.toArgb(), secondaryLabelColor.toArgb())
-    }
-    val ratios = if (includeIconContrast) {
-        doubleArrayOf(4.5, 4.5, 3.0)
-    } else {
-        doubleArrayOf(4.5, 4.5)
-    }
-    val safeArgb = ExpressiveGlassSpec.resolveContrastSafeFillForFixedInks(
+    val safeArgb = ExpressiveGlassSpec.resolveContrastSafeFillForThreeInks(
         baseTintRgb = baseColor.toArgb(),
-        fixedInks = inks,
-        minRatios = ratios,
+        ink1 = labelColor.toArgb(),
+        minRatio1 = 4.5,
+        ink2 = secondaryLabelColor.toArgb(),
+        minRatio2 = 4.5,
+        ink3 = iconColor.toArgb(),
+        minRatio3 = if (includeIconContrast) 3.0 else 0.0,
         tintPercent = spec.tint,
         minAlpha = 0x8C,
     )
-    val resolvedAlpha = (Color(safeArgb).alpha * baseColor.alpha).coerceIn(0f, 1f)
+    val resolvedAlpha = ((safeArgb ushr 24) / 255f).coerceIn(0f, 1f)
     return baseColor.copy(alpha = resolvedAlpha)
 }
 

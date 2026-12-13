@@ -861,7 +861,7 @@ public final class SystemUIDialog extends AlertDialog {
 
     /** Resolves dialog window blur-behind radius without scaling when DIALOGS glass is SOLID. */
     @VisibleForTesting
-    public static int computeDialogBlurBehindForTest(
+    public static int computeDialogBlurBehind(
             int baseBlurBehind,
             boolean glassActive,
             @Nullable ExpressiveGlassSpec spec) {
@@ -1061,7 +1061,7 @@ public final class SystemUIDialog extends AlertDialog {
             if (useBlur) {
                 final int baseBlurBehind = context.getResources()
                         .getDimensionPixelSize(R.dimen.max_window_blur_radius) / 2;
-                final int targetBlurBehind = computeDialogBlurBehindForTest(
+                final int targetBlurBehind = computeDialogBlurBehind(
                         baseBlurBehind, glassActive, mGlassSpec);
                 if ((lp.flags & LayoutParams.FLAG_DIM_BEHIND) != 0
                         && (lp.getBlurBehindRadius() == 0 || mAppliedBlurBehind)) {

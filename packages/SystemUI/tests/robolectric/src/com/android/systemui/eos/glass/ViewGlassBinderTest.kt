@@ -46,7 +46,9 @@ import com.android.systemui.eos.glass.ui.ViewGlassBinder
 import com.android.systemui.globalactions.GlobalActionsDialogLite
 import com.android.systemui.globalactions.GlobalActionsLayout
 import com.android.systemui.keyguard.WakefulnessLifecycle
+import com.android.systemui.qs.panels.data.repository.EosQsThemeRepository
 import com.android.systemui.settings.DisplayTracker
+import com.android.systemui.settings.FakeUserFileManager
 import com.android.systemui.settings.FakeUserTracker
 import com.android.systemui.statusbar.notification.row.NotificationBackgroundView
 import com.android.systemui.statusbar.phone.SystemUIDialog
@@ -107,6 +109,7 @@ class ViewGlassBinderTest : SysuiTestCase() {
         val battery = mock<BatteryController>()
         whenever(battery.isPowerSave).thenReturn(false)
 
+        val userTracker = FakeUserTracker()
         val repo = ExpressiveGlassRepository(
             context = mContext,
             mainExecutor = executor,
@@ -115,8 +118,17 @@ class ViewGlassBinderTest : SysuiTestCase() {
             globalSettings = globalSettings,
             windowManager = wm,
             configurationController = FakeConfigurationController(),
-            userTracker = FakeUserTracker(),
+            userTracker = userTracker,
             batteryController = battery,
+        )
+        val qsRepo = EosQsThemeRepository(
+            context = mContext,
+            mainExecutor = executor,
+            backgroundExecutor = executor,
+            systemSettings = systemSettings,
+            secureSettings = secureSettings,
+            userTracker = userTracker,
+            userFileManager = FakeUserFileManager(),
         )
         val sensorManager = mock<SensorManager>()
         val gravity = mock<Sensor>()
@@ -149,6 +161,7 @@ class ViewGlassBinderTest : SysuiTestCase() {
             displayTracker = displayTracker,
             wakefulnessLifecycle = wakefulnessLifecycle,
             glassRepository = repo,
+            qsThemeRepository = qsRepo,
             systemClock = clock,
         )
         systemSettings.putIntForUser(
@@ -529,7 +542,7 @@ class ViewGlassBinderTest : SysuiTestCase() {
         whenever(gaWindow.attributes).thenReturn(gaLp)
         whenever(gaWindow.decorView).thenReturn(View(mContext))
 
-        val modified = GlobalActionsDialogLite.applyPowerMenuWindowBlurForTest(
+        val modified = GlobalActionsDialogLite.applyPowerMenuWindowBlur(
             gaWindow,
             /* supportsWindowBlur= */ true,
             /* baseBlurRadius= */ 90,
@@ -542,7 +555,7 @@ class ViewGlassBinderTest : SysuiTestCase() {
         verify(gaWindow, never()).setAttributes(any())
 
         // 2. SystemUIDialog window blur behind stays at base radius when SOLID (never scales).
-        val dlgTarget = SystemUIDialog.computeDialogBlurBehindForTest(
+        val dlgTarget = SystemUIDialog.computeDialogBlurBehind(
             /* baseBlurBehind= */ 12,
             /* glassActive= */ solidSpec.isSurfaceActive(GlassSurface.DIALOGS),
             solidSpec,

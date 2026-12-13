@@ -55,9 +55,11 @@ object EosQsColorTokens {
     const val BLUEPRINT_BORDER_DP = 1.5f
 
     /**
-     * Resolves an effective [ExpressiveGlassSpec] for QS tiles. When QS Studio selects
-     * `LIQUID_GLASS` or [QsFillStyle.GLASS], upgrades `SOLID` to `LIQUID` while strictly
-     * preserving power, blur, Pure Black OLED, and high-contrast runtime gates.
+     * Resolves an effective [ExpressiveGlassSpec] for QS tiles.
+     * Precedence rule: non-glass fills (`wantsTileGlass == false`) honor global
+     * `EOS_GLASS_SURFACES` opt-out cleanly; explicit QS Studio `GLASS` selection
+     * (`wantsTileGlass == true`) upgrades `SOLID` to `LIQUID` and activates `QS_TILES`
+     * while strictly honoring runtime blur, Battery Saver, Pure Black, and contrast floors.
      */
     fun resolveEffectiveTileGlassSpec(
         repoSpec: ExpressiveGlassSpec,

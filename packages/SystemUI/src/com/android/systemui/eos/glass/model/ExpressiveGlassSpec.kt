@@ -193,13 +193,48 @@ data class ExpressiveGlassSpec(
             tintPercent: Int,
             minRatio: Double = 4.5,
             minAlpha: Int = 0x38,
-        ): Int = resolveContrastSafeFillForFixedInks(
+        ): Int = resolveContrastSafeFillForThreeInks(
             baseTintRgb = baseTintRgb,
-            fixedInks = intArrayOf(fixedInk),
-            minRatios = doubleArrayOf(minRatio),
+            ink1 = fixedInk,
+            minRatio1 = minRatio,
             tintPercent = tintPercent,
             minAlpha = minAlpha,
         )
+
+        /** Zero-allocation primitive solver for up to 3 ink contrast constraints. */
+        @JvmStatic
+        @JvmOverloads
+        fun resolveContrastSafeFillForThreeInks(
+            baseTintRgb: Int,
+            ink1: Int,
+            minRatio1: Double,
+            ink2: Int = 0,
+            minRatio2: Double = 0.0,
+            ink3: Int = 0,
+            minRatio3: Double = 0.0,
+            tintPercent: Int,
+            minAlpha: Int = 0x38,
+        ): Int {
+            val floorAlpha = minAlpha.coerceIn(0x38, 0xFF)
+            val clampedPct = tintPercent.coerceIn(0, 100) / 100f
+            var alpha = (floorAlpha + (clampedPct * (0xEA - floorAlpha)))
+                .roundToInt()
+                .coerceIn(floorAlpha, 0xFF)
+            while (true) {
+                val fill = ColorUtils.setAlphaComponent(baseTintRgb, alpha)
+                val ok1 = minRatio1 <= 0.0 || worstCaseContrast(fill, ink1) >= minRatio1
+                val ok2 = ok1 &&
+                    (minRatio2 <= 0.0 || worstCaseContrast(fill, ink2) >= minRatio2)
+                val ok3 = ok2 &&
+                    (minRatio3 <= 0.0 || worstCaseContrast(fill, ink3) >= minRatio3)
+                if (ok3) {
+                    return fill
+                }
+                if (alpha >= 0xFF) break
+                alpha = minOf(0xFF, alpha + 8)
+            }
+            return ColorUtils.setAlphaComponent(baseTintRgb, 0xFF)
+        }
 
         /**
          * Resolves a contrast-safe fill color satisfying all [fixedInks]/[minRatios] thresholds

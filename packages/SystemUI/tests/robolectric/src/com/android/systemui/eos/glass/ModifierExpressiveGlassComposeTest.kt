@@ -42,7 +42,9 @@ import com.android.systemui.eos.glass.ui.LocalExpressiveGlassRepository
 import com.android.systemui.eos.glass.ui.LocalGlassLightTiltTracker
 import com.android.systemui.eos.glass.ui.expressiveGlass
 import com.android.systemui.keyguard.WakefulnessLifecycle
+import com.android.systemui.qs.panels.data.repository.EosQsThemeRepository
 import com.android.systemui.settings.DisplayTracker
+import com.android.systemui.settings.FakeUserFileManager
 import com.android.systemui.settings.FakeUserTracker
 import com.android.systemui.statusbar.policy.BatteryController
 import com.android.systemui.statusbar.policy.FakeConfigurationController
@@ -92,6 +94,7 @@ class ModifierExpressiveGlassComposeTest : SysuiTestCase() {
         val battery = mock<BatteryController>()
         whenever(battery.isPowerSave).thenReturn(false)
 
+        val userTracker = FakeUserTracker()
         val repo = ExpressiveGlassRepository(
             context = mContext,
             mainExecutor = executor,
@@ -100,8 +103,17 @@ class ModifierExpressiveGlassComposeTest : SysuiTestCase() {
             globalSettings = globSettings,
             windowManager = wm,
             configurationController = FakeConfigurationController(),
-            userTracker = FakeUserTracker(),
+            userTracker = userTracker,
             batteryController = battery,
+        )
+        val qsRepo = EosQsThemeRepository(
+            context = mContext,
+            mainExecutor = executor,
+            backgroundExecutor = executor,
+            systemSettings = sysSettings,
+            secureSettings = secSettings,
+            userTracker = userTracker,
+            userFileManager = FakeUserFileManager(),
         )
         val sensorManager = mock<SensorManager>()
         val gravity = mock<Sensor>()
@@ -133,6 +145,7 @@ class ModifierExpressiveGlassComposeTest : SysuiTestCase() {
             displayTracker = displayTracker,
             wakefulnessLifecycle = wakefulness,
             glassRepository = repo,
+            qsThemeRepository = qsRepo,
             systemClock = clock,
         )
         repo.start()

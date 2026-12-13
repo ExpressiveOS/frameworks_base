@@ -26,7 +26,10 @@ import com.android.systemui.eos.EosSameThreadWatchdogRule
 import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
 import com.android.systemui.eos.glass.domain.GlassLightTiltTracker
 import com.android.systemui.keyguard.WakefulnessLifecycle
+import com.android.systemui.qs.panels.data.repository.EosQsThemeRepository
+import com.android.systemui.qs.panels.shared.model.EosQsPreset
 import com.android.systemui.settings.DisplayTracker
+import com.android.systemui.settings.FakeUserFileManager
 import com.android.systemui.settings.FakeUserTracker
 import com.android.systemui.statusbar.policy.BatteryController
 import com.android.systemui.statusbar.policy.FakeConfigurationController
@@ -89,6 +92,7 @@ class GlassLightTiltTrackerTest : SysuiTestCase() {
     private val wakefulnessObservers = mutableListOf<WakefulnessLifecycle.Observer>()
     private var currentWakefulness = WakefulnessLifecycle.WAKEFULNESS_AWAKE
     private lateinit var repository: ExpressiveGlassRepository
+    private lateinit var qsThemeRepository: EosQsThemeRepository
     private lateinit var tracker: GlassLightTiltTracker
 
     private var displayState = Display.STATE_ON
@@ -159,6 +163,15 @@ class GlassLightTiltTrackerTest : SysuiTestCase() {
             userTracker = userTracker,
             batteryController = batteryController,
         )
+        qsThemeRepository = EosQsThemeRepository(
+            context = mContext,
+            mainExecutor = fakeExecutor,
+            backgroundExecutor = fakeExecutor,
+            systemSettings = systemSettings,
+            secureSettings = secureSettings,
+            userTracker = userTracker,
+            userFileManager = FakeUserFileManager(),
+        )
         tracker = GlassLightTiltTracker(
             context = mContext,
             applicationScope = testScope,
@@ -168,6 +181,7 @@ class GlassLightTiltTrackerTest : SysuiTestCase() {
             displayTracker = displayTracker,
             wakefulnessLifecycle = wakefulnessLifecycle,
             glassRepository = repository,
+            qsThemeRepository = qsThemeRepository,
             systemClock = fakeClock,
         )
     }
@@ -175,6 +189,7 @@ class GlassLightTiltTrackerTest : SysuiTestCase() {
     @After
     fun tearDown() {
         tracker.stop()
+        qsThemeRepository.stop()
         repository.stop()
     }
 
@@ -400,6 +415,7 @@ class GlassLightTiltTrackerTest : SysuiTestCase() {
             displayTracker = displayTracker,
             wakefulnessLifecycle = wakefulnessLifecycle,
             glassRepository = repository,
+            qsThemeRepository = qsThemeRepository,
             systemClock = bgClock,
         )
         try {
@@ -641,6 +657,31 @@ class GlassLightTiltTrackerTest : SysuiTestCase() {
         fakeClock.advanceTime(32L)
         listener.onSensorChanged(hardLeft)
         assertThat(tracker.lightDirection.value).isNotEqualTo(afterFirstEmit)
+    }
+
+    @Test
+    fun qsLiquidGlassUnderSolidMaterial_registersOnlyWhileRuntimeGatesPass() {
+        repository.start()
+        qsThemeRepository.start()
+        tracker.start()
+        fakeExecutor.runAllReady()
+
+        val token = Any()
+        tracker.onSurfaceShown(token)
+        verify(sensorManager, never()).registerListener(
+            any<SensorEventListener>(), any<Sensor>(), any<Int>(), any<Int>(), any<Handler>(),
+        )
+
+        qsThemeRepository.selectPreset(EosQsPreset.LIQUID_GLASS)
+        fakeExecutor.runAllReady()
+        verify(sensorManager, times(1)).registerListener(
+            any<SensorEventListener>(), any<Sensor>(), any<Int>(), any<Int>(), any<Handler>(),
+        )
+
+        powerSave = true
+        repository.onPowerSaveChanged(true)
+        fakeExecutor.runAllReady()
+        verify(sensorManager, times(1)).unregisterListener(any<SensorEventListener>())
     }
 
     private fun mockGravityEvent(gx: Float, gy: Float, gz: Float): SensorEvent {

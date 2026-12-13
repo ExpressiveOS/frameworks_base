@@ -257,7 +257,7 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
 
     /** Applies or restores power menu window blur behind, staying no-op under SOLID. */
     @VisibleForTesting
-    public static boolean applyPowerMenuWindowBlurForTest(
+    public static boolean applyPowerMenuWindowBlur(
             @Nullable Window window,
             boolean supportsWindowBlur,
             int baseBlurRadius,
@@ -3743,7 +3743,7 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
             final Window window = dialog.getWindow();
             final boolean glassActive =
                     spec.isSurfaceActive(GlassSurface.POWER_MENU) && supportsWindowBlur;
-            mModifiedWindowBlurBehind = applyPowerMenuWindowBlurForTest(
+            mModifiedWindowBlurBehind = applyPowerMenuWindowBlur(
                     window,
                     supportsWindowBlur,
                     mBlurRadius,

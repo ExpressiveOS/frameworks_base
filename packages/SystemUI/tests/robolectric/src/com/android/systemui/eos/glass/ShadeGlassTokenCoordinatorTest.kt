@@ -26,7 +26,10 @@ import com.android.systemui.eos.glass.domain.ShadeGlassTokenCoordinator
 import com.android.systemui.keyguard.WakefulnessLifecycle
 import com.android.systemui.keyguard.domain.interactor.KeyguardInteractor
 import com.android.systemui.power.domain.interactor.PowerInteractor
+import com.android.systemui.qs.panels.data.repository.EosQsThemeRepository
+import com.android.systemui.qs.panels.shared.model.EosQsPreset
 import com.android.systemui.settings.DisplayTracker
+import com.android.systemui.settings.FakeUserFileManager
 import com.android.systemui.settings.FakeUserTracker
 import com.android.systemui.shade.domain.interactor.ShadeInteractor
 import com.android.systemui.statusbar.NotificationLockscreenUserManager
@@ -71,8 +74,11 @@ class ShadeGlassTokenCoordinatorTest : SysuiTestCase() {
     private lateinit var systemSettings: FakeSettings
     private lateinit var sensorManager: SensorManager
     private lateinit var repository: ExpressiveGlassRepository
+    private lateinit var qsThemeRepository: EosQsThemeRepository
     private lateinit var tracker: GlassLightTiltTracker
     private lateinit var coordinator: ShadeGlassTokenCoordinator
+    private lateinit var batteryController: BatteryController
+    private var powerSave = false
 
     private val isAnyExpanded = MutableStateFlow(false)
     private val isKeyguardVisible = MutableStateFlow(false)
@@ -94,8 +100,10 @@ class ShadeGlassTokenCoordinatorTest : SysuiTestCase() {
         val globalSettings = FakeGlobalSettings(dispatcher)
         val wm = mock<WindowManager>()
         whenever(wm.isCrossWindowBlurEnabled).thenReturn(true)
-        val battery = mock<BatteryController>()
-        whenever(battery.isPowerSave).thenReturn(false)
+        val userTracker = FakeUserTracker()
+        batteryController = mock()
+        powerSave = false
+        whenever(batteryController.isPowerSave).thenAnswer { powerSave }
 
         repository = ExpressiveGlassRepository(
             context = mContext,
@@ -105,8 +113,17 @@ class ShadeGlassTokenCoordinatorTest : SysuiTestCase() {
             globalSettings = globalSettings,
             windowManager = wm,
             configurationController = FakeConfigurationController(),
-            userTracker = FakeUserTracker(),
-            batteryController = battery,
+            userTracker = userTracker,
+            batteryController = batteryController,
+        )
+        qsThemeRepository = EosQsThemeRepository(
+            context = mContext,
+            mainExecutor = executor,
+            backgroundExecutor = executor,
+            systemSettings = systemSettings,
+            secureSettings = secureSettings,
+            userTracker = userTracker,
+            userFileManager = FakeUserFileManager(),
         )
 
         sensorManager = mock()
@@ -140,6 +157,7 @@ class ShadeGlassTokenCoordinatorTest : SysuiTestCase() {
             displayTracker = displayTracker,
             wakefulnessLifecycle = wakefulnessLifecycle,
             glassRepository = repository,
+            qsThemeRepository = qsThemeRepository,
             systemClock = clock,
         )
 
@@ -176,6 +194,7 @@ class ShadeGlassTokenCoordinatorTest : SysuiTestCase() {
         coordinator = ShadeGlassTokenCoordinator(
             applicationScope = testScope,
             glassRepository = repository,
+            qsThemeRepository = qsThemeRepository,
             tiltTracker = tracker,
             shadeInteractor = shadeInteractor,
             keyguardInteractor = keyguardInteractor,
@@ -190,6 +209,7 @@ class ShadeGlassTokenCoordinatorTest : SysuiTestCase() {
     fun tearDown() {
         coordinator.stop()
         tracker.stop()
+        qsThemeRepository.stop()
         repository.stop()
     }
 
@@ -307,5 +327,45 @@ class ShadeGlassTokenCoordinatorTest : SysuiTestCase() {
         lockscreenListeners.toList().forEach { it.onNotificationStateChanged() }
         executor.runAllReady()
         assertThat(tracker.activeTokenCountForTest).isEqualTo(1)
+    }
+
+    @Test
+    fun qsLiquidGlassPreset_activatesTiltUnderSolidGlobalAndHonorsOptOutAndBatterySaver() {
+        repository.start()
+        qsThemeRepository.start()
+        tracker.start()
+        coordinator.start()
+        executor.runAllReady()
+
+        // Selecting LIQUID_GLASS preset activates tilt on shade expansion even when SOLID.
+        qsThemeRepository.selectPreset(EosQsPreset.LIQUID_GLASS)
+        executor.runAllReady()
+        assertThat(tracker.activeTokenCountForTest).isEqualTo(0)
+
+        isAnyExpanded.value = true
+        executor.runAllReady()
+        assertThat(tracker.activeTokenCountForTest).isEqualTo(1)
+
+        // Battery Saver strictly revokes QS Liquid Glass tilt token.
+        powerSave = true
+        repository.onPowerSaveChanged(true)
+        executor.runAllReady()
+        assertThat(tracker.activeTokenCountForTest).isEqualTo(0)
+
+        powerSave = false
+        repository.onPowerSaveChanged(false)
+        executor.runAllReady()
+        assertThat(tracker.activeTokenCountForTest).isEqualTo(1)
+
+        // Global LIQUID with QS_TILES unchecked + Expressive preset respects opt-out.
+        qsThemeRepository.selectPreset(EosQsPreset.EXPRESSIVE)
+        systemSettings.putIntForUser(Settings.System.EOS_GLASS_MATERIAL, 2, 0)
+        systemSettings.putStringForUser(
+            Settings.System.EOS_GLASS_SURFACES,
+            "pie,dialogs",
+            0,
+        )
+        executor.runAllReady()
+        assertThat(tracker.activeTokenCountForTest).isEqualTo(0)
     }
 }

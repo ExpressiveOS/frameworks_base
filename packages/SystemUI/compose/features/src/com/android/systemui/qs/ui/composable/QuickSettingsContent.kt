@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.dimensionResource
+import androidx.annotation.VisibleForTesting
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import com.android.compose.animation.scene.ContentScope
@@ -55,6 +56,7 @@ import com.android.systemui.media.remedia.ui.compose.Media
 import com.android.systemui.media.remedia.ui.compose.MediaPresentationStyle
 import com.android.systemui.qs.composefragment.ui.GridAnchor
 import com.android.systemui.qs.panels.shared.flags.QsLayoutMode
+import com.android.systemui.qs.panels.shared.model.EosQsThemeSpec
 import com.android.systemui.qs.panels.shared.model.QsShadeComponent
 import com.android.systemui.qs.panels.shared.model.QsShadeComponentOrdering
 import com.android.systemui.qs.panels.ui.compose.TileGrid
@@ -65,6 +67,17 @@ import com.android.systemui.qs.shared.ui.QuickSettings.Elements
 import com.android.systemui.qs.ui.viewmodel.QuickSettingsContainerViewModel
 import com.android.systemui.res.R
 import kotlinx.coroutines.flow.filterNotNull
+
+@VisibleForTesting
+internal fun shouldShowStandaloneVolumeSlider(
+    showBrightnessSlider: Boolean,
+    themeSpec: EosQsThemeSpec,
+    brightnessSettings: QsBrightnessSettings,
+): Boolean =
+    !showBrightnessSlider &&
+        themeSpec.showVolumeSlider &&
+        brightnessSettings.volumeMode != 0 &&
+        (brightnessSettings.volumeMode == 2 || brightnessSettings.hasExplicitVolumeSetting)
 
 @Composable
 fun ContentScope.QuickSettingsContent(
@@ -80,8 +93,11 @@ fun ContentScope.QuickSettingsContent(
     val brightnessSettings = rememberQsBrightnessSettings()
     val showBrightnessSlider =
         viewModel.isBrightnessSliderVisible && brightnessSettings.showSlider != 0
-    val showStandaloneVolume =
-        !showBrightnessSlider && themeSpec.showVolumeSlider && brightnessSettings.volumeMode != 0
+    val showStandaloneVolume = shouldShowStandaloneVolumeSlider(
+        showBrightnessSlider = showBrightnessSlider,
+        themeSpec = themeSpec,
+        brightnessSettings = brightnessSettings,
+    )
     // Create the QsShadeComponentsViewModel only if layout mode is enabled
     val shadeComponentsViewModel: QsShadeComponentsViewModel? =
         if (QsLayoutMode.isEnabled) {

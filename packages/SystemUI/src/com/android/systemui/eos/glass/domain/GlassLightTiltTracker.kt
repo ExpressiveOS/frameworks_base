@@ -24,6 +24,7 @@ import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
 import com.android.systemui.eos.glass.model.ExpressiveGlassSpec
 import com.android.systemui.eos.glass.ui.ExpressiveGlassShader
 import com.android.systemui.keyguard.WakefulnessLifecycle
+import com.android.systemui.qs.panels.data.repository.EosQsThemeRepository
 import com.android.systemui.settings.DisplayTracker
 import com.android.systemui.util.concurrency.DelayableExecutor
 import com.android.systemui.util.time.SystemClock
@@ -41,6 +42,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
@@ -59,6 +61,7 @@ class GlassLightTiltTracker @Inject constructor(
     private val displayTracker: DisplayTracker,
     private val wakefulnessLifecycle: WakefulnessLifecycle,
     private val glassRepository: ExpressiveGlassRepository,
+    private val qsThemeRepository: EosQsThemeRepository,
     private val systemClock: SystemClock,
 ) : CoreStartable {
 
@@ -99,6 +102,8 @@ class GlassLightTiltTracker @Inject constructor(
     private var isSensorRegistered: Boolean = false
     private var specJob: Job? = null
     private var currentSpec: ExpressiveGlassSpec = glassRepository.spec.value
+    private var currentQsRequestsGlass: Boolean =
+        qsThemeRepository.isTileGlassRequested()
     private var isDisplayOn: Boolean = true
     private var isAwake: Boolean = true
     private var displayRotation: Int = Surface.ROTATION_0
@@ -177,11 +182,16 @@ class GlassLightTiltTracker @Inject constructor(
         wakefulnessLifecycle.addObserver(wakefulnessObserver)
         displayTracker.addDisplayChangeCallback(displayCallback, mainExecutor)
         specJob = applicationScope.launch {
-            glassRepository.spec.collect { nextSpec ->
+            combine(
+                glassRepository.spec,
+                qsThemeRepository.qsRequestsGlass,
+                ::Pair,
+            ).collect { (nextSpec, requestsGlass) ->
                 var resetChanged = false
                 synchronized(lock) {
                     currentSpec = nextSpec
-                    if (!nextSpec.isEffectiveActive || !nextSpec.tiltEnabled) {
+                    currentQsRequestsGlass = requestsGlass
+                    if (!isEnvGlassActiveLocked() || !nextSpec.tiltEnabled) {
                         resetChanged = resetLightDirectionLocked()
                     }
                 }
@@ -368,9 +378,22 @@ class GlassLightTiltTracker @Inject constructor(
         }
     }
 
+    /**
+     * Glass lighting activates when global Liquid/Frosted Glass is effective OR when
+     * QS Studio explicitly requested `QsFillStyle.GLASS` and all hardware, power,
+     * Pure Black OLED, and high-contrast runtime floors pass.
+     */
+    private fun isEnvGlassActiveLocked(): Boolean =
+        currentSpec.isEffectiveActive ||
+            (currentQsRequestsGlass &&
+                currentSpec.windowBlurAllowed &&
+                !currentSpec.batterySaverActive &&
+                !currentSpec.pureBlackDarkActive &&
+                !currentSpec.highContrastActive)
+
     private fun isEnvAllowedLocked(): Boolean =
         isStarted &&
-            currentSpec.isEffectiveActive &&
+            isEnvGlassActiveLocked() &&
             currentSpec.tiltEnabled &&
             currentSpec.animationsEnabled &&
             isDisplayOn &&
@@ -431,7 +454,7 @@ class GlassLightTiltTracker @Inject constructor(
         var shouldDispatch = false
         synchronized(lock) {
             if (!isStarted || !isSensorRegistered || !isDisplayOn || !isAwake ||
-                !currentSpec.isEffectiveActive || !currentSpec.tiltEnabled
+                !isEnvGlassActiveLocked() || !currentSpec.tiltEnabled
             ) {
                 return
             }

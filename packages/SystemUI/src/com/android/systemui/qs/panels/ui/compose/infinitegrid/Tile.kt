@@ -492,20 +492,45 @@ fun ContentScope.Tile(
         }
 
         val outerShape = if (wantCircle && !classicStyle) RoundedCornerShape(0.dp) else tileShape
+        val includeIconContrast = !(isDualTarget && !iconOnly)
+        val steadyGlassColor = remember(
+            colors.background,
+            colors.label,
+            colors.secondaryLabel,
+            colors.icon,
+            glassTilesActive,
+            effectiveGlassSpec,
+            includeIconContrast,
+        ) {
+            if (glassTilesActive && effectiveGlassSpec != null) {
+                resolveQsTileGlassColor(
+                    baseColor = colors.background,
+                    labelColor = colors.label,
+                    secondaryLabelColor = colors.secondaryLabel,
+                    iconColor = colors.icon,
+                    spec = effectiveGlassSpec,
+                    includeIconContrast = includeIconContrast,
+                )
+            } else {
+                colors.background
+            }
+        }
         val outerColor: () -> Color =
             if (wantCircle || classicStyle) {
                 { Color.Transparent }
             } else {
                 {
                     val curColor = animatedColorState.value
-                    if (glassTilesActive && effectiveGlassSpec != null) {
+                    if (curColor == colors.background) {
+                        steadyGlassColor
+                    } else if (glassTilesActive && effectiveGlassSpec != null) {
                         resolveQsTileGlassColor(
                             baseColor = curColor,
                             labelColor = colors.label,
                             secondaryLabelColor = colors.secondaryLabel,
                             iconColor = colors.icon,
                             spec = effectiveGlassSpec,
-                            includeIconContrast = !(isDualTarget && !iconOnly),
+                            includeIconContrast = includeIconContrast,
                         )
                     } else {
                         curColor

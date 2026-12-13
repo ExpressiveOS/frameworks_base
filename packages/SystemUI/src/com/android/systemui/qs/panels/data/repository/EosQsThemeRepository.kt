@@ -24,6 +24,7 @@ import com.android.systemui.qs.panels.shared.model.EosQsIconShapeCatalog
 import com.android.systemui.qs.panels.shared.model.EosQsPreset
 import com.android.systemui.qs.panels.shared.model.EosQsThemeCodec
 import com.android.systemui.qs.panels.shared.model.EosQsThemeSpec
+import com.android.systemui.qs.panels.shared.model.QsFillStyle
 import com.android.systemui.qs.panels.shared.model.QsLabelMode
 import com.android.systemui.qs.panels.shared.model.SavedQsTheme
 import com.android.systemui.settings.UserFileManager
@@ -104,6 +105,21 @@ constructor(
 
     private val _themeSpec = MutableStateFlow(EosQsThemeSpec())
     val themeSpec: StateFlow<EosQsThemeSpec> = _themeSpec.asStateFlow()
+
+    private val _qsRequestsGlass = MutableStateFlow(false)
+    val qsRequestsGlass: StateFlow<Boolean> = _qsRequestsGlass.asStateFlow()
+
+    fun isTileGlassRequested(): Boolean = _themeSpec.value.fillStyle == QsFillStyle.GLASS
+
+    private fun publishThemeSpec(next: EosQsThemeSpec) {
+        _themeSpec.value = next
+        _qsRequestsGlass.value = next.fillStyle == QsFillStyle.GLASS
+    }
+
+    private inline fun updateThemeSpec(crossinline block: (EosQsThemeSpec) -> EosQsThemeSpec) {
+        _themeSpec.update { current -> block(current) }
+        _qsRequestsGlass.value = _themeSpec.value.fillStyle == QsFillStyle.GLASS
+    }
 
     private val _savedThemes = MutableStateFlow<List<SavedQsTheme>>(emptyList())
     val savedThemes: StateFlow<List<SavedQsTheme>> = _savedThemes.asStateFlow()
@@ -209,11 +225,12 @@ constructor(
 
     fun selectPreset(preset: EosQsPreset) {
         lateinit var next: EosQsThemeSpec
-        _themeSpec.update { current ->
+        updateThemeSpec { current ->
             next = EosQsThemeSpec.defaultForPreset(preset).copy(
                 columnsOverride = current.columnsOverride,
                 showVolumeSlider = current.showVolumeSlider,
                 brightnessSliderAtTop = current.brightnessSliderAtTop,
+                tileSpans = current.tileSpans,
                 customChrome = preset != EosQsPreset.EXPRESSIVE,
             ).normalized()
             next
@@ -230,7 +247,7 @@ constructor(
         transform: (EosQsThemeSpec) -> EosQsThemeSpec,
     ) {
         lateinit var next: EosQsThemeSpec
-        _themeSpec.update { current ->
+        updateThemeSpec { current ->
             val transformed = transform(current)
             val withChrome = if (markCustomChrome) {
                 transformed.copy(customChrome = true)
@@ -245,7 +262,7 @@ constructor(
 
     fun updateSpec(transform: (EosQsThemeSpec) -> EosQsThemeSpec) {
         lateinit var next: EosQsThemeSpec
-        _themeSpec.update { current ->
+        updateThemeSpec { current ->
             next = transform(current).copy(customChrome = true).normalized()
             next
         }
@@ -254,7 +271,7 @@ constructor(
 
     fun clearColumnsOverride() {
         lateinit var next: EosQsThemeSpec
-        _themeSpec.update { current ->
+        updateThemeSpec { current ->
             next = current.copy(columnsOverride = null).normalized()
             next
         }
@@ -264,7 +281,7 @@ constructor(
     fun clearTileSpan(tileSpec: String) {
         var modified = false
         lateinit var next: EosQsThemeSpec
-        _themeSpec.update { current ->
+        updateThemeSpec { current ->
             if (!current.tileSpans.containsKey(tileSpec)) {
                 next = current
                 current
@@ -283,7 +300,7 @@ constructor(
     fun clearAllTileSpans() {
         var modified = false
         lateinit var next: EosQsThemeSpec
-        _themeSpec.update { current ->
+        updateThemeSpec { current ->
             if (current.tileSpans.isEmpty()) {
                 next = current
                 current
@@ -301,7 +318,7 @@ constructor(
     fun retainTileSpans(activeSpecs: Set<String>) {
         var modified = false
         lateinit var next: EosQsThemeSpec
-        _themeSpec.update { current ->
+        updateThemeSpec { current ->
             val filtered = current.tileSpans.filterKeys { it in activeSpecs }
             if (filtered.size == current.tileSpans.size) {
                 next = current
@@ -320,7 +337,7 @@ constructor(
     fun resetCurrentPreset() {
         var hadColumnsOverride = false
         lateinit var next: EosQsThemeSpec
-        _themeSpec.update { current ->
+        updateThemeSpec { current ->
             hadColumnsOverride = current.columnsOverride != null
             next = EosQsThemeSpec.defaultForPreset(current.preset).copy(
                 columnsOverride = null,
@@ -334,13 +351,10 @@ constructor(
     }
 
     fun applyShareCode(code: String): Boolean {
-        val (parsed, optionalName) = EosQsThemeCodec.importShareCodeWithName(code) ?: return false
+        val parsed = EosQsThemeCodec.importShareCode(code) ?: return false
         val norm = parsed.normalized()
-        _themeSpec.value = norm
+        publishThemeSpec(norm)
         applySpecImmediate(norm, clearColumnsIfNull = false)
-        if (optionalName != null) {
-            saveSpecUnderName(norm, optionalName)
-        }
         return true
     }
 
@@ -447,7 +461,7 @@ constructor(
 
     private fun applySpecImmediate(next: EosQsThemeSpec, clearColumnsIfNull: Boolean) {
         val norm = next.normalized()
-        _themeSpec.value = norm
+        publishThemeSpec(norm)
         val targetUser = userTracker.userId
         val uState = stateForUser(targetUser)
         cancelPendingDebouncedWrite(targetUser)
@@ -469,9 +483,14 @@ constructor(
         val seq = uState.writeSeq.incrementAndGet()
         synchronized(uState.lock) {
             uState.pendingWriteCancel?.run()
-            uState.pendingWriteCancel = backgroundExecutor.executeDelayed(
+            var selfCancel: Runnable? = null
+            selfCancel = backgroundExecutor.executeDelayed(
                 {
-                    synchronized(uState.lock) { uState.pendingWriteCancel = null }
+                    synchronized(uState.lock) {
+                        if (uState.pendingWriteCancel === selfCancel) {
+                            uState.pendingWriteCancel = null
+                        }
+                    }
                     uState.inFlightWrites.incrementAndGet()
                     try {
                         if (uState.writeSeq.get() == seq) {
@@ -483,6 +502,7 @@ constructor(
                 },
                 WRITE_DEBOUNCE_MS,
             )
+            uState.pendingWriteCancel = selfCancel
         }
     }
 
@@ -584,7 +604,7 @@ constructor(
         if (onlyLegacyChanged) {
             var changed = false
             lateinit var norm: EosQsThemeSpec
-            _themeSpec.update { current ->
+            updateThemeSpec { current ->
                 var updated = current
                 if (Settings.System.QS_PANEL_STYLE in changedKeys) {
                     val panelStyle = readSystemInt(Settings.System.QS_PANEL_STYLE, 0, userId)
@@ -593,6 +613,7 @@ constructor(
                             columnsOverride = updated.columnsOverride,
                             showVolumeSlider = updated.showVolumeSlider,
                             brightnessSliderAtTop = updated.brightnessSliderAtTop,
+                            tileSpans = updated.tileSpans,
                             customChrome = true,
                         )
                         changed = true
@@ -601,6 +622,7 @@ constructor(
                             columnsOverride = updated.columnsOverride,
                             showVolumeSlider = updated.showVolumeSlider,
                             brightnessSliderAtTop = updated.brightnessSliderAtTop,
+                            tileSpans = updated.tileSpans,
                             customChrome = false,
                         )
                         changed = true
@@ -725,15 +747,19 @@ constructor(
         if (!legacyRaw.isNullOrBlank()) {
             val migrated = EosQsThemeCodec.decodeSavedThemes(legacyRaw)
             _savedThemes.value = migrated
-            if (prefs != null && migrated.isNotEmpty()) {
+            val committed = if (prefs != null && migrated.isNotEmpty()) {
                 prefs.edit()
                     .putString(
                         KEY_SAVED_LOOKS_JSON,
                         EosQsThemeCodec.encodeSavedThemesCompact(migrated),
                     )
-                    .apply()
+                    .commit()
+            } else {
+                false
             }
-            putSystemStringSafe(Settings.System.EOS_QS_SAVED_THEMES, null, userId)
+            if (committed) {
+                putSystemStringSafe(Settings.System.EOS_QS_SAVED_THEMES, null, userId)
+            }
             return
         }
         _savedThemes.value = emptyList()
@@ -812,13 +838,14 @@ constructor(
                 columnsOverride = next.columnsOverride,
                 showVolumeSlider = next.showVolumeSlider,
                 brightnessSliderAtTop = next.brightnessSliderAtTop,
+                tileSpans = next.tileSpans,
                 customChrome = fallbackPreset != EosQsPreset.EXPRESSIVE,
             )
         }
 
         val normalized = next.normalized()
         if (_themeSpec.value != normalized) {
-            _themeSpec.value = normalized
+            publishThemeSpec(normalized)
         }
     }
 

@@ -11,6 +11,7 @@ import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
 import com.android.systemui.eos.glass.model.GlassSurface
 import com.android.systemui.keyguard.domain.interactor.KeyguardInteractor
+import com.android.systemui.qs.panels.data.repository.EosQsThemeRepository
 import com.android.systemui.power.domain.interactor.PowerInteractor
 import com.android.systemui.shade.domain.interactor.ShadeInteractor
 import com.android.systemui.statusbar.NotificationLockscreenUserManager
@@ -33,6 +34,7 @@ import kotlinx.coroutines.launch
 class ShadeGlassTokenCoordinator @Inject constructor(
     @Application private val applicationScope: CoroutineScope,
     private val glassRepository: ExpressiveGlassRepository,
+    private val qsThemeRepository: EosQsThemeRepository,
     private val tiltTracker: GlassLightTiltTracker,
     private val shadeInteractor: ShadeInteractor,
     private val keyguardInteractor: KeyguardInteractor,
@@ -63,8 +65,9 @@ class ShadeGlassTokenCoordinator @Inject constructor(
             glassRepository.spec,
             powerInteractor.isAwake,
             shadeInteractor.isAnyExpanded,
-        ) { spec, awake, expanded ->
-            Triple(spec, awake, expanded)
+            qsThemeRepository.qsRequestsGlass,
+        ) { spec, awake, expanded, qsGlass ->
+            QuadEnv(spec, awake, expanded, qsGlass)
         }
         val notifFlow = combine(
             keyguardInteractor.isKeyguardVisible,
@@ -74,14 +77,26 @@ class ShadeGlassTokenCoordinator @Inject constructor(
             Triple(keyguardVisible, hasNotifs, hasPinned)
         }
         collectorJob = applicationScope.launch {
-            combine(envFlow, notifFlow, lockscreenNotifsAllowed) { env, notif, allowLockscreen ->
-                val (spec, awake, isExpanded) = env
+            combine(
+                envFlow,
+                notifFlow,
+                lockscreenNotifsAllowed,
+            ) { env, notif, allowLockscreen ->
                 val (keyguardVisible, hasNotifs, hasPinned) = notif
+                val spec = env.spec
+                val runtimeGlassAllowed =
+                    spec.windowBlurAllowed &&
+                        !spec.batterySaverActive &&
+                        !spec.pureBlackDarkActive &&
+                        !spec.highContrastActive
                 val notifGlass = spec.isSurfaceActive(GlassSurface.SHADE_NOTIFICATIONS)
-                val tileGlass = spec.isSurfaceActive(GlassSurface.QS_TILES)
+                // Respect global QS_TILES surface opt-out unless QS Studio explicitly
+                // selected LIQUID_GLASS / QsFillStyle.GLASS (still gated at runtime).
+                val tileGlass = spec.isSurfaceActive(GlassSurface.QS_TILES) ||
+                    (env.qsRequestsGlass && runtimeGlassAllowed)
                 val lockscreenVisible = keyguardVisible && allowLockscreen && hasNotifs
-                val visible = isExpanded || (notifGlass && (lockscreenVisible || hasPinned))
-                awake && spec.tiltEnabled && (notifGlass || tileGlass) && visible
+                val visible = env.isExpanded || (notifGlass && (lockscreenVisible || hasPinned))
+                env.awake && spec.tiltEnabled && (notifGlass || tileGlass) && visible
             }.distinctUntilChanged().collect { shouldHold ->
                 if (shouldHold && !tokenHeld) {
                     tokenHeld = true
@@ -109,4 +124,11 @@ class ShadeGlassTokenCoordinator @Inject constructor(
     override fun dump(pw: PrintWriter, args: Array<out String>) {
         pw.println("ShadeGlassTokenCoordinator: tokenHeld=$tokenHeld")
     }
+
+    private data class QuadEnv(
+        val spec: com.android.systemui.eos.glass.model.ExpressiveGlassSpec,
+        val awake: Boolean,
+        val isExpanded: Boolean,
+        val qsRequestsGlass: Boolean,
+    )
 }

@@ -30,7 +30,7 @@ import com.android.systemui.util.settings.GlobalSettings
 import com.android.systemui.util.settings.SecureSettings
 import com.android.systemui.util.settings.SystemSettings
 import java.io.PrintWriter
-import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.ConcurrentHashMap
 import java.util.function.Consumer
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -95,7 +95,7 @@ class ExpressiveGlassRepository @Inject constructor(
 
     private val uiModeManager: UiModeManager? =
         context.getSystemService(UiModeManager::class.java)
-    private val listeners = CopyOnWriteArraySet<Consumer<ExpressiveGlassSpec>>()
+    private val listeners = ConcurrentHashMap.newKeySet<Consumer<ExpressiveGlassSpec>>()
     private var isStarted: Boolean = false
     private var isPowerSaveActive: Boolean = false
     private var wmBlurEnabled: Boolean = true

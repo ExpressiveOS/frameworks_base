@@ -535,4 +535,65 @@ class ExpressiveGlassSpecTest : SysuiTestCase() {
         assertThat(sc.getLastDrawnRoundRect().paint.style).isEqualTo(Paint.Style.STROKE)
         bmp.recycle()
     }
+
+    @Test
+    fun resolveContrastSafeFillForThreeInks_matchesFixedInksArrayParity() {
+        val tints = listOf(0, 22, 50, 100)
+        val minAlphas = listOf(0x38, 0x8C)
+        val bg = 0xFF0B57D0.toInt()
+        val ink1 = 0xFFFFFFFF.toInt()
+        val ink2 = 0xFFE3ECFA.toInt()
+        val ink3 = 0xFFD0BCFF.toInt()
+        for (tint in tints) {
+            for (minAlpha in minAlphas) {
+                val arr3 = ExpressiveGlassSpec.resolveContrastSafeFillForFixedInks(
+                    baseTintRgb = bg,
+                    fixedInks = intArrayOf(ink1, ink2, ink3),
+                    minRatios = doubleArrayOf(4.5, 4.5, 3.0),
+                    tintPercent = tint,
+                    minAlpha = minAlpha,
+                )
+                val prim3 = ExpressiveGlassSpec.resolveContrastSafeFillForThreeInks(
+                    baseTintRgb = bg,
+                    ink1 = ink1,
+                    minRatio1 = 4.5,
+                    ink2 = ink2,
+                    minRatio2 = 4.5,
+                    ink3 = ink3,
+                    minRatio3 = 3.0,
+                    tintPercent = tint,
+                    minAlpha = minAlpha,
+                )
+                assertThat(prim3).isEqualTo(arr3)
+
+                val arr2 = ExpressiveGlassSpec.resolveContrastSafeFillForFixedInks(
+                    baseTintRgb = bg,
+                    fixedInks = intArrayOf(ink1, ink2),
+                    minRatios = doubleArrayOf(4.5, 4.5),
+                    tintPercent = tint,
+                    minAlpha = minAlpha,
+                )
+                val prim2 = ExpressiveGlassSpec.resolveContrastSafeFillForThreeInks(
+                    baseTintRgb = bg,
+                    ink1 = ink1,
+                    minRatio1 = 4.5,
+                    ink2 = ink2,
+                    minRatio2 = 4.5,
+                    tintPercent = tint,
+                    minAlpha = minAlpha,
+                )
+                assertThat(prim2).isEqualTo(arr2)
+            }
+        }
+
+        // Translucent base fill (e.g. unavailable tile at 0.58f) must not be halved.
+        val unavail = resolveQsTileGlassColor(
+            baseColor = ComposeColor(0xFFECE6F0).copy(alpha = 0.58f),
+            labelColor = ComposeColor(0xFF1D1B20),
+            secondaryLabelColor = ComposeColor(0xFF49454F),
+            iconColor = ComposeColor(0xFF1D1B20),
+            spec = ExpressiveGlassSpec(material = GlassMaterial.LIQUID),
+        )
+        assertThat(worstContrast(unavail.toArgb(), 0xFF1D1B20.toInt())).isAtLeast(4.5)
+    }
 }

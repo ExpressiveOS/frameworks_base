@@ -772,9 +772,10 @@ class ExpressivePieController @Inject constructor(
         val scalePercent = PieConfig.clampScale(
             readSystemInt(Settings.System.EOS_PIE_SCALE, PieConfig.DEFAULT_SCALE_PERCENT, userId)
         )
-        val actions = PieConfig.parseActions(
+        val rawActions = runCatching {
             systemSettings.getStringForUser(Settings.System.EOS_PIE_ACTIONS, userId)
-        )
+        }.getOrNull()
+        val actions = PieConfig.parseActions(rawActions)
 
         val wasEnabled = currentConfig.enabled
         currentConfig = PieConfig(

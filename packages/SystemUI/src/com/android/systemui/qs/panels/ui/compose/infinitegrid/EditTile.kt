@@ -218,6 +218,7 @@ import com.android.systemui.qs.panels.ui.compose.infinitegrid.EditModeTileDefaul
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.EditModeTileDefaults.GridBackgroundCornerRadius
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.EditModeTileDefaults.TilePlacementSpec
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.heightIn
@@ -335,8 +336,10 @@ fun DefaultEditTileGrid(
         0.dp
     }
 
-    BackHandler(enabled = showCustomizer) {
-        showCustomizer = false
+    if (LocalOnBackPressedDispatcherOwner.current != null) {
+        BackHandler(enabled = showCustomizer) {
+            showCustomizer = false
+        }
     }
 
     AutoSelectTiles(listState, selectionState)
@@ -1692,6 +1695,29 @@ private fun LazyGridItemScope.TileGridCell(
                 selectionState.select(cell.tile.tileSpec)
             }
 
+        val isDualLarge = cell.tile.isDualTarget && !cell.isIcon
+        val resolvedPreviewBg = remember(
+            colors.background,
+            colors.label,
+            colors.secondaryLabel,
+            colors.icon,
+            glassTilesActive,
+            effectiveGlassSpec,
+            isDualLarge,
+        ) {
+            if (glassTilesActive && effectiveGlassSpec != null) {
+                resolveQsTileGlassColor(
+                    baseColor = colors.background,
+                    labelColor = colors.label,
+                    secondaryLabelColor = colors.secondaryLabel,
+                    iconColor = colors.icon,
+                    spec = effectiveGlassSpec,
+                    includeIconContrast = !isDualLarge,
+                )
+            } else {
+                colors.background
+            }
+        }
         val selectActionLabel = stringResource(R.string.accessibility_qs_edit_select)
         val unselectActionLabel = stringResource(R.string.accessibility_qs_edit_unselect)
         val placeTileLabel = stringResource(R.string.accessibility_qs_edit_place_tile_action)
@@ -1807,20 +1833,7 @@ private fun LazyGridItemScope.TileGridCell(
                 .tileBackground(
                     cornerRadius = cellCornerRadius,
                     alpha = { containerAlpha },
-                    color = {
-                        if (glassTilesActive && effectiveGlassSpec != null) {
-                            resolveQsTileGlassColor(
-                                baseColor = colors.background,
-                                labelColor = colors.label,
-                                secondaryLabelColor = colors.secondaryLabel,
-                                iconColor = colors.icon,
-                                spec = effectiveGlassSpec,
-                                includeIconContrast = !(cell.tile.isDualTarget && !cell.isIcon),
-                            )
-                        } else {
-                            colors.background
-                        }
-                    },
+                    color = { resolvedPreviewBg },
                     iconOnly = cell.isIcon,
                     useCustomCorner = !isStockMode,
                 )
@@ -1849,7 +1862,7 @@ private fun LazyGridItemScope.TileGridCell(
                 Text(
                     text = stringResource(R.string.eos_qs_span_2x2),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = colors.label,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(top = 4.dp, end = 6.dp),

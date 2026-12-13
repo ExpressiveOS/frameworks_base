@@ -56,6 +56,8 @@ import com.android.systemui.qs.panels.shared.model.EosQsThemeSpec
 import androidx.compose.ui.semantics.getOrNull
 import com.android.systemui.common.shared.model.Icon
 import com.android.systemui.qs.panels.ui.compose.EosQsVolumeSliderBar
+import com.android.systemui.qs.ui.composable.QsBrightnessSettings
+import com.android.systemui.qs.ui.composable.shouldShowStandaloneVolumeSlider
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.TileColors
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.LargeTileContent
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.TileContainer
@@ -63,6 +65,7 @@ import com.android.systemui.qs.panels.ui.viewmodel.AccessibilityUiState
 import com.android.systemui.util.concurrency.FakeExecutor
 import com.android.systemui.util.time.FakeSystemClock
 import com.google.common.truth.Truth.assertThat
+import kotlin.math.roundToInt
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Rule
 import org.junit.Test
@@ -535,6 +538,47 @@ class EosQsVolumeAndPresetContrastTest : SysuiTestCase() {
                                             ColorUtils.calculateContrast(res.secondaryLabel, bg)
                                         ).isAtLeast(4.5)
 
+                                        // EditTile 2x2 badge uses res.label over resolved bg.
+                                        if (fill == QsFillStyle.GLASS && glassShaderActive) {
+                                            val gColor = resolveQsTileGlassColor(
+                                                baseColor = androidx.compose.ui.graphics.Color(
+                                                    res.background,
+                                                ),
+                                                labelColor = androidx.compose.ui.graphics.Color(
+                                                    res.label,
+                                                ),
+                                                secondaryLabelColor =
+                                                    androidx.compose.ui.graphics.Color(
+                                                        res.secondaryLabel,
+                                                    ),
+                                                iconColor = androidx.compose.ui.graphics.Color(
+                                                    res.icon,
+                                                ),
+                                                spec = ExpressiveGlassSpec(
+                                                    material = GlassMaterial.LIQUID,
+                                                ),
+                                                includeIconContrast = !(dual && !iconOnly),
+                                            )
+                                            val gArgb = Color.argb(
+                                                (gColor.alpha * 255f).roundToInt(),
+                                                (gColor.red * 255f).roundToInt(),
+                                                (gColor.green * 255f).roundToInt(),
+                                                (gColor.blue * 255f).roundToInt(),
+                                            )
+                                            assertThat(
+                                                ColorUtils.calculateContrast(
+                                                    res.label,
+                                                    ColorUtils.compositeColors(gArgb, Color.BLACK),
+                                                )
+                                            ).isAtLeast(4.5)
+                                            assertThat(
+                                                ColorUtils.calculateContrast(
+                                                    res.label,
+                                                    ColorUtils.compositeColors(gArgb, Color.WHITE),
+                                                )
+                                            ).isAtLeast(4.5)
+                                        }
+
                                         val iconBg = EosQsColorTokens.effectiveBackdropForContrast(
                                             bgArgb = res.iconBackground,
                                             panelBackdropArgb = palette.surfaceBackdrop,
@@ -658,5 +702,48 @@ class EosQsVolumeAndPresetContrastTest : SysuiTestCase() {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Flashlight").assertExists()
+    }
+
+    @Test
+    fun standaloneQsVolume_respectsUpgradeOptInAndShowVolumeToggle() {
+        val stockSpec = EosQsThemeSpec()
+        assertThat(
+            shouldShowStandaloneVolumeSlider(
+                showBrightnessSlider = false,
+                themeSpec = stockSpec,
+                brightnessSettings = QsBrightnessSettings(
+                    sliderAtTop = true,
+                    showSlider = 0,
+                    volumeMode = 3,
+                    hasExplicitVolumeSetting = false,
+                ),
+            )
+        ).isFalse()
+
+        assertThat(
+            shouldShowStandaloneVolumeSlider(
+                showBrightnessSlider = false,
+                themeSpec = stockSpec,
+                brightnessSettings = QsBrightnessSettings(
+                    sliderAtTop = true,
+                    showSlider = 0,
+                    volumeMode = 2,
+                    hasExplicitVolumeSetting = false,
+                ),
+            )
+        ).isTrue()
+
+        assertThat(
+            shouldShowStandaloneVolumeSlider(
+                showBrightnessSlider = false,
+                themeSpec = stockSpec.copy(showVolumeSlider = false),
+                brightnessSettings = QsBrightnessSettings(
+                    sliderAtTop = true,
+                    showSlider = 0,
+                    volumeMode = 3,
+                    hasExplicitVolumeSetting = true,
+                ),
+            )
+        ).isFalse()
     }
 }

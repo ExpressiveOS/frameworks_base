@@ -680,4 +680,113 @@ class EosQsThemeRepositoryTest : SysuiTestCase() {
             )
         ).isEqualTo(5)
     }
+
+    @Test
+    fun selectPreset_preservesTileSpansAndQsRequestsGlass_whileResetClearsSpans() {
+        repository.start()
+        bgExecutor.runAllReady()
+        mainExecutor.runAllReady()
+
+        repository.updateSpecNow {
+            EosQsThemeSpec.defaultForPreset(EosQsPreset.BENTO).copy(
+                tileSpans = mapOf("wifi" to TileSpan(2, 2)),
+            )
+        }
+        bgExecutor.runAllReady()
+        assertThat(repository.qsRequestsGlass.value).isFalse()
+
+        repository.selectPreset(EosQsPreset.LIQUID_GLASS)
+        bgExecutor.runAllReady()
+        assertThat(repository.themeSpec.value.spanFor("wifi")).isEqualTo(TileSpan(2, 2))
+        assertThat(repository.qsRequestsGlass.value).isTrue()
+        assertThat(repository.isTileGlassRequested()).isTrue()
+
+        repository.resetCurrentPreset()
+        bgExecutor.runAllReady()
+        assertThat(repository.themeSpec.value.tileSpans).isEmpty()
+        assertThat(repository.qsRequestsGlass.value).isTrue()
+    }
+
+    @Test
+    fun updateSpec_debounceRace_preservesPendingFlagUntilLatestCompletes() {
+        repository.start()
+        bgExecutor.runAllReady()
+        mainExecutor.runAllReady()
+
+        repository.updateSpec { it.copy(tileHeightDp = 64) }
+        fakeClock.advanceTime(60L)
+        repository.updateSpec { it.copy(tileHeightDp = 86) }
+        fakeClock.advanceTime(130L)
+        bgExecutor.runAllReady()
+
+        val saved = systemSettings.getStringForUser(
+            Settings.System.EOS_QS_THEME_SPEC,
+            UserHandle.USER_SYSTEM,
+        )
+        assertThat(EosQsThemeCodec.decode(saved).tileHeightDp).isEqualTo(86)
+    }
+
+    @Test
+    fun applyShareCode_withNameDoesNotSilentlyAutoSaveOrEvictSavedLooks() {
+        repository.start()
+        bgExecutor.runAllReady()
+        mainExecutor.runAllReady()
+
+        assertThat(repository.saveCurrentTheme("User Saved")).isTrue()
+        val code = EosQsThemeCodec.exportShareCode(
+            EosQsThemeSpec.defaultForPreset(EosQsPreset.BLUEPRINT),
+            name = "Pasted Look",
+        )
+        assertThat(repository.applyShareCode(code)).isTrue()
+        bgExecutor.runAllReady()
+
+        assertThat(repository.themeSpec.value.preset).isEqualTo(EosQsPreset.BLUEPRINT)
+        assertThat(repository.savedThemes.value).hasSize(1)
+        assertThat(repository.savedThemes.value[0].name).isEqualTo("User Saved")
+    }
+
+    @Test
+    fun reloadSavedThemes_keepsLegacySettingIfCommitFails_andClearsOnCommit() {
+        val spec = EosQsThemeSpec.defaultForPreset(EosQsPreset.BENTO)
+        val legacy = "[{\"n\":\"KeepMe\",\"s\":" +
+            EosQsThemeCodec.encode(spec) + "}]"
+        systemSettings.putStringForUser(
+            Settings.System.EOS_QS_SAVED_THEMES,
+            legacy,
+            UserHandle.USER_SYSTEM,
+        )
+        val failingFileMgr = mock<com.android.systemui.settings.UserFileManager>()
+        whenever(failingFileMgr.getSharedPreferences(any(), any(), any()))
+            .thenThrow(IllegalStateException("disk unavailable"))
+        val failRepo = EosQsThemeRepository(
+            context = mContext,
+            mainExecutor = mainExecutor,
+            backgroundExecutor = bgExecutor,
+            systemSettings = systemSettings,
+            secureSettings = secureSettings,
+            userTracker = userTracker,
+            userFileManager = failingFileMgr,
+        )
+        failRepo.start()
+        bgExecutor.runAllReady()
+        assertThat(failRepo.savedThemes.value).hasSize(1)
+        assertThat(
+            systemSettings.getStringForUser(
+                Settings.System.EOS_QS_SAVED_THEMES,
+                UserHandle.USER_SYSTEM,
+            )
+        ).isEqualTo(legacy)
+        failRepo.stop()
+
+        repository.start()
+        bgExecutor.runAllReady()
+        assertThat(repository.savedThemes.value).hasSize(1)
+        assertThat(repository.savedThemes.value[0].name).isEqualTo("KeepMe")
+        assertThat(
+            systemSettings.getStringForUser(
+                Settings.System.EOS_QS_SAVED_THEMES,
+                UserHandle.USER_SYSTEM,
+            )
+        ).isNull()
+    }
 }
