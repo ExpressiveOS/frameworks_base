@@ -1523,6 +1523,87 @@ class ExpressivePieControllerTest : SysuiTestCase() {
         }
     }
 
+    @Test
+    fun pieView_roundsRadialSliceCornersAndDrawsFrostedSemicirclePlatterTint() {
+        val frostedCfg = PieConfig(
+            enabled = true,
+            style = PieVisualStyle.FROSTED_GLASS,
+            showStatus = true,
+            actions = PieConfig.DEFAULT_ACTIONS,
+        )
+        val lightConfig = android.content.res.Configuration(mContext.resources.configuration).apply {
+            uiMode = (uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                android.content.res.Configuration.UI_MODE_NIGHT_NO
+        }
+        val darkConfig = android.content.res.Configuration(mContext.resources.configuration).apply {
+            uiMode = (uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+        }
+
+        val lightView = ExpressivePieView(mContext.createConfigurationContext(lightConfig))
+        assertThat(ExpressivePieView.SLICE_CORNER_RADIUS_DP).isEqualTo(9f)
+        assertThat(lightView.sliceCornerEffectRadiusPxForTest)
+            .isWithin(1e-3f)
+            .of(9f * lightView.resources.displayMetrics.density)
+        lightView.hardwareBlurAvailableOverrideForTest = true
+        lightView.show(frostedCfg, 0f, 1200f, false, 1080, 2400, 92, powerSaveMode = false)
+        lightView.measure(
+            View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.EXACTLY),
+        )
+        lightView.layout(0, 0, 1080, 2400)
+
+        val lightDrawnColors = mutableListOf<Int>()
+        var cornerEffectFillDraws = 0
+        var cornerEffectStrokeDraws = 0
+        val bmp = Bitmap.createBitmap(1080, 2400, Bitmap.Config.ARGB_8888)
+        val lightCanvas = object : Canvas(bmp) {
+            override fun drawPath(
+                path: android.graphics.Path,
+                paint: android.graphics.Paint,
+            ) {
+                lightDrawnColors.add(paint.color)
+                if (paint.pathEffect is android.graphics.CornerPathEffect) {
+                    if (paint.style == android.graphics.Paint.Style.FILL) {
+                        cornerEffectFillDraws++
+                    } else if (paint.style == android.graphics.Paint.Style.STROKE) {
+                        cornerEffectStrokeDraws++
+                    }
+                }
+                super.drawPath(path, paint)
+            }
+        }
+        lightView.draw(lightCanvas)
+        assertThat(cornerEffectFillDraws).isAtLeast(PieConfig.DEFAULT_ACTIONS.size)
+        assertThat(cornerEffectStrokeDraws).isAtLeast(PieConfig.DEFAULT_ACTIONS.size)
+        assertThat(lightDrawnColors.first()).isEqualTo(0x22FFFFFF)
+        lightView.dismissImmediate()
+
+        val darkView = ExpressivePieView(mContext.createConfigurationContext(darkConfig))
+        darkView.hardwareBlurAvailableOverrideForTest = true
+        darkView.show(frostedCfg, 0f, 1200f, false, 1080, 2400, 92, powerSaveMode = false)
+        darkView.measure(
+            View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.EXACTLY),
+        )
+        darkView.layout(0, 0, 1080, 2400)
+
+        val darkDrawnColors = mutableListOf<Int>()
+        val darkCanvas = object : Canvas(bmp) {
+            override fun drawPath(
+                path: android.graphics.Path,
+                paint: android.graphics.Paint,
+            ) {
+                darkDrawnColors.add(paint.color)
+                super.drawPath(path, paint)
+            }
+        }
+        darkView.draw(darkCanvas)
+        assertThat(darkDrawnColors.first()).isEqualTo(0x18FFFFFF)
+        darkView.dismissImmediate()
+        bmp.recycle()
+    }
+
     private fun assertWorstCaseContrast(fg: Int, bg: Int, minContrast: Double) {
         val overBlack = ColorUtils.compositeColors(bg, Color.BLACK)
         val overWhite = ColorUtils.compositeColors(bg, Color.WHITE)

@@ -1615,12 +1615,16 @@ private fun LazyGridItemScope.TileGridCell(
                 themeSpec.preset == EosQsPreset.BENTO ||
                 themeSpec.preset == EosQsPreset.SOFT_TONAL
             )
+    val previewCornerFallbackPx = with(LocalDensity.current) {
+        (if (isStockMode) effectiveTileHeight * 0.5f else cellCornerRadius).toPx()
+    }
     val previewGlassMod = if (glassTilesActive && effectiveGlassSpec != null) {
         Modifier.expressiveGlass(
             surface = GlassSurface.QS_TILES,
             shape = previewShape,
             repository = glassRepo,
             isLightTheme = isLightTheme,
+            cornerRadiusFallbackPx = previewCornerFallbackPx,
             specOverride = effectiveGlassSpec,
         )
     } else {

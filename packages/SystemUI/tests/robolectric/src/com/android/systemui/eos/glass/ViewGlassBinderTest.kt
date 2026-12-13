@@ -439,7 +439,7 @@ class ViewGlassBinderTest : SysuiTestCase() {
     }
 
     @Test
-    fun attach_clampsOverlayRimWidthToTenDpMax() {
+    fun attach_clampsOverlayRimWidthToFourDpMax() {
         val env = createStartedEnv(material = 2)
         env.systemSettings.putIntForUser(
             Settings.System.EOS_GLASS_RIM_WIDTH,
@@ -459,7 +459,7 @@ class ViewGlassBinderTest : SysuiTestCase() {
         val binder = ViewGlassBinder.attach(attachedChild, GlassSurface.DIALOGS, 24f)
         try {
             attachedChild.draw(Canvas(Bitmap.createBitmap(240, 160, Bitmap.Config.ARGB_8888)))
-            val maxExpectedPx = 10f * attachedChild.resources.displayMetrics.density
+            val maxExpectedPx = 4f * attachedChild.resources.displayMetrics.density
             assertThat(binder.lastRimWidthPxForTest).isAtMost(maxExpectedPx + 0.01f)
             assertThat(binder.lastRimWidthPxForTest).isGreaterThan(0f)
         } finally {

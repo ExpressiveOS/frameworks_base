@@ -11,6 +11,7 @@ import android.content.res.Configuration
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.CornerPathEffect
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
@@ -68,18 +69,28 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
 
     private val innerRect = RectF()
     private val outerRect = RectF()
+    private val platterRect = RectF()
     private val headerPillRect = RectF()
     private val combinedRingClipPath = Path()
+    private val platterPath = Path()
+    private val sliceCornerRadiusPx = dp(SLICE_CORNER_RADIUS_DP)
+    private val sliceCornerPathEffect = CornerPathEffect(sliceCornerRadiusPx)
 
+    private val platterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
+        pathEffect = sliceCornerPathEffect
     }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
+        pathEffect = sliceCornerPathEffect
     }
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
         maskFilter = BlurMaskFilter(dp(12f), BlurMaskFilter.Blur.OUTER)
+        pathEffect = sliceCornerPathEffect
     }
     private val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -200,6 +211,18 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
     @VisibleForTesting
     internal val headerTextColorForTest: Int
         get() = headerTextColor
+
+    @VisibleForTesting
+    internal val sliceCornerEffectRadiusPxForTest: Float
+        get() = if (
+            fillPaint.pathEffect === sliceCornerPathEffect &&
+            strokePaint.pathEffect === sliceCornerPathEffect &&
+            glowPaint.pathEffect === sliceCornerPathEffect
+        ) {
+            sliceCornerRadiusPx
+        } else {
+            0f
+        }
 
     init {
         isClickable = false
@@ -594,6 +617,11 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
             )
         }
         activeSliceCount = slotIdx
+        platterRect.set(pivotX - r3, pivotY - r3, pivotX + r3, pivotY + r3)
+        platterPath.reset()
+        platterPath.moveTo(pivotX, pivotY)
+        platterPath.arcTo(platterRect, startAngle, 180f, false)
+        platterPath.close()
         combinedRingClipPath.reset()
         for (i in 0 until activeSliceCount) {
             combinedRingClipPath.addPath(sliceSlots[i].path)
@@ -831,6 +859,16 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
             canvas.save()
             canvas.scale(openProgress, openProgress, pivotX, pivotY)
 
+            val drawFrostedPlatter =
+                (config.style == PieVisualStyle.FROSTED_GLASS ||
+                    glassSpec.isSurfaceActive(GlassSurface.PIE)) &&
+                    isBackdropBlurAllowed()
+            if (drawFrostedPlatter) {
+                platterPaint.color =
+                    if (isLightPieTheme()) PLATTER_TINT_LIGHT else PLATTER_TINT_DARK
+                canvas.drawPath(platterPath, platterPaint)
+            }
+
             val isNeon = config.style == PieVisualStyle.NEON
             // Skip BlurMaskFilter glow while animating or in Battery Saver to avoid per-frame blur rasterization.
             val drawNeonGlow = isNeon && !isPowerSaveActive && openProgress >= 0.999f
@@ -952,7 +990,10 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
     }
 
     companion object {
-        private const val SLICE_GAP_DEG = 1.5f
+        internal const val SLICE_CORNER_RADIUS_DP = 9f
+        internal const val PLATTER_TINT_DARK = 0x18FFFFFF
+        internal const val PLATTER_TINT_LIGHT = 0x22FFFFFF
+        private const val SLICE_GAP_DEG = 2.4f
         private const val ICON_SIZE_DP = 22f
         private const val HEADER_TEXT_SP = 13f
         private const val HEADER_VERTICAL_MARGIN_DP = 48f

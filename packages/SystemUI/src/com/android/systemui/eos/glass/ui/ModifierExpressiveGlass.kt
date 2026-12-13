@@ -23,17 +23,24 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
 import com.android.systemui.eos.glass.domain.GlassLightTiltTracker
 import com.android.systemui.eos.glass.model.ExpressiveGlassSpec
@@ -103,7 +110,87 @@ fun resolveQsTileGlassColor(
     return baseColor.copy(alpha = resolvedAlpha)
 }
 
-internal const val MAX_COMPOSE_RIM_DP = 10f
+internal const val MAX_COMPOSE_RIM_DP = 3.0f
+
+internal fun resolveShapeRadiiAndClipPath(
+    shape: Shape,
+    size: Size,
+    layoutDirection: LayoutDirection,
+    density: Density,
+    cornerRadiusFallbackPx: Float,
+    outRadii: FloatArray,
+    scratchComposePath: Path,
+): android.graphics.Path? {
+    if (shape is CornerBasedShape) {
+        val topStart = shape.topStart.toPx(size, density)
+        val topEnd = shape.topEnd.toPx(size, density)
+        val bottomEnd = shape.bottomEnd.toPx(size, density)
+        val bottomStart = shape.bottomStart.toPx(size, density)
+        val rTL = if (layoutDirection == LayoutDirection.Ltr) topStart else topEnd
+        val rTR = if (layoutDirection == LayoutDirection.Ltr) topEnd else topStart
+        val rBR = if (layoutDirection == LayoutDirection.Ltr) bottomEnd else bottomStart
+        val rBL = if (layoutDirection == LayoutDirection.Ltr) bottomStart else bottomEnd
+        outRadii[0] = rTL
+        outRadii[1] = rTR
+        outRadii[2] = rBR
+        outRadii[3] = rBL
+        scratchComposePath.reset()
+        scratchComposePath.addRoundRect(
+            RoundRect(
+                left = 0f,
+                top = 0f,
+                right = size.width,
+                bottom = size.height,
+                topLeftCornerRadius = CornerRadius(rTL, rTL),
+                topRightCornerRadius = CornerRadius(rTR, rTR),
+                bottomRightCornerRadius = CornerRadius(rBR, rBR),
+                bottomLeftCornerRadius = CornerRadius(rBL, rBL),
+            )
+        )
+        return scratchComposePath.asAndroidPath()
+    }
+    return when (val outline = shape.createOutline(size, layoutDirection, density)) {
+        is Outline.Rounded -> {
+            outRadii[0] = outline.roundRect.topLeftCornerRadius.x
+            outRadii[1] = outline.roundRect.topRightCornerRadius.x
+            outRadii[2] = outline.roundRect.bottomRightCornerRadius.x
+            outRadii[3] = outline.roundRect.bottomLeftCornerRadius.x
+            scratchComposePath.reset()
+            scratchComposePath.addRoundRect(outline.roundRect)
+            scratchComposePath.asAndroidPath()
+        }
+        is Outline.Rectangle -> {
+            outRadii[0] = 0f
+            outRadii[1] = 0f
+            outRadii[2] = 0f
+            outRadii[3] = 0f
+            if (outline.rect.left == 0f &&
+                outline.rect.top == 0f &&
+                outline.rect.right == size.width &&
+                outline.rect.bottom == size.height
+            ) {
+                null
+            } else {
+                scratchComposePath.reset()
+                scratchComposePath.addRect(outline.rect)
+                scratchComposePath.asAndroidPath()
+            }
+        }
+        is Outline.Generic -> {
+            val b = outline.path.getBounds()
+            val autoR = if (cornerRadiusFallbackPx > 0f) {
+                cornerRadiusFallbackPx
+            } else {
+                (minOf(b.width, b.height) * 0.5f).coerceAtLeast(0f)
+            }
+            outRadii[0] = autoR
+            outRadii[1] = autoR
+            outRadii[2] = autoR
+            outRadii[3] = autoR
+            outline.path.asAndroidPath()
+        }
+    }
+}
 
 internal fun resolveComposeGlassBackTintAlpha(
     surface: GlassSurface,
@@ -197,9 +284,11 @@ fun Modifier.expressiveGlass(
     val spec = specOverride ?: repoSpec ?: return this
     val active = spec.isSurfaceActive(surface)
 
+    val ownsTiltToken =
+        surface != GlassSurface.QS_TILES && surface != GlassSurface.SHADE_NOTIFICATIONS
     val token = remember { Any() }
-    DisposableEffect(tiltTracker, active, spec.tiltEnabled) {
-        if (active && spec.tiltEnabled && tiltTracker != null) {
+    DisposableEffect(tiltTracker, active, spec.tiltEnabled, ownsTiltToken) {
+        if (ownsTiltToken && active && spec.tiltEnabled && tiltTracker != null) {
             tiltTracker.onSurfaceShown(token)
         } else {
             tiltTracker?.onSurfaceHidden(token)
@@ -224,6 +313,8 @@ fun Modifier.expressiveGlass(
     val renderer = remember { GlassShaderRenderer() }
     val backdropTintPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
     val backdropRectF = remember { RectF() }
+    val scratchRadii = remember { FloatArray(4) }
+    val scratchComposePath = remember { Path() }
 
     val touchModifier = if (spec.touchGlowEnabled) {
         Modifier.pointerInput(surface, spec.animationsEnabled) {
@@ -265,62 +356,49 @@ fun Modifier.expressiveGlass(
     return this
         .then(touchModifier)
         .drawWithContent {
-            val rTL: Float
-            val rTR: Float
-            val rBR: Float
-            val rBL: Float
-            if (shape is CornerBasedShape) {
-                rTL = shape.topStart.toPx(size, this)
-                rTR = shape.topEnd.toPx(size, this)
-                rBR = shape.bottomEnd.toPx(size, this)
-                rBL = shape.bottomStart.toPx(size, this)
-            } else {
-                when (val outline = shape.createOutline(size, layoutDirection, this)) {
-                    is Outline.Rounded -> {
-                        rTL = outline.roundRect.topLeftCornerRadius.x
-                        rTR = outline.roundRect.topRightCornerRadius.x
-                        rBR = outline.roundRect.bottomRightCornerRadius.x
-                        rBL = outline.roundRect.bottomLeftCornerRadius.x
-                    }
-                    is Outline.Rectangle -> {
-                        rTL = 0f
-                        rTR = 0f
-                        rBR = 0f
-                        rBL = 0f
-                    }
-                    is Outline.Generic -> {
-                        rTL = cornerRadiusFallbackPx
-                        rTR = cornerRadiusFallbackPx
-                        rBR = cornerRadiusFallbackPx
-                        rBL = cornerRadiusFallbackPx
-                    }
-                }
-            }
+            val clipPath = resolveShapeRadiiAndClipPath(
+                shape = shape,
+                size = size,
+                layoutDirection = layoutDirection,
+                density = this,
+                cornerRadiusFallbackPx = cornerRadiusFallbackPx,
+                outRadii = scratchRadii,
+                scratchComposePath = scratchComposePath,
+            )
 
             val lightDir = lightDirState?.value ?: ExpressiveGlassShader.DEFAULT_LIGHT_DIR
             val currentTouchAlpha = if (spec.touchGlowEnabled) touchAlphaAnim.value else 0f
             drawIntoCanvas { canvas ->
-                drawComposeGlassBackdrop(
-                    canvas = canvas.nativeCanvas,
-                    width = size.width,
-                    height = size.height,
-                    radiusTopLeft = rTL,
-                    radiusTopRight = rTR,
-                    radiusBottomRight = rBR,
-                    radiusBottomLeft = rBL,
-                    surface = surface,
-                    spec = spec,
-                    density = density,
-                    lightDir = lightDir,
-                    touchX = touchState.x,
-                    touchY = touchState.y,
-                    touchAlpha = currentTouchAlpha,
-                    isLightTheme = isLightTheme,
-                    applyBackdropTint = applyBackdropTint,
-                    renderer = renderer,
-                    backdropTintPaint = backdropTintPaint,
-                    backdropRectF = backdropRectF,
-                )
+                val nativeCanvas = canvas.nativeCanvas
+                val save = nativeCanvas.save()
+                if (clipPath != null) {
+                    nativeCanvas.clipPath(clipPath)
+                }
+                try {
+                    drawComposeGlassBackdrop(
+                        canvas = nativeCanvas,
+                        width = size.width,
+                        height = size.height,
+                        radiusTopLeft = scratchRadii[0],
+                        radiusTopRight = scratchRadii[1],
+                        radiusBottomRight = scratchRadii[2],
+                        radiusBottomLeft = scratchRadii[3],
+                        surface = surface,
+                        spec = spec,
+                        density = density,
+                        lightDir = lightDir,
+                        touchX = touchState.x,
+                        touchY = touchState.y,
+                        touchAlpha = currentTouchAlpha,
+                        isLightTheme = isLightTheme,
+                        applyBackdropTint = applyBackdropTint,
+                        renderer = renderer,
+                        backdropTintPaint = backdropTintPaint,
+                        backdropRectF = backdropRectF,
+                    )
+                } finally {
+                    nativeCanvas.restoreToCount(save)
+                }
             }
 
             drawContent()

@@ -226,7 +226,7 @@ class ViewGlassBinder private constructor(
     }
 
     companion object {
-        private const val MAX_OVERLAY_RIM_DP = 10f
+        private const val MAX_OVERLAY_RIM_DP = 4.0f
 
         @JvmStatic
         @JvmOverloads
