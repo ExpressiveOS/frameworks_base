@@ -29,6 +29,7 @@ import androidx.annotation.VisibleForTesting
 import androidx.core.graphics.ColorUtils
 import com.android.internal.graphics.drawable.BackgroundBlurDrawable
 import com.android.systemui.res.R
+import java.text.NumberFormat
 import java.util.Date
 import java.util.EnumMap
 import java.util.function.Consumer
@@ -40,8 +41,8 @@ import kotlin.math.sin
  * Renders the dual-ring semicircular Pie overlay with Material 3 Expressive visual styles
  * ([PieVisualStyle.CLASSIC], [PieVisualStyle.FROSTED_GLASS], [PieVisualStyle.NEON]), pre-allocated
  * draw geometry (zero allocations or drawable mutations in [onDraw]), cross-window
- * [BackgroundBlurDrawable] behind Frosted Glass, Pure Black OLED suspension, and an optional
- * non-overlapping status header pill.
+ * [BackgroundBlurDrawable] behind Frosted Glass, Pure Black OLED and Battery Saver power
+ * optimizations, WCAG-verified fills/inks, and an optional non-overlapping status header pill.
  */
 class ExpressivePieView(context: Context) : FrameLayout(context) {
 
@@ -104,7 +105,8 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
     private val canvasView: PieCanvasView = PieCanvasView(context)
 
     private var config: PieConfig = PieConfig()
-    private var currentRadii: PieRingRadii = PieConfig.computeRadii(density, 1f)
+    internal var currentRadii: PieRingRadii = PieConfig.computeRadii(density, 1f)
+        private set
     private var pivotX: Float = 0f
     private var pivotY: Float = 0f
     private var onRightEdge: Boolean = false
@@ -143,6 +145,9 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
 
     var selectedAction: PieActionId? = null
         private set
+
+    private val isPowerSaveActive: Boolean
+        get() = powerSaveFromController || powerManager?.isPowerSaveMode == true
 
     @VisibleForTesting
     internal var hardwareBlurAvailableOverrideForTest: Boolean? = null
@@ -187,6 +192,8 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
         isClickable = false
         isFocusable = false
         layoutDirection = LAYOUT_DIRECTION_LTR
+        accessibilityPaneTitle = context.getString(R.string.eos_pie_overlay_title)
+        accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         addView(backdropView)
         addView(
             canvasView,
@@ -194,6 +201,8 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
         )
         preloadIcons()
     }
+
+    override fun hasOverlappingRendering(): Boolean = false
 
     fun innerMinPx(scale: Float): Float = PieConfig.computeRadii(density, scale).innerMinPx
     fun innerMaxPx(scale: Float): Float = PieConfig.computeRadii(density, scale).innerMaxPx
@@ -224,6 +233,7 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
         this.disableWindowBlurs = disableWindowBlurs
         this.userContext = if (userContext.resources != null) userContext else context
         this.selectedAction = null
+        this.contentDescription = null
         refreshCrossWindowBlurEnabled()
 
         resolveColors()
@@ -233,13 +243,14 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
         canvasView.invalidate()
     }
 
-    fun updateSelection(action: PieActionId?) {
+    fun updateSelection(action: PieActionId?, accessibleLabel: CharSequence? = null) {
         if (selectedAction == action) return
         selectedAction = action
         for (i in 0 until activeSliceCount) {
             sliceSlots[i].active = sliceSlots[i].action == action
         }
         applyIconTints()
+        contentDescription = if (action != null) accessibleLabel else null
         if (action != null) {
             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         }
@@ -255,6 +266,7 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
         openAnimator = null
         clearBackdropBlur()
         selectedAction = null
+        contentDescription = null
     }
 
     override fun onAttachedToWindow() {
@@ -337,27 +349,51 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
 
         when (config.style) {
             PieVisualStyle.CLASSIC -> {
-                idleFillColor = ColorUtils.setAlphaComponent(surfaceHigh, 0xF0)
-                activeFillColor = primary
+                val (idleBg, idleInk) = resolveContrastPair(
+                    ColorUtils.setAlphaComponent(surfaceHigh, 0xF0),
+                    Color.WHITE,
+                    onSurface,
+                    3.0,
+                )
+                val (activeBg, activeInk) = resolveContrastPair(
+                    primary,
+                    onPrimary,
+                    darkInk,
+                    3.0,
+                )
+                val (hdrBg, hdrInk) = resolveContrastPair(
+                    ColorUtils.setAlphaComponent(surfaceHigh, 0xF0),
+                    Color.WHITE,
+                    onSurface,
+                    4.5,
+                )
+                idleFillColor = idleBg
+                idleIconTint = idleInk
+                activeFillColor = activeBg
+                activeIconTint = activeInk
                 idleStrokeColor = ColorUtils.setAlphaComponent(outline, 0x80)
                 activeStrokeColor = ColorUtils.setAlphaComponent(Color.WHITE, 0x60)
-                idleIconTint = pickWorstCaseContrastTint(idleFillColor, Color.WHITE, onSurface, 3.0)
-                activeIconTint = pickWorstCaseContrastTint(activeFillColor, onPrimary, darkInk, 3.0)
                 neonGlowColor = accent
                 strokePx = dp(1f)
-                headerBgColor = ColorUtils.setAlphaComponent(surfaceHigh, 0xF0)
+                headerBgColor = hdrBg
                 headerStrokeColor = idleStrokeColor
-                headerTextColor = pickWorstCaseContrastTint(headerBgColor, Color.WHITE, onSurface, 4.5)
+                headerTextColor = hdrInk
             }
 
             PieVisualStyle.FROSTED_GLASS -> {
                 if (pureBlackActive) {
+                    val (activeBg, activeInk) = resolveContrastPair(
+                        primary,
+                        onPrimary,
+                        Color.WHITE,
+                        3.0,
+                    )
                     idleFillColor = 0xFF000000.toInt()
-                    activeFillColor = primary
+                    activeFillColor = activeBg
                     idleStrokeColor = ColorUtils.setAlphaComponent(outline, 0xCC)
                     activeStrokeColor = Color.WHITE
                     idleIconTint = Color.WHITE
-                    activeIconTint = pickWorstCaseContrastTint(activeFillColor, onPrimary, Color.WHITE, 3.0)
+                    activeIconTint = activeInk
                     neonGlowColor = accent
                     strokePx = dp(1.25f)
                     headerBgColor = 0xFF000000.toInt()
@@ -368,78 +404,124 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
                     val frostBase = if (nightMode) 0xFF1F2430.toInt() else 0xFFF4F7FC.toInt()
                     val idleAlpha = if (blurActive) 0x8C else 0xEA
                     val activeAlpha = if (blurActive) 0xD9 else 0xF2
-                    val headerAlpha = if (blurActive) 0x99 else 0xEC
-                    idleFillColor = ColorUtils.setAlphaComponent(frostBase, idleAlpha)
-                    activeFillColor = ColorUtils.setAlphaComponent(accent, activeAlpha)
+                    val headerAlpha = when {
+                        !blurActive -> 0xEC
+                        nightMode -> 0xB8
+                        else -> 0x99
+                    }
+                    val (idleBg, idleInk) = resolveContrastPair(
+                        ColorUtils.setAlphaComponent(frostBase, idleAlpha),
+                        Color.WHITE,
+                        darkInk,
+                        3.0,
+                    )
+                    val (activeBg, activeInk) = resolveContrastPair(
+                        ColorUtils.setAlphaComponent(accent, activeAlpha),
+                        Color.WHITE,
+                        darkInk,
+                        3.0,
+                    )
+                    val (hdrBg, hdrInk) = resolveContrastPair(
+                        ColorUtils.setAlphaComponent(frostBase, headerAlpha),
+                        Color.WHITE,
+                        darkInk,
+                        4.5,
+                    )
+                    idleFillColor = idleBg
+                    idleIconTint = idleInk
+                    activeFillColor = activeBg
+                    activeIconTint = activeInk
                     idleStrokeColor = ColorUtils.setAlphaComponent(Color.WHITE, if (nightMode) 0x66 else 0xCC)
                     activeStrokeColor = ColorUtils.setAlphaComponent(Color.WHITE, 0xE6)
-                    idleIconTint = pickWorstCaseContrastTint(idleFillColor, Color.WHITE, darkInk, 3.0)
-                    activeIconTint = pickWorstCaseContrastTint(activeFillColor, Color.WHITE, darkInk, 3.0)
                     neonGlowColor = accent
                     strokePx = dp(1.25f)
-                    headerBgColor = ColorUtils.setAlphaComponent(frostBase, headerAlpha)
+                    headerBgColor = hdrBg
                     headerStrokeColor = idleStrokeColor
-                    headerTextColor = pickWorstCaseContrastTint(headerBgColor, Color.WHITE, darkInk, 4.5)
+                    headerTextColor = hdrInk
                 }
             }
 
             PieVisualStyle.NEON -> {
-                idleFillColor = 0xE00D1017.toInt()
-                activeFillColor = ColorUtils.compositeColors(
+                val activeBase = ColorUtils.compositeColors(
                     ColorUtils.setAlphaComponent(accent, 0x55),
                     0xE60D1017.toInt(),
                 )
+                val (idleBg, idleInk) = resolveContrastPair(0xE00D1017.toInt(), Color.WHITE, darkInk, 3.0)
+                val (activeBg, activeInk) = resolveContrastPair(activeBase, Color.WHITE, darkInk, 3.0)
+                val (hdrBg, hdrInk) = resolveContrastPair(0xE80D1017.toInt(), Color.WHITE, darkInk, 4.5)
+                idleFillColor = idleBg
+                idleIconTint = idleInk
+                activeFillColor = activeBg
+                activeIconTint = activeInk
                 idleStrokeColor = ColorUtils.setAlphaComponent(accent, 0x8A)
                 activeStrokeColor = accent
-                idleIconTint = pickWorstCaseContrastTint(idleFillColor, Color.WHITE, darkInk, 3.0)
-                activeIconTint = pickWorstCaseContrastTint(activeFillColor, Color.WHITE, darkInk, 3.0)
                 neonGlowColor = ColorUtils.setAlphaComponent(accent, 0xCC)
                 strokePx = dp(1.75f)
-                headerBgColor = 0xE80D1017.toInt()
+                headerBgColor = hdrBg
                 headerStrokeColor = accent
-                headerTextColor = pickWorstCaseContrastTint(headerBgColor, Color.WHITE, darkInk, 4.5)
+                headerTextColor = hdrInk
             }
         }
         glowPaint.color = neonGlowColor
         strokePaint.strokeWidth = strokePx
     }
 
-    private fun pickWorstCaseContrastTint(
-        fillColor: Int,
+    /**
+     * Ensures worst-case contrast across both black and white backdrops strictly meets [minRatio].
+     * If translucent alpha causes both preferred inks to drop below [minRatio], steps fill alpha
+     * upward (up to 0xFF) until contrast clears [minRatio].
+     */
+    private fun resolveContrastPair(
+        baseFillColor: Int,
         preferredLight: Int,
         preferredDark: Int,
         minRatio: Double,
-    ): Int {
-        val alpha = Color.alpha(fillColor)
-        if (alpha >= 0xF8) {
-            val opaque = ColorUtils.setAlphaComponent(fillColor, 0xFF)
-            val cLight = ColorUtils.calculateContrast(preferredLight, opaque)
-            val cDark = ColorUtils.calculateContrast(preferredDark, opaque)
-            return if (cLight >= cDark) preferredLight else preferredDark
+    ): Pair<Int, Int> {
+        var alpha = Color.alpha(baseFillColor).coerceIn(0, 0xFF)
+        while (true) {
+            val candidateFill = ColorUtils.setAlphaComponent(baseFillColor, alpha)
+            val ink = bestWorstCaseInkOrNull(candidateFill, preferredLight, preferredDark, minRatio)
+                ?: bestWorstCaseInkOrNull(candidateFill, Color.WHITE, Color.BLACK, minRatio)
+            if (ink != null) {
+                return candidateFill to ink
+            }
+            if (alpha >= 0xFF) break
+            alpha = minOf(0xFF, alpha + 8)
         }
-        val overBlack = ColorUtils.compositeColors(fillColor, Color.BLACK)
-        val overWhite = ColorUtils.compositeColors(fillColor, Color.WHITE)
-        val lightWorst = minOf(
-            ColorUtils.calculateContrast(preferredLight, overBlack),
-            ColorUtils.calculateContrast(preferredLight, overWhite),
-        )
-        val darkWorst = minOf(
-            ColorUtils.calculateContrast(preferredDark, overBlack),
-            ColorUtils.calculateContrast(preferredDark, overWhite),
-        )
-        val candidate = if (lightWorst >= darkWorst) preferredLight else preferredDark
-        val bestWorst = maxOf(lightWorst, darkWorst)
-        if (bestWorst >= minRatio) return candidate
+        val opaque = ColorUtils.setAlphaComponent(baseFillColor, 0xFF)
+        val whiteContrast = ColorUtils.calculateContrast(Color.WHITE, opaque)
+        val blackContrast = ColorUtils.calculateContrast(Color.BLACK, opaque)
+        return opaque to if (whiteContrast >= blackContrast) Color.WHITE else Color.BLACK
+    }
 
-        val pureWhiteWorst = minOf(
-            ColorUtils.calculateContrast(Color.WHITE, overBlack),
-            ColorUtils.calculateContrast(Color.WHITE, overWhite),
-        )
-        val pureDarkWorst = minOf(
-            ColorUtils.calculateContrast(0xFF111318.toInt(), overBlack),
-            ColorUtils.calculateContrast(0xFF111318.toInt(), overWhite),
-        )
-        return if (pureWhiteWorst >= pureDarkWorst) Color.WHITE else 0xFF111318.toInt()
+    private fun bestWorstCaseInkOrNull(
+        fillColor: Int,
+        lightInk: Int,
+        darkInk: Int,
+        minRatio: Double,
+    ): Int? {
+        val alpha = Color.alpha(fillColor)
+        val lightWorst: Double
+        val darkWorst: Double
+        if (alpha >= 0xFE) {
+            val opaque = ColorUtils.setAlphaComponent(fillColor, 0xFF)
+            lightWorst = ColorUtils.calculateContrast(lightInk, opaque)
+            darkWorst = ColorUtils.calculateContrast(darkInk, opaque)
+        } else {
+            val overBlack = ColorUtils.compositeColors(fillColor, Color.BLACK)
+            val overWhite = ColorUtils.compositeColors(fillColor, Color.WHITE)
+            lightWorst = minOf(
+                ColorUtils.calculateContrast(lightInk, overBlack),
+                ColorUtils.calculateContrast(lightInk, overWhite),
+            )
+            darkWorst = minOf(
+                ColorUtils.calculateContrast(darkInk, overBlack),
+                ColorUtils.calculateContrast(darkInk, overWhite),
+            )
+        }
+        val bestWorst = maxOf(lightWorst, darkWorst)
+        if (bestWorst < minRatio) return null
+        return if (lightWorst >= darkWorst) lightInk else darkInk
     }
 
     private fun rebuildGeometry(viewportWidth: Int, viewportHeight: Int) {
@@ -490,7 +572,8 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
 
         if (config.showStatus) {
             val timeStr = DateFormat.getTimeFormat(userContext).format(Date(System.currentTimeMillis()))
-            statusLabel = "$timeStr · ${batteryLevel}%"
+            val batteryStr = NumberFormat.getPercentInstance().format(batteryLevel / 100.0)
+            statusLabel = context.getString(R.string.eos_pie_status_header, timeStr, batteryStr)
             val minTopY = dp(HEADER_VERTICAL_MARGIN_DP)
             val maxBottomY = (viewportHeight.toFloat() - minTopY).coerceAtLeast(minTopY + dp(28f))
             val pillHalfW = (headerTextPaint.measureText(statusLabel) * 0.5f) + dp(14f)
@@ -607,8 +690,7 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
     }
 
     private fun isBackdropBlurAllowed(): Boolean {
-        if (pureBlackActive || disableWindowBlurs) return false
-        if (powerSaveFromController || powerManager?.isPowerSaveMode == true) return false
+        if (pureBlackActive || disableWindowBlurs || isPowerSaveActive) return false
         return hardwareBlurAvailableOverrideForTest ?: crossWindowBlurEnabled
     }
 
@@ -647,7 +729,8 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
 
     private fun startOpenAnimation() {
         openAnimator?.cancel()
-        if (!ValueAnimator.areAnimatorsEnabled()) {
+        // In Battery Saver (or when animators are disabled), skip open animation to save GPU/frame power.
+        if (!ValueAnimator.areAnimatorsEnabled() || isPowerSaveActive) {
             openProgress = 1f
             alpha = 1f
             if (backdropView.visibility == VISIBLE) {
@@ -683,6 +766,8 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
 
     private inner class PieCanvasView(context: Context) : View(context) {
 
+        override fun hasOverlappingRendering(): Boolean = false
+
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             if (activeSliceCount <= 0) return
@@ -691,9 +776,11 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
             canvas.scale(openProgress, openProgress, pivotX, pivotY)
 
             val isNeon = config.style == PieVisualStyle.NEON
+            // Skip BlurMaskFilter glow while animating or in Battery Saver to avoid per-frame blur rasterization.
+            val drawNeonGlow = isNeon && !isPowerSaveActive && openProgress >= 0.999f
             for (i in 0 until activeSliceCount) {
                 val slot = sliceSlots[i]
-                if (isNeon && slot.active) {
+                if (drawNeonGlow && slot.active) {
                     canvas.drawPath(slot.path, glowPaint)
                 }
                 fillPaint.color = if (slot.active) activeFillColor else idleFillColor

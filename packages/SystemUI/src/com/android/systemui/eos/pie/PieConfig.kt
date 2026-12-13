@@ -80,14 +80,10 @@ data class PieConfig(
     val scalePercent: Int = DEFAULT_SCALE_PERCENT,
     val actions: List<PieActionId> = DEFAULT_ACTIONS,
 ) {
-    val innerActions: List<PieActionId>
-        get() = actions.take(MAX_INNER_ACTIONS)
-
-    val outerActions: List<PieActionId>
-        get() = actions.drop(MAX_INNER_ACTIONS)
-
-    val scaleFactor: Float
-        get() = clampScale(scalePercent) / 100f
+    // Stored as vals so ACTION_MOVE hit-testing allocates zero lists.
+    val innerActions: List<PieActionId> = actions.take(MAX_INNER_ACTIONS)
+    val outerActions: List<PieActionId> = actions.drop(MAX_INNER_ACTIONS)
+    val scaleFactor: Float = clampScale(scalePercent) / 100f
 
     fun isInTriggerZone(
         x: Float,
@@ -125,6 +121,7 @@ data class PieConfig(
             "back,home,recents,notifications,flashlight,screenshot,power"
 
         private const val INNER_MIN_DP = 36f
+        private const val MIN_INNER_RADIUS_DP = 28f
         private const val INNER_BASE_DEPTH_DP = 48f
         private const val RING_GAP_DP = 4f
         private const val OUTER_BASE_DEPTH_DP = 52f
@@ -165,13 +162,16 @@ data class PieConfig(
 
         /**
          * Computes concentric inner/outer band radii in pixels, preserving the baseline
-         * 36/84/88/140dp proportions at `scale >= 1.0` while maintaining ergonomic touch target
-         * depths (>= 48dp inner, >= 44dp outer) down to `60%` scale.
+         * 36/84/88/140dp proportions at `scale >= 1.0`, keeping `innerMinPx >= 28dp` (beyond the
+         * 24dp edge trigger strip even at 60% scale), and keeping >= 48dp/44dp touch depths.
          */
         fun computeRadii(density: Float, scaleFactor: Float): PieRingRadii {
             val safeDensity = if (density > 0f) density else 1f
             val safeScale = scaleFactor.coerceIn(MIN_SCALE_PERCENT / 100f, MAX_SCALE_PERCENT / 100f)
-            val innerMin = INNER_MIN_DP * safeDensity * safeScale
+            val innerMin = maxOf(
+                INNER_MIN_DP * safeDensity * safeScale,
+                MIN_INNER_RADIUS_DP * safeDensity,
+            )
             val innerDepth = maxOf(
                 INNER_BASE_DEPTH_DP * safeDensity * safeScale,
                 MIN_INNER_TOUCH_DEPTH_DP * safeDensity,

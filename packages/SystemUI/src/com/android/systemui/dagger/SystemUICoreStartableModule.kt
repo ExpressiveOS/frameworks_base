@@ -35,10 +35,10 @@ import com.android.systemui.complication.DreamClockTimeComplication
 import com.android.systemui.dagger.qualifiers.PerUser
 import com.android.systemui.display.VehicleMotionCuesService
 import com.android.systemui.dreams.AssistantAttentionMonitor
-import com.android.systemui.eos.pie.ExpressivePieController
 import com.android.systemui.dreams.DreamMonitor
 import com.android.systemui.dreams.DreamOverlayRegistrant
 import com.android.systemui.dreams.homecontrols.system.HomeControlsDreamStartable
+import com.android.systemui.eos.pie.ExpressivePieController
 import com.android.systemui.globalactions.GlobalActionsComponent
 import com.android.systemui.haptics.msdl.MSDLCoreStartable
 import com.android.systemui.keyboard.KeyboardUI

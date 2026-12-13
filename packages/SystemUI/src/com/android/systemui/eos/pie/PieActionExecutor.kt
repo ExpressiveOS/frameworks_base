@@ -45,6 +45,8 @@ open class PieActionExecutor @Inject constructor(
     private val assistManager: Lazy<AssistManager>,
     private val launcherProxyService: LauncherProxyService,
 ) {
+    private val screenshotHelper: ScreenshotHelper by lazy { ScreenshotHelper(context) }
+
     @VisibleForTesting
     internal var keyInjector: (Int) -> Unit = ::injectKeyInternal
 
@@ -56,9 +58,7 @@ open class PieActionExecutor @Inject constructor(
     }
 
     @VisibleForTesting
-    internal var screenshotHelperFactory: (Context) -> ScreenshotHelper = { ctx ->
-        ScreenshotHelper(ctx)
-    }
+    internal var screenshotHelperOverrideForTest: ScreenshotHelper? = null
 
     open fun execute(action: PieActionId) {
         when (action) {
@@ -78,10 +78,10 @@ open class PieActionExecutor @Inject constructor(
     private fun triggerRecents() {
         val hasProxy = runCatching { launcherProxyService.proxy != null }.getOrDefault(false)
         if (hasProxy) {
-            val handled = runCatching { commandQueue.toggleRecentApps() }.isSuccess
-            if (handled) return
+            commandQueue.toggleRecentApps()
+        } else {
+            keyInjector(KeyEvent.KEYCODE_APP_SWITCH)
         }
-        keyInjector(KeyEvent.KEYCODE_APP_SWITCH)
     }
 
     private fun injectKeyInternal(keyCode: Int) {
@@ -124,7 +124,7 @@ open class PieActionExecutor @Inject constructor(
         // Wait for the next composited frame + settle delay so overlay detachment commits first.
         framePost(Runnable {
             try {
-                screenshotHelperFactory(context).takeScreenshot(
+                (screenshotHelperOverrideForTest ?: screenshotHelper).takeScreenshot(
                     WindowManager.TAKE_SCREENSHOT_FULLSCREEN,
                     WindowManager.ScreenshotSource.SCREENSHOT_OTHER,
                     mainHandler,

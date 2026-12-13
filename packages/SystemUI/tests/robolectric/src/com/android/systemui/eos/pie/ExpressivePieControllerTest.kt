@@ -18,6 +18,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.testing.TestableLooper
 import android.view.Display
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.WindowInsets
@@ -28,7 +29,11 @@ import androidx.core.graphics.ColorUtils
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SmallTest
 import com.android.systemui.SysuiTestCase
+import com.android.systemui.deviceentry.domain.interactor.DeviceEntryInteractor
+import com.android.systemui.flags.EnableSceneContainer
 import com.android.systemui.keyguard.WakefulnessLifecycle
+import com.android.systemui.keyguard.domain.interactor.KeyguardInteractor
+import com.android.systemui.scene.shared.flag.SceneContainerFlag
 import com.android.systemui.settings.DisplayTracker
 import com.android.systemui.settings.FakeUserTracker
 import com.android.systemui.shade.domain.interactor.ShadeInteractor
@@ -43,6 +48,7 @@ import com.android.systemui.util.settings.FakeGlobalSettings
 import com.android.systemui.util.settings.FakeSettings
 import com.android.systemui.util.time.FakeSystemClock
 import com.google.common.truth.Truth.assertThat
+import dagger.Lazy
 import java.io.PrintWriter
 import java.io.StringWriter
 import java.util.concurrent.Executors
@@ -58,10 +64,9 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestRule
-import org.junit.runners.model.Statement
 import org.junit.runner.RunWith
+import org.junit.runners.model.Statement
 import org.mockito.kotlin.any
-import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.clearInvocations
 import org.mockito.kotlin.doNothing
 import org.mockito.kotlin.doThrow
@@ -118,6 +123,10 @@ class ExpressivePieControllerTest : SysuiTestCase() {
     private lateinit var commandQueue: CommandQueue
     private lateinit var displayTracker: DisplayTracker
     private lateinit var keyguardStateController: KeyguardStateController
+    private lateinit var keyguardInteractor: KeyguardInteractor
+    private lateinit var dreamingFlow: MutableStateFlow<Boolean>
+    private lateinit var deviceEntryInteractor: DeviceEntryInteractor
+    private lateinit var deviceEnteredFlow: MutableStateFlow<Boolean>
     private lateinit var wakefulnessLifecycle: WakefulnessLifecycle
     private lateinit var shadeInteractor: ShadeInteractor
     private lateinit var shadeExpandedFlow: MutableStateFlow<Boolean>
@@ -131,6 +140,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
     private var currentImeBottomInset = 0
     private var currentWakefulness = WakefulnessLifecycle.WAKEFULNESS_AWAKE
     private var createdMonitors = mutableListOf<InputMonitorCompat>()
+    private var uiContextCreationCount = 0
     private val keyguardCallbacks = mutableListOf<KeyguardStateController.Callback>()
     private val wakefulnessObservers = mutableListOf<WakefulnessLifecycle.Observer>()
     private lateinit var controller: ExpressivePieController
@@ -149,6 +159,10 @@ class ExpressivePieControllerTest : SysuiTestCase() {
         commandQueue = mock()
         displayTracker = mock()
         keyguardStateController = mock()
+        keyguardInteractor = mock()
+        dreamingFlow = MutableStateFlow(false)
+        deviceEntryInteractor = mock()
+        deviceEnteredFlow = MutableStateFlow(true)
         wakefulnessLifecycle = mock()
         shadeInteractor = mock()
         shadeExpandedFlow = MutableStateFlow(false)
@@ -159,6 +173,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
         inputReceiver = mock()
 
         createdMonitors.clear()
+        uiContextCreationCount = 0
         keyguardCallbacks.clear()
         wakefulnessObservers.clear()
         currentBounds = Rect(0, 0, 1080, 2400)
@@ -167,6 +182,8 @@ class ExpressivePieControllerTest : SysuiTestCase() {
 
         whenever(displayTracker.defaultDisplayId).thenReturn(Display.DEFAULT_DISPLAY)
         whenever(keyguardStateController.isShowing).thenReturn(false)
+        whenever(keyguardInteractor.isDreaming).thenReturn(dreamingFlow)
+        whenever(deviceEntryInteractor.isDeviceEntered).thenReturn(deviceEnteredFlow)
         whenever(wakefulnessLifecycle.wakefulness).thenAnswer { currentWakefulness }
         whenever(shadeInteractor.isAnyExpanded).thenReturn(shadeExpandedFlow)
         whenever(accessibilityManager.isTouchExplorationEnabled).thenReturn(false)
@@ -207,13 +224,19 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             userTracker = fakeUserTracker,
             displayTracker = displayTracker,
             keyguardStateController = keyguardStateController,
+            keyguardInteractor = keyguardInteractor,
+            deviceEntryInteractor = Lazy { deviceEntryInteractor },
             wakefulnessLifecycle = wakefulnessLifecycle,
             shadeInteractor = shadeInteractor,
             batteryController = batteryController,
             accessibilityManager = accessibilityManager,
             actionExecutor = actionExecutor,
         )
-        controller.uiContextFactory = { ctx, _ -> ctx }
+        controller.uiContextFactory = { ctx, _ ->
+            uiContextCreationCount++
+            ctx
+        }
+        controller.windowManagerFactory = { windowManager }
         controller.inputMonitorFactory = { _, _, _ ->
             createdMonitors.add(inputMonitor)
             inputMonitor
@@ -241,6 +264,10 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             PieActionId.POWER_MENU,
             PieActionId.HOME,
         ).inOrder()
+
+        assertThat(PieConfig.parseActions(PieConfig.DEFAULT_ACTIONS_RAW))
+            .containsExactlyElementsIn(PieConfig.DEFAULT_ACTIONS)
+            .inOrder()
     }
 
     @Test
@@ -269,6 +296,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
     fun computeRadii_andClampPivotY_keepFullRingOnScreenAndErgonomicDepth() {
         val density = 3f
         val minRadii = PieConfig.computeRadii(density, 0.6f)
+        assertThat(minRadii.innerMinPx).isAtLeast(28f * density - 0.01f)
         assertThat(minRadii.innerMaxPx - minRadii.innerMinPx).isAtLeast(48f * density - 0.01f)
         assertThat(minRadii.outerMaxPx - minRadii.outerMinPx).isAtLeast(44f * density - 0.01f)
 
@@ -323,13 +351,13 @@ class ExpressivePieControllerTest : SysuiTestCase() {
         // Unfold to inner display 2076x2152 and dispatch config change BEFORE sending touches.
         currentBounds = Rect(0, 0, 2076, 2152)
         fakeConfigController.notifyConfigurationChanged()
+        fakeExecutor.runAllReady()
 
         assertThat(controller.cachedDisplayBoundsForTest).isEqualTo(Rect(0, 0, 2076, 2152))
         val sw = StringWriter()
         controller.dump(PrintWriter(sw), emptyArray())
         assertThat(sw.toString()).contains("cachedDisplayBounds=Rect(0, 0 - 2076, 2152)")
 
-        // Clear invocations to prove touch handling uses ConfigurationListener-cached bounds.
         clearInvocations(windowManager)
 
         val oldEdgeDown = motionEvent(MotionEvent.ACTION_DOWN, 1060f, 2000f, 0L)
@@ -349,6 +377,22 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             oldEdgeDown.recycle()
             newEdgeDown.recycle()
         }
+    }
+
+    @Test
+    fun configChanges_reuseSingleWindowContextAndCoalesceRefresh() {
+        fakeSettings.putIntForUser(Settings.System.EOS_PIE_ENABLED, 1, 0)
+        controller.start()
+        assertThat(uiContextCreationCount).isEqualTo(1)
+        clearInvocations(windowManager)
+
+        fakeConfigController.notifyConfigurationChanged()
+        controller.onMaxBoundsChanged()
+        controller.onDensityOrFontScaleChanged()
+        fakeExecutor.runAllReady()
+
+        assertThat(uiContextCreationCount).isEqualTo(1)
+        verify(windowManager, times(1)).currentWindowMetrics
     }
 
     @Test
@@ -374,8 +418,49 @@ class ExpressivePieControllerTest : SysuiTestCase() {
     }
 
     @Test
-    fun setImeWindowStatus_suppressesLowerHalfWithoutWindowInsets() {
+    fun nonTouchscreenOrStylusEvent_isIgnored() {
         fakeSettings.putIntForUser(Settings.System.EOS_PIE_ENABLED, 1, 0)
+        controller.start()
+
+        val mouseDown = multiPointerEvent(
+            action = MotionEvent.ACTION_DOWN,
+            eventTime = 100L,
+            ids = intArrayOf(0),
+            xs = floatArrayOf(10f),
+            ys = floatArrayOf(2000f),
+            source = InputDevice.SOURCE_MOUSE,
+            toolType = MotionEvent.TOOL_TYPE_MOUSE,
+        )
+        val stylusDown = multiPointerEvent(
+            action = MotionEvent.ACTION_DOWN,
+            eventTime = 500L,
+            ids = intArrayOf(0),
+            xs = floatArrayOf(10f),
+            ys = floatArrayOf(2000f),
+            source = InputDevice.SOURCE_TOUCHSCREEN,
+            toolType = MotionEvent.TOOL_TYPE_STYLUS,
+        )
+        try {
+            controller.handleInputEvent(mouseDown)
+            fakeClock.advanceTime(300L)
+            fakeExecutor.runAllReady()
+
+            controller.handleInputEvent(stylusDown)
+            fakeClock.advanceTime(300L)
+            fakeExecutor.runAllReady()
+
+            verify(inputMonitor, never()).pilferPointers()
+            verify(windowManager, never()).addView(any(), any())
+        } finally {
+            mouseDown.recycle()
+            stylusDown.recycle()
+        }
+    }
+
+    @Test
+    fun setImeWindowStatus_suppressesMiddleThirdAndFullEdgeKeyboardTouches() {
+        fakeSettings.putIntForUser(Settings.System.EOS_PIE_ENABLED, 1, 0)
+        fakeSettings.putIntForUser(Settings.System.EOS_PIE_ZONE, PieZone.MIDDLE_THIRD.id, 0)
         controller.start()
         clearInvocations(windowManager)
 
@@ -387,13 +472,14 @@ class ExpressivePieControllerTest : SysuiTestCase() {
         )
         verify(windowManager, never()).currentWindowMetrics
 
-        val suppressedDown = motionEvent(MotionEvent.ACTION_DOWN, 10f, 2000f, 100L)
-        val restoredDown = motionEvent(MotionEvent.ACTION_DOWN, 10f, 2000f, 500L)
+        val blockedDown = motionEvent(MotionEvent.ACTION_DOWN, 10f, 2400f * 0.6f, 100L)
+        val restoredDown = motionEvent(MotionEvent.ACTION_DOWN, 10f, 2400f * 0.5f, 500L)
         try {
-            controller.handleInputEvent(suppressedDown)
+            controller.handleInputEvent(blockedDown)
             fakeClock.advanceTime(300L)
             fakeExecutor.runAllReady()
             verify(inputMonitor, never()).pilferPointers()
+            verify(windowManager, never()).addView(any(), any())
 
             controller.setImeWindowStatus(Display.DEFAULT_DISPLAY, 0, 0, false)
             controller.handleInputEvent(restoredDown)
@@ -401,7 +487,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             fakeExecutor.runAllReady()
             verify(inputMonitor).pilferPointers()
         } finally {
-            suppressedDown.recycle()
+            blockedDown.recycle()
             restoredDown.recycle()
         }
     }
@@ -519,6 +605,88 @@ class ExpressivePieControllerTest : SysuiTestCase() {
         } finally {
             down.recycle()
             move.recycle()
+            up.recycle()
+        }
+    }
+
+    @Test
+    fun stationaryReleaseAfterBottomClamp_executesNothing() {
+        fakeSettings.putIntForUser(Settings.System.EOS_PIE_ENABLED, 1, 0)
+        fakeSettings.putIntForUser(Settings.System.EOS_PIE_EDGES, PieEdge.BOTH.id, 0)
+        fakeSettings.putIntForUser(Settings.System.EOS_PIE_ZONE, PieZone.BOTTOM_THIRD.id, 0)
+        controller.start()
+
+        val density = mContext.resources.displayMetrics.density
+        val clampedY = PieConfig.clampPivotY(
+            2385f,
+            PieConfig.computeRadii(density, 1f).outerMaxPx,
+            16f * density,
+            2400,
+        )
+        assertThat(clampedY).isLessThan(2300f)
+
+        val events = mutableListOf<MotionEvent>()
+        try {
+            // Stationary hold+release at both inner-clamped (2300f) and outer-clamped (2385f)
+            // on left AND right edges must never run RECENTS/POWER_MENU/BACK/NOTIFICATIONS.
+            for (y in floatArrayOf(2300f, 2385f)) {
+                for (x in floatArrayOf(10f, 1070f)) {
+                    val down = motionEvent(MotionEvent.ACTION_DOWN, x, y, 100L).also(events::add)
+                    val up = motionEvent(MotionEvent.ACTION_UP, x, y, 380L).also(events::add)
+                    controller.handleInputEvent(down)
+                    fakeClock.advanceTime(250L)
+                    fakeExecutor.runAllReady()
+                    controller.handleInputEvent(up)
+                }
+            }
+            verify(actionExecutor, never()).execute(any())
+
+            // Dragging past touchSlop after opening on clamped bottom corner still selects & executes.
+            val dragDown = motionEvent(MotionEvent.ACTION_DOWN, 10f, 2385f, 1000L).also(events::add)
+            val dragMove = motionEvent(
+                MotionEvent.ACTION_MOVE,
+                25f * density,
+                clampedY + 112f * density,
+                1260L,
+            ).also(events::add)
+            val dragUp = motionEvent(
+                MotionEvent.ACTION_UP,
+                25f * density,
+                clampedY + 112f * density,
+                1280L,
+            ).also(events::add)
+            controller.handleInputEvent(dragDown)
+            fakeClock.advanceTime(250L)
+            fakeExecutor.runAllReady()
+            controller.handleInputEvent(dragMove)
+            controller.handleInputEvent(dragUp)
+            verify(actionExecutor).execute(PieActionId.POWER_MENU)
+        } finally {
+            events.forEach { it.recycle() }
+        }
+    }
+
+    @Test
+    fun stationaryReleaseAtScale60_executesNothing() {
+        val density = mContext.resources.displayMetrics.density
+        assertThat(PieConfig.computeRadii(density, 0.6f).innerMinPx)
+            .isAtLeast(28f * density - 0.01f)
+
+        fakeSettings.putIntForUser(Settings.System.EOS_PIE_ENABLED, 1, 0)
+        fakeSettings.putIntForUser(Settings.System.EOS_PIE_SCALE, 60, 0)
+        fakeSettings.putIntForUser(Settings.System.EOS_PIE_ZONE, PieZone.FULL_EDGE.id, 0)
+        controller.start()
+
+        val down = motionEvent(MotionEvent.ACTION_DOWN, 22f * density, 1200f, 100L)
+        val up = motionEvent(MotionEvent.ACTION_UP, 22f * density, 1200f, 380L)
+        try {
+            controller.handleInputEvent(down)
+            fakeClock.advanceTime(250L)
+            fakeExecutor.runAllReady()
+            controller.handleInputEvent(up)
+            verify(actionExecutor, never()).execute(any())
+        } finally {
+            down.recycle()
             up.recycle()
         }
     }
@@ -651,6 +819,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
 
             currentBounds = Rect(0, 0, 2400, 1080)
             fakeConfigController.notifyConfigurationChanged()
+            fakeExecutor.runAllReady()
 
             verify(windowManager).removeViewImmediate(any())
             controller.handleInputEvent(up)
@@ -680,7 +849,6 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             verify(inputMonitor, never()).pilferPointers()
             controller.handleInputEvent(up1)
 
-            // Recovery on next hold once windowManager accepts addView again.
             doNothing().whenever(windowManager).addView(any(), any())
             controller.handleInputEvent(down2)
             fakeClock.advanceTime(250L)
@@ -725,7 +893,6 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             blockedDown.recycle()
         }
 
-        // Unlocked initially -> keyguard appears mid-hold
         whenever(keyguardStateController.isShowing).thenReturn(false)
         val midHoldDown = motionEvent(MotionEvent.ACTION_DOWN, 10f, 2000f, 500L)
         try {
@@ -741,7 +908,6 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             midHoldDown.recycle()
         }
 
-        // Keyguard appears mid-open -> blocks execution on UP
         whenever(keyguardStateController.isShowing).thenReturn(false)
         val density = mContext.resources.displayMetrics.density
         val openDown = motionEvent(MotionEvent.ACTION_DOWN, 10f, 2000f, 1000L)
@@ -758,6 +924,86 @@ class ExpressivePieControllerTest : SysuiTestCase() {
         } finally {
             openDown.recycle()
             openMove.recycle()
+            openUp.recycle()
+        }
+    }
+
+    @Test
+    @EnableSceneContainer
+    fun sceneContainer_lockscreenAndBouncerBlockPieExecution() {
+        assertThat(SceneContainerFlag.isEnabled).isTrue()
+        fakeSettings.putIntForUser(Settings.System.EOS_PIE_ENABLED, 1, 0)
+        controller.start()
+
+        // Lockscreen/Bouncer active under SceneContainer (deviceEntered == false)
+        deviceEnteredFlow.value = false
+        fakeExecutor.runAllReady()
+
+        val density = mContext.resources.displayMetrics.density
+        val blockedDown = motionEvent(MotionEvent.ACTION_DOWN, 10f, 2000f, 100L)
+        val openDown = motionEvent(MotionEvent.ACTION_DOWN, 10f, 2000f, 500L)
+        val openMove = motionEvent(MotionEvent.ACTION_MOVE, 60f * density, 2000f, 800L)
+        val openUp = motionEvent(MotionEvent.ACTION_UP, 60f * density, 2000f, 820L)
+        try {
+            controller.handleInputEvent(blockedDown)
+            fakeClock.advanceTime(300L)
+            fakeExecutor.runAllReady()
+            verify(windowManager, never()).addView(any(), any())
+
+            // Unlock to GONE scene, open pie, then transition back to Bouncer/Lockscreen mid-open.
+            deviceEnteredFlow.value = true
+            fakeExecutor.runAllReady()
+            controller.handleInputEvent(openDown)
+            fakeClock.advanceTime(250L)
+            fakeExecutor.runAllReady()
+            verify(windowManager).addView(any(), any())
+            controller.handleInputEvent(openMove)
+
+            deviceEnteredFlow.value = false
+            fakeExecutor.runAllReady()
+            verify(windowManager).removeViewImmediate(any())
+            controller.handleInputEvent(openUp)
+            verify(actionExecutor, never()).execute(any())
+        } finally {
+            blockedDown.recycle()
+            openDown.recycle()
+            openMove.recycle()
+            openUp.recycle()
+        }
+    }
+
+    @Test
+    fun isDreaming_suppressesTriggerAndDetachesOpenPie() {
+        fakeSettings.putIntForUser(Settings.System.EOS_PIE_ENABLED, 1, 0)
+        controller.start()
+
+        dreamingFlow.value = true
+        fakeExecutor.runAllReady()
+
+        val blockedDown = motionEvent(MotionEvent.ACTION_DOWN, 10f, 2000f, 100L)
+        val openDown = motionEvent(MotionEvent.ACTION_DOWN, 10f, 2000f, 500L)
+        val openUp = motionEvent(MotionEvent.ACTION_UP, 10f, 2000f, 800L)
+        try {
+            controller.handleInputEvent(blockedDown)
+            fakeClock.advanceTime(300L)
+            fakeExecutor.runAllReady()
+            verify(windowManager, never()).addView(any(), any())
+
+            dreamingFlow.value = false
+            fakeExecutor.runAllReady()
+            controller.handleInputEvent(openDown)
+            fakeClock.advanceTime(250L)
+            fakeExecutor.runAllReady()
+            verify(windowManager).addView(any(), any())
+
+            dreamingFlow.value = true
+            fakeExecutor.runAllReady()
+            verify(windowManager).removeViewImmediate(any())
+            controller.handleInputEvent(openUp)
+            verify(actionExecutor, never()).execute(any())
+        } finally {
+            blockedDown.recycle()
+            openDown.recycle()
             openUp.recycle()
         }
     }
@@ -872,17 +1118,14 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             fakeUserTracker.set(listOf(user0, user10), 1)
             fakeExecutor.runAllReady()
 
-            // Unconditionally detached on user switch even when pie is enabled for new user.
             verify(windowManager).removeViewImmediate(any())
             controller.handleInputEvent(up)
             verify(actionExecutor, never()).execute(any())
 
-            // Unrelated user 0 disabling pie must not dispose user 10's active monitor.
             fakeSettings.putIntForUser(Settings.System.EOS_PIE_ENABLED, 0, 0)
             fakeExecutor.runAllReady()
             verify(inputMonitor, never()).dispose()
 
-            // Current user 10 disabling pie disposes monitor cleanly.
             fakeSettings.putIntForUser(Settings.System.EOS_PIE_ENABLED, 0, 10)
             fakeExecutor.runAllReady()
             verify(inputMonitor, times(1)).dispose()
@@ -919,6 +1162,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
     fun pieView_rendersAllStylesAndClampsStatusHeader() {
         val density = mContext.resources.displayMetrics.density
         val view = ExpressivePieView(mContext)
+        assertThat(view.hasOverlappingRendering()).isFalse()
         view.measure(
             android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
             android.view.View.MeasureSpec.makeMeasureSpec(2400, android.view.View.MeasureSpec.EXACTLY),
@@ -938,9 +1182,9 @@ class ExpressivePieControllerTest : SysuiTestCase() {
                 actions = PieConfig.DEFAULT_ACTIONS,
             )
 
-            // Near top edge (pivotY = 20f)
             view.show(cfg, 0f, 20f, false, 1080, 2400, 87, false)
-            view.updateSelection(PieActionId.HOME)
+            view.updateSelection(PieActionId.HOME, "Home")
+            assertThat(view.contentDescription.toString()).isEqualTo("Home")
             view.draw(canvas)
             assertHeaderNonOverlapping(
                 header = view.headerBoundsForTest,
@@ -952,9 +1196,8 @@ class ExpressivePieControllerTest : SysuiTestCase() {
                 verticalMarginPx = 48f * density,
             )
 
-            // Near bottom edge (pivotY = 2380f)
             view.show(cfg, 1080f, 2380f, true, 1080, 2400, 42, true)
-            view.updateSelection(PieActionId.POWER_MENU)
+            view.updateSelection(PieActionId.POWER_MENU, "Power menu")
             view.draw(canvas)
             assertHeaderNonOverlapping(
                 header = view.headerBoundsForTest,
@@ -971,6 +1214,30 @@ class ExpressivePieControllerTest : SysuiTestCase() {
     }
 
     @Test
+    fun pieView_nightModeFrostedGlassHeaderMeetsWcagAAWithBlurOn() {
+        val nightConfig = Configuration(mContext.resources.configuration).apply {
+            uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                Configuration.UI_MODE_NIGHT_YES
+        }
+        val nightContext = mContext.createConfigurationContext(nightConfig)
+        val view = ExpressivePieView(nightContext)
+        view.hardwareBlurAvailableOverrideForTest = true
+
+        val frostedCfg = PieConfig(
+            enabled = true,
+            style = PieVisualStyle.FROSTED_GLASS,
+            showStatus = true,
+            actions = PieConfig.DEFAULT_ACTIONS,
+        )
+        view.show(frostedCfg, 0f, 1200f, false, 1080, 2400, 88, false)
+        assertThat(view.isBlurActiveForTest).isTrue()
+        assertWorstCaseContrast(view.headerTextColorForTest, view.headerBgColorForTest, 4.5)
+        assertWorstCaseContrast(view.idleIconTintForTest, view.idleFillColorForTest, 3.0)
+        assertWorstCaseContrast(view.activeIconTintForTest, view.activeFillColorForTest, 3.0)
+        view.dismissImmediate()
+    }
+
+    @Test
     fun pieView_frostedGlassBlurPureBlackAndContrastMeetWcag() {
         val frostedCfg = PieConfig(
             enabled = true,
@@ -982,11 +1249,9 @@ class ExpressivePieControllerTest : SysuiTestCase() {
         val view = ExpressivePieView(mContext)
         view.hardwareBlurAvailableOverrideForTest = true
 
-        // Blur active when allowed
         view.show(frostedCfg, 0f, 1200f, false, 1080, 2400, 90, false, pureBlackActive = false, disableWindowBlurs = false)
         assertThat(view.isBlurActiveForTest).isTrue()
 
-        // Pure Black suspends Frosted Glass blur and switches to OLED black with >= 4.5 contrast
         view.show(frostedCfg, 0f, 1200f, false, 1080, 2400, 90, false, pureBlackActive = true, disableWindowBlurs = false)
         assertThat(view.isBlurActiveForTest).isFalse()
         assertThat(view.idleFillColorForTest).isEqualTo(0xFF000000.toInt())
@@ -996,7 +1261,6 @@ class ExpressivePieControllerTest : SysuiTestCase() {
         assertThat(ColorUtils.calculateContrast(view.idleIconTintForTest, view.idleFillColorForTest))
             .isAtLeast(3.0)
 
-        // Disable window blurs + power save raise alpha >= 0xE6 and pass worst-case contrast
         view.show(frostedCfg, 0f, 1200f, false, 1080, 2400, 90, powerSaveMode = true, pureBlackActive = false, disableWindowBlurs = true)
         assertThat(view.isBlurActiveForTest).isFalse()
         assertThat(Color.alpha(view.idleFillColorForTest)).isAtLeast(0xE6)
@@ -1005,7 +1269,6 @@ class ExpressivePieControllerTest : SysuiTestCase() {
         assertWorstCaseContrast(view.idleIconTintForTest, view.idleFillColorForTest, 3.0)
         assertWorstCaseContrast(view.activeIconTintForTest, view.activeFillColorForTest, 3.0)
 
-        // Classic and Neon also satisfy WCAG contrast minimums
         for (style in listOf(PieVisualStyle.CLASSIC, PieVisualStyle.NEON)) {
             view.show(frostedCfg.copy(style = style), 0f, 1200f, false, 1080, 2400, 90, false)
             assertWorstCaseContrast(view.headerTextColorForTest, view.headerBgColorForTest, 4.5)
@@ -1047,7 +1310,13 @@ class ExpressivePieControllerTest : SysuiTestCase() {
     }
 
     private fun motionEvent(action: Int, x: Float, y: Float, eventTime: Long): MotionEvent {
-        return MotionEvent.obtain(0L, eventTime, action, x, y, 0)
+        return multiPointerEvent(
+            action = action,
+            eventTime = eventTime,
+            ids = intArrayOf(0),
+            xs = floatArrayOf(x),
+            ys = floatArrayOf(y),
+        )
     }
 
     private fun multiPointerEvent(
@@ -1056,11 +1325,13 @@ class ExpressivePieControllerTest : SysuiTestCase() {
         ids: IntArray,
         xs: FloatArray,
         ys: FloatArray,
+        source: Int = InputDevice.SOURCE_TOUCHSCREEN,
+        toolType: Int = MotionEvent.TOOL_TYPE_FINGER,
     ): MotionEvent {
         val props = Array(ids.size) { i ->
             MotionEvent.PointerProperties().apply {
                 id = ids[i]
-                toolType = MotionEvent.TOOL_TYPE_FINGER
+                this.toolType = toolType
             }
         }
         val coords = Array(ids.size) { i ->
@@ -1084,7 +1355,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             1f,
             0,
             0,
-            android.view.InputDevice.SOURCE_TOUCHSCREEN,
+            source,
             0,
         )
     }

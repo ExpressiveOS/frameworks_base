@@ -104,7 +104,7 @@ class PieActionExecutorTest : SysuiTestCase() {
         )
         executor.keyInjector = { keyCode -> injectedKeyCodes.add(keyCode) }
         executor.framePost = { task -> pendingFrameTask = task }
-        executor.screenshotHelperFactory = { screenshotHelper }
+        executor.screenshotHelperOverrideForTest = screenshotHelper
     }
 
     @Test

@@ -19,6 +19,7 @@ import android.os.UserHandle
 import android.provider.Settings
 import android.util.Log
 import android.view.Choreographer
+import android.view.InputDevice
 import android.view.InputEvent
 import android.view.MotionEvent
 import android.view.ViewConfiguration
@@ -26,13 +27,17 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
 import android.view.accessibility.AccessibilityManager
+import android.window.WindowContext
 import androidx.annotation.VisibleForTesting
 import com.android.systemui.CoreStartable
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.dagger.qualifiers.Main
+import com.android.systemui.deviceentry.domain.interactor.DeviceEntryInteractor
 import com.android.systemui.keyguard.WakefulnessLifecycle
+import com.android.systemui.keyguard.domain.interactor.KeyguardInteractor
 import com.android.systemui.res.R
+import com.android.systemui.scene.shared.flag.SceneContainerFlag
 import com.android.systemui.settings.DisplayTracker
 import com.android.systemui.settings.UserTracker
 import com.android.systemui.shade.domain.interactor.ShadeInteractor
@@ -46,6 +51,7 @@ import com.android.systemui.util.concurrency.DelayableExecutor
 import com.android.systemui.util.settings.GlobalSettings
 import com.android.systemui.util.settings.SecureSettings
 import com.android.systemui.util.settings.SystemSettings
+import dagger.Lazy
 import java.io.PrintWriter
 import java.util.concurrent.Executor
 import javax.inject.Inject
@@ -56,10 +62,14 @@ import kotlinx.coroutines.launch
 
 /**
  * CoreStartable driving ExpressiveOS clean-room Pie Controls:
- * caches per-config display geometry and slop in memory (zero binder calls on non-edge touches),
- * observes per-user Pie/Pure-Black/blur settings, gates on keyguard/wakefulness/shade/TalkBack,
- * arms a 250ms hold-to-pilfer multi-pointer touch state machine, and overlays [ExpressivePieView]
- * above active windows when triggered.
+ * caches per-display geometry/slop via a single reused [WindowContext] (zero binder calls on
+ * non-edge touches and zero WMS token churn across config changes), gates on keyguard,
+ * SceneContainer device-entry, dreaming, wakefulness, shade expansion, IME visibility, and
+ * TalkBack touch exploration, and arms a 250ms hold-to-pilfer touch state machine requiring
+ * post-open drag past touch slop before arming slice execution.
+ *
+ * Battery Saver product policy: the input monitor stays active for accessibility/navigation
+ * continuity while cross-window blur, NEON glow, and open animation are suspended.
  */
 @SysUISingleton
 class ExpressivePieController @Inject constructor(
@@ -75,6 +85,8 @@ class ExpressivePieController @Inject constructor(
     private val userTracker: UserTracker,
     private val displayTracker: DisplayTracker,
     private val keyguardStateController: KeyguardStateController,
+    private val keyguardInteractor: KeyguardInteractor,
+    private val deviceEntryInteractor: Lazy<DeviceEntryInteractor>,
     private val wakefulnessLifecycle: WakefulnessLifecycle,
     private val shadeInteractor: ShadeInteractor,
     private val batteryController: BatteryController,
@@ -86,7 +98,9 @@ class ExpressivePieController @Inject constructor(
     BatteryController.BatteryStateChangeCallback {
 
     private var currentConfig: PieConfig = PieConfig()
-    private var uiContext: Context = context
+    private var uiContext: Context? = null
+    private var uiContextDisplayId: Int = android.view.Display.INVALID_DISPLAY
+    private var uiWindowManager: WindowManager? = null
     private val cachedDisplayBounds = Rect()
     private var cachedDensity: Float = context.resources.displayMetrics.density
     private var cachedEdgeWidthPx: Float = TRIGGER_EDGE_WIDTH_DP * cachedDensity
@@ -97,10 +111,17 @@ class ExpressivePieController @Inject constructor(
     private var powerSaveMode: Boolean = false
     private var pureBlackActive: Boolean = false
     private var disableWindowBlurs: Boolean = false
+    private var pendingConfigRefresh: Boolean = false
 
     @Volatile
     private var shadeExpanded: Boolean = false
-    private var shadeJob: Job? = null
+
+    @Volatile
+    private var isDreaming: Boolean = false
+
+    @Volatile
+    private var isDeviceEntered: Boolean = true
+    private var stateJobs: MutableList<Job> = mutableListOf()
     private var isStarted: Boolean = false
 
     private var inputMonitor: InputMonitorCompat? = null
@@ -110,9 +131,14 @@ class ExpressivePieController @Inject constructor(
 
     private var isTrackingHold: Boolean = false
     private var isPieOpen: Boolean = false
+    private var selectionArmed: Boolean = false
     private var activePointerId: Int = MotionEvent.INVALID_POINTER_ID
     private var downX: Float = 0f
     private var downY: Float = 0f
+    private var lastPointerX: Float = 0f
+    private var lastPointerY: Float = 0f
+    private var openX: Float = 0f
+    private var openY: Float = 0f
     private var pivotX: Float = 0f
     private var pivotY: Float = 0f
     private var activeOnRightEdge: Boolean = false
@@ -137,6 +163,11 @@ class ExpressivePieController @Inject constructor(
         } else {
             ctx
         }
+    }
+
+    @VisibleForTesting
+    internal var windowManagerFactory: (Context) -> WindowManager = { ctx ->
+        ctx.getSystemService(WindowManager::class.java) ?: windowManager
     }
 
     private val openHoldRunnable = Runnable { openPieFromHold() }
@@ -228,18 +259,37 @@ class ExpressivePieController @Inject constructor(
         keyguardStateController.addCallback(keyguardCallback)
         wakefulnessLifecycle.addObserver(wakefulnessObserver)
 
-        shadeJob = applicationScope.launch {
-            shadeInteractor.isAnyExpanded.collect { expanded ->
-                shadeExpanded = expanded
-                if (expanded) {
-                    mainExecutor.execute {
-                        if (isStarted) {
-                            cancelPendingHold()
-                            detachPieView()
-                        }
+        stateJobs.add(
+            applicationScope.launch {
+                shadeInteractor.isAnyExpanded.collect { expanded ->
+                    shadeExpanded = expanded
+                    if (expanded) {
+                        cancelOrDetachFromScope()
                     }
                 }
             }
+        )
+        stateJobs.add(
+            applicationScope.launch {
+                keyguardInteractor.isDreaming.collect { dreaming ->
+                    isDreaming = dreaming
+                    if (dreaming) {
+                        cancelOrDetachFromScope()
+                    }
+                }
+            }
+        )
+        if (SceneContainerFlag.isEnabled) {
+            stateJobs.add(
+                applicationScope.launch {
+                    deviceEntryInteractor.get().isDeviceEntered.collect { entered ->
+                        isDeviceEntered = entered
+                        if (!entered) {
+                            cancelOrDetachFromScope()
+                        }
+                    }
+                }
+            )
         }
 
         refreshCachedMetrics()
@@ -250,12 +300,16 @@ class ExpressivePieController @Inject constructor(
     internal fun stop() {
         if (!isStarted) return
         isStarted = false
-        shadeJob?.cancel()
-        shadeJob = null
+        for (job in stateJobs) {
+            job.cancel()
+        }
+        stateJobs.clear()
+        pendingConfigRefresh = false
         cancelPendingHold()
         detachPieView()
         pieView = null
         disposeInputMonitor()
+        releaseUiContext()
         systemSettings.unregisterContentObserverAsync(settingsObserver)
         secureSettings.unregisterContentObserverAsync(settingsObserver)
         globalSettings.unregisterContentObserverAsync(globalBlurObserver)
@@ -265,6 +319,15 @@ class ExpressivePieController @Inject constructor(
         batteryController.removeCallback(this)
         keyguardStateController.removeCallback(keyguardCallback)
         wakefulnessLifecycle.removeObserver(wakefulnessObserver)
+    }
+
+    private fun cancelOrDetachFromScope() {
+        mainExecutor.execute {
+            if (isStarted) {
+                cancelPendingHold()
+                detachPieView()
+            }
+        }
     }
 
     override fun onConfigChanged(newConfig: Configuration?) {
@@ -287,7 +350,9 @@ class ExpressivePieController @Inject constructor(
     ) {
         if (displayId != displayTracker.defaultDisplayId) return
         imeVisibleFromCommandQueue = (vis and InputMethodService.IME_VISIBLE) != 0
-        if (!imeVisibleFromCommandQueue) {
+        if (imeVisibleFromCommandQueue) {
+            cancelPendingHold()
+        } else {
             imeBottomInsetPx = 0
         }
     }
@@ -306,14 +371,20 @@ class ExpressivePieController @Inject constructor(
         pw.println("  style=${currentConfig.style} scale=${currentConfig.scalePercent}% showStatus=${currentConfig.showStatus}")
         pw.println("  actions=${currentConfig.actions.joinToString(",") { it.key }}")
         pw.println("  cachedDisplayBounds=$cachedDisplayBounds imeBottomInsetPx=$imeBottomInsetPx")
-        pw.println("  imeVisible=$imeVisibleFromCommandQueue shadeExpanded=$shadeExpanded pureBlack=$pureBlackActive")
-        pw.println("  disableWindowBlurs=$disableWindowBlurs isPieOpen=$isPieOpen")
+        pw.println("  imeVisible=$imeVisibleFromCommandQueue shadeExpanded=$shadeExpanded isDreaming=$isDreaming")
+        pw.println("  deviceEntered=$isDeviceEntered pureBlack=$pureBlackActive disableWindowBlurs=$disableWindowBlurs isPieOpen=$isPieOpen")
     }
 
     @VisibleForTesting
     internal fun handleInputEvent(event: InputEvent) {
         if (event !is MotionEvent) return
         if (!currentConfig.enabled) return
+        if (!event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) return
+        if (event.actionMasked == MotionEvent.ACTION_DOWN &&
+            event.getToolType(0) != MotionEvent.TOOL_TYPE_FINGER
+        ) {
+            return
+        }
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> onActionDown(event)
@@ -339,14 +410,13 @@ class ExpressivePieController @Inject constructor(
         val width = cachedDisplayBounds.width()
         val height = cachedDisplayBounds.height()
         val edgeWidthPx = cachedEdgeWidthPx
-        val effectiveImeInset = effectiveImeBottomInset(height)
         val x = pointerRawX(event, 0)
         val y = pointerRawY(event, 0)
-        if (!currentConfig.isInTriggerZone(x, y, width, height, edgeWidthPx, effectiveImeInset)) {
+        if (!currentConfig.isInTriggerZone(x, y, width, height, edgeWidthPx, imeBottomInsetPx)) {
             return
         }
 
-        // With TalkBack touch exploration enabled, hover events replace direct DOWN dispatch.
+        // Suspend Pie arming over soft keyboards, locked/dreaming states, shade, and TalkBack.
         if (!isEnvironmentSafeForPie() || accessibilityManager.isTouchExplorationEnabled) {
             return
         }
@@ -356,8 +426,11 @@ class ExpressivePieController @Inject constructor(
         val marginPx = EDGE_VERTICAL_MARGIN_DP * cachedDensity
         activePointerId = event.getPointerId(0)
         isTrackingHold = true
+        selectionArmed = false
         downX = x
         downY = y
+        lastPointerX = x
+        lastPointerY = y
         activeOnRightEdge = onRight
         pivotX = if (onRight) width.toFloat() else 0f
         pivotY = PieConfig.clampPivotY(y, radii.outerMaxPx, marginPx, height)
@@ -384,6 +457,8 @@ class ExpressivePieController @Inject constructor(
         }
         if (!isTrackingHold) return
 
+        lastPointerX = x
+        lastPointerY = y
         if (hypot(x - downX, y - downY) > cachedTouchSlopPx) {
             cancelPendingHold()
         }
@@ -426,13 +501,13 @@ class ExpressivePieController @Inject constructor(
         updateSliceSelectionAt(pointerRawX(event, pointerIdx), pointerRawY(event, pointerIdx))
         val view = pieView
         val chosen = view?.selectedAction
-        val canExecute = isEnvironmentSafeForPie()
-        if (chosen != null && canExecute) {
-            view.performTriggerHaptic()
+        val canExecute = selectionArmed && chosen != null && isEnvironmentSafeForPie()
+        if (canExecute) {
+            view?.performTriggerHaptic()
         }
         detachPieView()
-        if (chosen != null && canExecute) {
-            actionExecutor.execute(chosen)
+        if (canExecute) {
+            actionExecutor.execute(chosen!!)
         }
     }
 
@@ -451,8 +526,14 @@ class ExpressivePieController @Inject constructor(
         }
 
         isTrackingHold = false
+        openX = lastPointerX
+        openY = lastPointerY
+        selectionArmed = false
+
         var targetView: ExpressivePieView? = null
+        val wm = activeWindowManager()
         try {
+            val pieCtx = ensureUiContext()
             val radii = PieConfig.computeRadii(cachedDensity, currentConfig.scaleFactor)
             val marginPx = EDGE_VERTICAL_MARGIN_DP * cachedDensity
             val clampedPivotY = PieConfig.clampPivotY(
@@ -463,9 +544,9 @@ class ExpressivePieController @Inject constructor(
             )
             pivotY = clampedPivotY
 
-            targetView = pieView ?: ExpressivePieView(uiContext).also { pieView = it }
+            targetView = pieView ?: ExpressivePieView(pieCtx).also { pieView = it }
             if (targetView.isAttachedToWindow) {
-                runCatching { windowManager.removeViewImmediate(targetView) }
+                runCatching { wm.removeViewImmediate(targetView) }
             }
 
             val resolvedBattery = if (batteryLevel in 0..100) {
@@ -487,10 +568,10 @@ class ExpressivePieController @Inject constructor(
                 powerSaveMode = powerSaveMode,
                 pureBlackActive = pureBlackActive,
                 disableWindowBlurs = disableWindowBlurs,
-                userContext = userTracker.userContext.takeIf { it.resources != null } ?: uiContext,
+                userContext = userTracker.userContext,
             )
 
-            windowManager.addView(targetView, buildWindowLayoutParams())
+            wm.addView(targetView, buildWindowLayoutParams())
             isViewAddedToWm = true
             isPieOpen = true
             inputMonitor?.pilferPointers()
@@ -498,10 +579,11 @@ class ExpressivePieController @Inject constructor(
             Log.w(TAG, "Failed to attach ExpressivePieView", t)
             targetView?.dismissImmediate()
             if (targetView != null && (targetView.isAttachedToWindow || isViewAddedToWm)) {
-                runCatching { windowManager.removeViewImmediate(targetView) }
+                runCatching { wm.removeViewImmediate(targetView) }
             }
             isViewAddedToWm = false
             isPieOpen = false
+            selectionArmed = false
             pieView = null
             activePointerId = MotionEvent.INVALID_POINTER_ID
         }
@@ -509,23 +591,30 @@ class ExpressivePieController @Inject constructor(
 
     private fun updateSliceSelectionAt(x: Float, y: Float) {
         val view = pieView ?: return
-        val prevSelected = view.selectedAction
-        val scale = currentConfig.scaleFactor
+        // Require explicit drag past touch slop after Pie opens so stationary bottom-corner/scale-60
+        // holds never accidentally execute a slice on immediate finger lift.
+        if (!selectionArmed) {
+            if (hypot(x - openX, y - openY) <= cachedTouchSlopPx) {
+                view.updateSelection(null, null)
+                return
+            }
+            selectionArmed = true
+        }
+
+        val radii = view.currentRadii
         val selected = PieConfig.resolveSelectedSlice(
             dx = x - pivotX,
             dy = y - pivotY,
             onRightEdge = activeOnRightEdge,
             innerActions = currentConfig.innerActions,
             outerActions = currentConfig.outerActions,
-            innerMinPx = view.innerMinPx(scale),
-            innerMaxPx = view.innerMaxPx(scale),
-            outerMinPx = view.outerMinPx(scale),
-            outerMaxPx = view.outerMaxPx(scale),
+            innerMinPx = radii.innerMinPx,
+            innerMaxPx = radii.innerMaxPx,
+            outerMinPx = radii.outerMinPx,
+            outerMaxPx = radii.outerMaxPx,
         )
-        view.updateSelection(selected)
-        if (selected != null && selected != prevSelected) {
-            view.announceForAccessibility(context.getString(actionLabelRes(selected)))
-        }
+        val accessibleLabel = selected?.let { context.getString(actionLabelRes(it)) }
+        view.updateSelection(selected, accessibleLabel)
     }
 
     private fun actionLabelRes(action: PieActionId): Int = when (action) {
@@ -543,25 +632,32 @@ class ExpressivePieController @Inject constructor(
 
     private fun detachPieView() {
         isPieOpen = false
+        selectionArmed = false
         val view = pieView ?: return
         view.dismissImmediate()
         if (isViewAddedToWm || view.isAttachedToWindow) {
-            runCatching { windowManager.removeViewImmediate(view) }
+            runCatching { activeWindowManager().removeViewImmediate(view) }
             isViewAddedToWm = false
         }
     }
 
     private fun cancelPendingHold() {
         isTrackingHold = false
+        selectionArmed = false
         activePointerId = MotionEvent.INVALID_POINTER_ID
         cancelPendingHoldToken?.run()
         cancelPendingHoldToken = null
     }
 
     private fun isEnvironmentSafeForPie(): Boolean {
+        val keyguardBlocked = keyguardStateController.isShowing ||
+            (SceneContainerFlag.isEnabled && !isDeviceEntered)
+        val imeActive = imeVisibleFromCommandQueue || imeBottomInsetPx > 0
         return currentConfig.enabled &&
-            !keyguardStateController.isShowing &&
+            !keyguardBlocked &&
+            !isDreaming &&
             !shadeExpanded &&
+            !imeActive &&
             wakefulnessLifecycle.wakefulness == WakefulnessLifecycle.WAKEFULNESS_AWAKE
     }
 
@@ -569,8 +665,14 @@ class ExpressivePieController @Inject constructor(
         cancelPendingHold()
         detachPieView()
         pieView = null
-        refreshCachedMetrics()
-        reloadAppearanceFlags(userTracker.userId)
+        if (pendingConfigRefresh) return
+        pendingConfigRefresh = true
+        mainExecutor.execute {
+            pendingConfigRefresh = false
+            if (!isStarted) return@execute
+            refreshCachedMetrics()
+            reloadAppearanceFlags(userTracker.userId)
+        }
     }
 
     private fun reloadConfig(userId: Int) {
@@ -613,8 +715,9 @@ class ExpressivePieController @Inject constructor(
     }
 
     private fun reloadAppearanceFlags(userId: Int) {
+        val ctx = uiContext ?: context
         val nightMode =
-            (uiContext.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                 Configuration.UI_MODE_NIGHT_YES
         val eosBlack = readSecureInt(Settings.Secure.EOS_BLACK_THEME, 0, userId) == 1
         val berryBlack = readSecureInt(SETTING_BERRY_BLACK_THEME, 0, userId) == 1
@@ -636,17 +739,23 @@ class ExpressivePieController @Inject constructor(
 
     private fun ensureInputMonitor() {
         if (inputMonitor != null) return
-        val monitor = inputMonitorFactory(
-            INPUT_MONITOR_TAG,
-            displayTracker.defaultDisplayId,
-            uiContext,
-        )
-        inputMonitor = monitor
-        inputReceiver = monitor.getInputReceiver(
-            Looper.getMainLooper(),
-            Choreographer.getInstance(),
-            this::handleInputEvent,
-        )
+        val ctx = ensureUiContext()
+        runCatching {
+            val monitor = inputMonitorFactory(
+                INPUT_MONITOR_TAG,
+                displayTracker.defaultDisplayId,
+                ctx,
+            )
+            inputMonitor = monitor
+            inputReceiver = monitor.getInputReceiver(
+                Looper.getMainLooper(),
+                Choreographer.getInstance(),
+                this::handleInputEvent,
+            )
+        }.onFailure { err ->
+            Log.e(TAG, "Failed to initialize InputMonitorCompat; keeping Pie inactive", err)
+            disposeInputMonitor()
+        }
     }
 
     private fun disposeInputMonitor() {
@@ -660,19 +769,40 @@ class ExpressivePieController @Inject constructor(
         }
     }
 
-    private fun refreshCachedMetrics() {
-        uiContext = uiContextFactory(context, displayTracker.defaultDisplayId)
-        val metrics = windowManager.currentWindowMetrics
-        cachedDisplayBounds.set(metrics.bounds)
-        imeBottomInsetPx = metrics.windowInsets.getInsets(WindowInsets.Type.ime()).bottom
-        cachedDensity = uiContext.resources.displayMetrics.density
-        cachedEdgeWidthPx = TRIGGER_EDGE_WIDTH_DP * cachedDensity
-        cachedTouchSlopPx = ViewConfiguration.get(uiContext).scaledTouchSlop.toFloat()
+    private fun ensureUiContext(): Context {
+        val targetDisplayId = displayTracker.defaultDisplayId
+        val existing = uiContext
+        if (existing != null && uiContextDisplayId == targetDisplayId) {
+            return existing
+        }
+        releaseUiContext()
+        val created = uiContextFactory(context, targetDisplayId)
+        uiContext = created
+        uiContextDisplayId = targetDisplayId
+        uiWindowManager = windowManagerFactory(created)
+        return created
     }
 
-    private fun effectiveImeBottomInset(displayHeight: Int): Int {
-        if (imeBottomInsetPx > 0) return imeBottomInsetPx
-        return if (imeVisibleFromCommandQueue && displayHeight > 0) displayHeight / 3 else 0
+    private fun releaseUiContext() {
+        val prev = uiContext
+        uiContext = null
+        uiContextDisplayId = android.view.Display.INVALID_DISPLAY
+        uiWindowManager = null
+        if (prev != null && prev !== context && prev is WindowContext) {
+            runCatching { prev.release() }
+        }
+    }
+
+    private fun activeWindowManager(): WindowManager = uiWindowManager ?: windowManager
+
+    private fun refreshCachedMetrics() {
+        val ctx = ensureUiContext()
+        val metrics = activeWindowManager().currentWindowMetrics
+        cachedDisplayBounds.set(metrics.bounds)
+        imeBottomInsetPx = metrics.windowInsets.getInsets(WindowInsets.Type.ime()).bottom
+        cachedDensity = ctx.resources.displayMetrics.density
+        cachedEdgeWidthPx = TRIGGER_EDGE_WIDTH_DP * cachedDensity
+        cachedTouchSlopPx = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
     }
 
     private fun pointerRawX(event: MotionEvent, pointerIndex: Int): Float {
