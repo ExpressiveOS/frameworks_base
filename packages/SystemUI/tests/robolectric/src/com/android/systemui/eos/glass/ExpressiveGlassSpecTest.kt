@@ -9,7 +9,9 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.RuntimeShader
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
@@ -22,6 +24,9 @@ import com.android.systemui.eos.glass.model.GlassMaterial
 import com.android.systemui.eos.glass.model.GlassSurface
 import com.android.systemui.eos.glass.ui.ExpressiveGlassShader
 import com.android.systemui.eos.glass.ui.GlassShaderRenderer
+import com.android.systemui.eos.glass.ui.MAX_COMPOSE_RIM_DP
+import com.android.systemui.eos.glass.ui.drawComposeGlassBackdrop
+import com.android.systemui.eos.glass.ui.resolveComposeGlassBackTintAlpha
 import com.android.systemui.eos.glass.ui.resolveQsTileGlassColor
 import com.google.common.truth.Truth.assertThat
 import kotlin.math.hypot
@@ -438,6 +443,96 @@ class ExpressiveGlassSpecTest : SysuiTestCase() {
         )
         assertThat(drewShaderRect).isTrue()
         assertThat(boundShader).isTrue()
+        bmp.recycle()
+    }
+
+    @Test
+    fun composeQsTileBackdrop_skipsExtraBackTintPreservesWcagAA_andClampsRimToTenDp() {
+        val density = 2.0f
+        val specTint22 = ExpressiveGlassSpec(
+            material = GlassMaterial.LIQUID,
+            rimWidthDp = 32,
+            tint = 22,
+        )
+        val specTint100 = ExpressiveGlassSpec(
+            material = GlassMaterial.LIQUID,
+            rimWidthDp = 32,
+            tint = 100,
+        )
+
+        // QS_TILES skips redundant back tint so fill pixels under text preserve full WCAG AA.
+        for (spec in listOf(specTint22, specTint100)) {
+            assertThat(resolveComposeGlassBackTintAlpha(GlassSurface.QS_TILES, spec)).isEqualTo(0f)
+
+            val lightActiveBg = ComposeColor(0xFF0B57D0)
+            val lightSecondary = ComposeColor(0xFFE3ECFA)
+            val lightFill = resolveQsTileGlassColor(
+                baseColor = lightActiveBg,
+                labelColor = ComposeColor.White,
+                secondaryLabelColor = lightSecondary,
+                iconColor = ComposeColor.White,
+                spec = spec,
+            ).toArgb()
+            val lightAlpha = resolveComposeGlassBackTintAlpha(GlassSurface.QS_TILES, spec)
+            val lightOverlay = Color.argb((lightAlpha * 255f).toInt(), 245, 250, 255)
+            val lightPixel = if (lightAlpha > 0f) {
+                ColorUtils.compositeColors(lightOverlay, lightFill)
+            } else {
+                lightFill
+            }
+            assertThat(worstContrast(lightPixel, lightSecondary.toArgb())).isAtLeast(4.5)
+
+            val darkActiveBg = ComposeColor(0xFFA8C7FA)
+            val darkSecondary = ComposeColor(0xFF0842A0)
+            val darkFill = resolveQsTileGlassColor(
+                baseColor = darkActiveBg,
+                labelColor = ComposeColor(0xFF062E6F),
+                secondaryLabelColor = darkSecondary,
+                iconColor = ComposeColor(0xFF062E6F),
+                spec = spec,
+            ).toArgb()
+            val darkAlpha = resolveComposeGlassBackTintAlpha(GlassSurface.QS_TILES, spec)
+            val darkOverlay = Color.argb((darkAlpha * 255f).toInt(), 36, 41, 56)
+            val darkPixel = if (darkAlpha > 0f) {
+                ColorUtils.compositeColors(darkOverlay, darkFill)
+            } else {
+                darkFill
+            }
+            assertThat(worstContrast(darkPixel, darkSecondary.toArgb())).isAtLeast(4.5)
+        }
+
+        // Compose QS_TILES backdrop draws 1 rim stroke (0 back tint rects) with rim <= 10dp.
+        val renderer = GlassShaderRenderer()
+        val backPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val rectF = RectF()
+        val bmp = Bitmap.createBitmap(200, 144, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        drawComposeGlassBackdrop(
+            canvas = canvas,
+            width = 200f,
+            height = 144f,
+            radiusTopLeft = 48f,
+            radiusTopRight = 48f,
+            radiusBottomRight = 48f,
+            radiusBottomLeft = 48f,
+            surface = GlassSurface.QS_TILES,
+            spec = specTint100,
+            density = density,
+            lightDir = Offset(-0.44f, -0.89f),
+            touchX = 100f,
+            touchY = 72f,
+            touchAlpha = 0f,
+            isLightTheme = true,
+            applyBackdropTint = false,
+            renderer = renderer,
+            backdropTintPaint = backPaint,
+            backdropRectF = rectF,
+        )
+        assertThat(renderer.lastRimWidthPx).isAtMost(MAX_COMPOSE_RIM_DP * density)
+        assertThat(renderer.lastRimWidthPx).isAtMost(10f * density)
+        val sc = shadowOf(canvas)
+        assertThat(sc.roundRectPaintHistoryCount).isEqualTo(1)
+        assertThat(sc.getLastDrawnRoundRect().paint.style).isEqualTo(Paint.Style.STROKE)
         bmp.recycle()
     }
 }

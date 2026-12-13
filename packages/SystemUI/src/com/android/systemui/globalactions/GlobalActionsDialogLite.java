@@ -3303,6 +3303,10 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
         private Drawable mPowerGlassLayer;
         @Nullable
         private View mPowerListView;
+        @Nullable
+        private View.OnLayoutChangeListener mPowerLayoutListener;
+        @NonNull
+        private ExpressiveGlassSpec mLastPowerSpec = new ExpressiveGlassSpec();
         private int mInitialWindowBlurBehind = -1;
         private boolean mModifiedWindowBlurBehind = false;
         private final boolean mShowBlur;
@@ -3603,6 +3607,18 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
                 mPowerOriginalListBg = mPowerListView.getBackground();
                 final float cornerPx = dialog.getContext().getResources().getDimension(
                         com.android.systemui.res.R.dimen.global_actions_corner_radius);
+                mPowerLayoutListener = (v, l, t, r, b, ol, ot, or, ob) -> {
+                    final Drawable currentBg = v.getBackground();
+                    if (currentBg != null && currentBg != mPowerGlassLayer) {
+                        mPowerOriginalListBg = currentBg;
+                        if (mPowerGlassBinder != null
+                                && mLastPowerSpec.isSurfaceActive(GlassSurface.POWER_MENU)) {
+                            applyPowerMenuGlass(
+                                    dialog, supportsWindowBlur, cornerPx, mLastPowerSpec);
+                        }
+                    }
+                };
+                mPowerListView.addOnLayoutChangeListener(mPowerLayoutListener);
                 mPowerGlassBinder = ViewGlassBinder.attach(
                         mPowerListView,
                         GlassSurface.POWER_MENU,
@@ -3723,6 +3739,7 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
                 boolean supportsWindowBlur,
                 float cornerPx,
                 @NonNull ExpressiveGlassSpec spec) {
+            mLastPowerSpec = spec;
             final Window window = dialog.getWindow();
             final boolean glassActive =
                     spec.isSurfaceActive(GlassSurface.POWER_MENU) && supportsWindowBlur;
@@ -3735,6 +3752,10 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
                     spec);
             if (mPowerListView == null) {
                 return;
+            }
+            final Drawable currentBg = mPowerListView.getBackground();
+            if (currentBg != null && currentBg != mPowerGlassLayer) {
+                mPowerOriginalListBg = currentBg;
             }
             if (!glassActive) {
                 if (mPowerSurfaceBlurDrawable != null) {
@@ -3776,6 +3797,10 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
         }
 
         private void cleanupPowerMenuGlass() {
+            if (mPowerListView != null && mPowerLayoutListener != null) {
+                mPowerListView.removeOnLayoutChangeListener(mPowerLayoutListener);
+                mPowerLayoutListener = null;
+            }
             if (mPowerGlassBinder != null) {
                 mPowerGlassBinder.detach();
                 mPowerGlassBinder = null;

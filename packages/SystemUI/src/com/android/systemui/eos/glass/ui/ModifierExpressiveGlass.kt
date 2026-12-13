@@ -5,6 +5,7 @@
 
 package com.android.systemui.eos.glass.ui
 
+import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import androidx.compose.animation.core.Animatable
@@ -22,6 +23,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
@@ -107,12 +109,81 @@ fun resolveQsTileGlassColor(
     return baseColor.copy(alpha = resolvedAlpha)
 }
 
+internal const val MAX_COMPOSE_RIM_DP = 10f
+
+internal fun resolveComposeGlassBackTintAlpha(
+    surface: GlassSurface,
+    spec: ExpressiveGlassSpec,
+    applyBackdropTint: Boolean = surface != GlassSurface.QS_TILES,
+): Float {
+    if (!applyBackdropTint) return 0f
+    return (spec.effectiveTintFraction * 0.14f).coerceIn(0f, 0.24f)
+}
+
+internal fun drawComposeGlassBackdrop(
+    canvas: Canvas,
+    width: Float,
+    height: Float,
+    radiusTopLeft: Float,
+    radiusTopRight: Float,
+    radiusBottomRight: Float,
+    radiusBottomLeft: Float,
+    surface: GlassSurface,
+    spec: ExpressiveGlassSpec,
+    density: Float,
+    lightDir: Offset,
+    touchX: Float,
+    touchY: Float,
+    touchAlpha: Float,
+    isLightTheme: Boolean,
+    applyBackdropTint: Boolean,
+    renderer: GlassShaderRenderer,
+    backdropTintPaint: Paint,
+    backdropRectF: RectF,
+) {
+    val backTintAlpha = resolveComposeGlassBackTintAlpha(surface, spec, applyBackdropTint)
+    if (backTintAlpha > 0.002f) {
+        val baseColor = if (isLightTheme) {
+            Color(0.96f, 0.98f, 1.0f, backTintAlpha)
+        } else {
+            Color(0.14f, 0.16f, 0.22f, backTintAlpha)
+        }
+        backdropTintPaint.color = baseColor.toArgb()
+        val avgR = ((radiusTopLeft + radiusTopRight + radiusBottomRight + radiusBottomLeft) * 0.25f)
+            .coerceIn(0f, 0.5f * minOf(width, height))
+        backdropRectF.set(0f, 0f, width, height)
+        canvas.drawRoundRect(backdropRectF, avgR, avgR, backdropTintPaint)
+    }
+
+    val maxComposeRimPx = (MAX_COMPOSE_RIM_DP * density).coerceAtLeast(1f)
+    renderer.draw(
+        canvas = canvas,
+        width = width,
+        height = height,
+        radiusTopLeft = radiusTopLeft,
+        radiusTopRight = radiusTopRight,
+        radiusBottomRight = radiusBottomRight,
+        radiusBottomLeft = radiusBottomLeft,
+        spec = spec,
+        density = density,
+        lightDirX = lightDir.x,
+        lightDirY = lightDir.y,
+        touchX = touchX,
+        touchY = touchY,
+        touchAlpha = touchAlpha,
+        isLightTheme = isLightTheme,
+        tintOverlayAlphaOverride = 0f,
+        maxRimWidthPx = maxComposeRimPx,
+    )
+}
+
 /**
  * Applies clean-room Expressive Liquid Glass optics to a Compose surface:
  * - reads tilt direction and animated touch glow strictly inside [drawWithContent] (zero Compose
  *   recomposition during 30Hz sensor tilt or pointer press/release),
- * - draws translucent glass tint and AGSL bevel specular rim/touch pool strictly behind child
- *   [drawContent] so foreground icons and labels preserve razor-sharp contrast.
+ * - draws AGSL bevel specular rim (clamped to `<= 10dp`) and optional surface tint strictly
+ *   behind child [drawContent] so foreground icons and labels preserve razor-sharp contrast
+ *   (with [GlassSurface.QS_TILES] skipping redundant back tint over `resolveQsTileGlassColor`).
  */
 @Composable
 fun Modifier.expressiveGlass(
@@ -124,6 +195,7 @@ fun Modifier.expressiveGlass(
         LocalGlassLightTiltTracker.current ?: GlassLightTiltTracker.getOrNull(),
     isLightTheme: Boolean = !isSystemInDarkTheme(),
     cornerRadiusFallbackPx: Float = 0f,
+    applyBackdropTint: Boolean = surface != GlassSurface.QS_TILES,
 ): Modifier {
     if (repository == null) return this
 
@@ -230,32 +302,10 @@ fun Modifier.expressiveGlass(
                 }
             }
 
-            // Paint both glass tint and AGSL specular rim/touch behind child icons and text.
-            val backTintAlpha = (spec.effectiveTintFraction * 0.14f).coerceIn(0f, 0.24f)
-            if (backTintAlpha > 0.002f) {
-                val baseColor = if (isLightTheme) {
-                    Color(0.96f, 0.98f, 1.0f, backTintAlpha)
-                } else {
-                    Color(0.14f, 0.16f, 0.22f, backTintAlpha)
-                }
-                backdropTintPaint.color = baseColor.toArgb()
-                val avgR = ((rTL + rTR + rBR + rBL) * 0.25f)
-                    .coerceIn(0f, 0.5f * minOf(size.width, size.height))
-                backdropRectF.set(0f, 0f, size.width, size.height)
-                drawIntoCanvas { canvas ->
-                    canvas.nativeCanvas.drawRoundRect(
-                        backdropRectF,
-                        avgR,
-                        avgR,
-                        backdropTintPaint,
-                    )
-                }
-            }
-
             val lightDir = lightDirState?.value ?: ExpressiveGlassShader.DEFAULT_LIGHT_DIR
             val currentTouchAlpha = if (spec.touchGlowEnabled) touchAlphaAnim.value else 0f
             drawIntoCanvas { canvas ->
-                renderer.draw(
+                drawComposeGlassBackdrop(
                     canvas = canvas.nativeCanvas,
                     width = size.width,
                     height = size.height,
@@ -263,15 +313,18 @@ fun Modifier.expressiveGlass(
                     radiusTopRight = rTR,
                     radiusBottomRight = rBR,
                     radiusBottomLeft = rBL,
+                    surface = surface,
                     spec = spec,
                     density = density,
-                    lightDirX = lightDir.x,
-                    lightDirY = lightDir.y,
+                    lightDir = lightDir,
                     touchX = touchState.x,
                     touchY = touchState.y,
                     touchAlpha = currentTouchAlpha,
                     isLightTheme = isLightTheme,
-                    tintOverlayAlphaOverride = 0f,
+                    applyBackdropTint = applyBackdropTint,
+                    renderer = renderer,
+                    backdropTintPaint = backdropTintPaint,
+                    backdropRectF = backdropRectF,
                 )
             }
 

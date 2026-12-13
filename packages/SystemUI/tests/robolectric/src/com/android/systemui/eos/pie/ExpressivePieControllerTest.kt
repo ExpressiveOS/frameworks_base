@@ -1413,6 +1413,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
         val liquidSpec = ExpressiveGlassSpec(
             material = GlassMaterial.LIQUID,
             blurStrength = 100,
+            rimWidthDp = 32,
             enabledSurfaces = setOf(GlassSurface.PIE),
         )
         whenever(glassRepository.spec).thenReturn(MutableStateFlow(liquidSpec))
@@ -1434,6 +1435,18 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             val pieView = viewCaptor.firstValue as ExpressivePieView
             pieView.hardwareBlurAvailableOverrideForTest = true
             assertThat(pieView.isBlurActiveForTest).isTrue()
+            pieView.measure(
+                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.EXACTLY),
+            )
+            pieView.layout(0, 0, 1080, 2400)
+            val pieBmp = Bitmap.createBitmap(1080, 2400, Bitmap.Config.ARGB_8888)
+            val pieCanvas = Canvas(pieBmp)
+            pieView.draw(pieCanvas)
+            pieBmp.recycle()
+            val d = mContext.resources.displayMetrics.density
+            assertThat(pieView.lastHeaderRimWidthPxForTest).isGreaterThan(0f)
+            assertThat(pieView.lastHeaderRimWidthPxForTest).isAtMost(4f * d + 1e-3f)
 
             controller.handleInputEvent(up)
             verify(glassLightTiltTracker).onSurfaceHidden(any())

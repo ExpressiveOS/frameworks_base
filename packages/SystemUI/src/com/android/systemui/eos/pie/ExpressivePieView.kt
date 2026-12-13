@@ -161,6 +161,10 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
     internal var hardwareBlurAvailableOverrideForTest: Boolean? = null
 
     @VisibleForTesting
+    internal var lastHeaderRimWidthPxForTest: Float = 0f
+        private set
+
+    @VisibleForTesting
     internal val headerBoundsForTest: RectF
         get() = RectF(headerPillRect)
 
@@ -933,7 +937,9 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
                         touchAlpha = 0f,
                         isLightTheme = isLightPieTheme(),
                         tintOverlayAlphaOverride = 0f,
+                        maxRimWidthPx = dp(HEADER_PILL_MAX_RIM_DP),
                     )
+                    lastHeaderRimWidthPxForTest = glassRenderer.lastRimWidthPx
                     canvas.restoreToCount(savePill)
                 }
                 headerTextPaint.color = headerTextColor
@@ -952,6 +958,7 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
         private const val HEADER_VERTICAL_MARGIN_DP = 48f
         private const val HEADER_RING_GAP_DP = 12f
         private const val BLUR_RADIUS_DP = 24f
+        private const val HEADER_PILL_MAX_RIM_DP = 4f
         private const val OPEN_ANIM_DURATION_MS = 140L
     }
 }
