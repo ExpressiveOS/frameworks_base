@@ -40,6 +40,7 @@ import com.android.systemui.volume.dialog.ui.viewmodel.VolumeDialogViewModel
 import com.android.systemui.window.domain.interactor.WindowRootViewBlurInteractor
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.onEach
 
 @VolumeDialogScope
@@ -60,6 +61,18 @@ constructor(
         val background: View = view.requireViewById(R.id.volume_dialog_background)
         val bottomSection: View = view.requireViewById(R.id.volume_dialog_bottom_section_container)
         val topSection: View = view.requireViewById(R.id.volume_dialog_top_section_container)
+        val sliderGlassBinders = HashMap<View, ViewGlassBinder>()
+
+        launchTraced("VDSVB#expressiveGlassCleanup") {
+            try {
+                awaitCancellation()
+            } finally {
+                for (binder in sliderGlassBinders.values) {
+                    binder.detach()
+                }
+                sliderGlassBinders.clear()
+            }
+        }
 
         launchTraced("VDSVB#addTouchableBounds") {
             dialogViewModel.addTouchableBounds(mainSliderContainer, floatingSlidersContainer)
@@ -80,6 +93,12 @@ constructor(
                     } else {
                         R.layout.volume_dialog_slider_floating_horizontal
                     }
+                val delta = floatingSlidersContainer.childCount - floatingSliderViewBinders.size
+                if (delta > 0) {
+                    for (i in 0 until delta) {
+                        sliderGlassBinders.remove(floatingSlidersContainer.getChildAt(i))?.detach()
+                    }
+                }
                 floatingSlidersContainer.ensureChildCount(
                     viewLayoutId = floatingSliderViewLayoutId,
                     count = floatingSliderViewBinders.size,
@@ -87,7 +106,7 @@ constructor(
                 floatingSliderViewBinders.fastForEachIndexed { index, sliderComponent ->
                     val sliderContainer = floatingSlidersContainer.getChildAt(index)
                     if (viewModel.showBlur) {
-                        sliderContainer.updateBackground()
+                        sliderContainer.updateBackground(sliderGlassBinders)
                     }
                     bindSlider(sliderComponent, sliderContainer, arrayOf(sliderContainer))
                 }
@@ -105,7 +124,7 @@ constructor(
         }
     }
 
-    private fun View.updateBackground() {
+    private fun View.updateBackground(sliderGlassBinders: MutableMap<View, ViewGlassBinder>) {
         if (background is LayerDrawable) {
             return
         }
@@ -131,20 +150,22 @@ constructor(
         val baseBlurRadiusPx = context.resources.getDimensionPixelSize(
             R.dimen.volume_dialog_background_surface_blur_radius
         )
-        ViewGlassBinder.attach(
+        var modifiedBlurRadius = false
+        sliderGlassBinders.remove(this)?.detach()
+        sliderGlassBinders[this] = ViewGlassBinder.attach(
             targetView = this,
             surface = GlassSurface.VOLUME_PANEL,
             cornerRadiusPx = cornerRadiusPx,
         ) { spec ->
             val layers = background as? LayerDrawable ?: return@attach
             val bd = layers.getDrawable(0) as? BackgroundBlurDrawable ?: return@attach
-            bd.setBlurRadius(
-                if (spec.isSurfaceActive(GlassSurface.VOLUME_PANEL)) {
-                    spec.scaledBlurRadiusPx(baseBlurRadiusPx)
-                } else {
-                    baseBlurRadiusPx
-                }
-            )
+            if (spec.isSurfaceActive(GlassSurface.VOLUME_PANEL)) {
+                bd.setBlurRadius(spec.scaledBlurRadiusPx(baseBlurRadiusPx))
+                modifiedBlurRadius = true
+            } else if (modifiedBlurRadius) {
+                bd.setBlurRadius(baseBlurRadiusPx)
+                modifiedBlurRadius = false
+            }
         }
         setIsBlurSupported(windowRootViewBlurInteractor.isBlurCurrentlySupported.value)
     }

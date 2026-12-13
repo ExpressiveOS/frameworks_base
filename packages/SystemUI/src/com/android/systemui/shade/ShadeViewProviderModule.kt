@@ -26,6 +26,8 @@ import com.android.keyguard.logging.ScrimLogger
 import com.android.systemui.Flags.groupedPrivacyChip
 import com.android.systemui.biometrics.AuthRippleView
 import com.android.systemui.dagger.SysUISingleton
+import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
+import com.android.systemui.eos.glass.domain.GlassLightTiltTracker
 import com.android.systemui.keyguard.ui.view.KeyguardRootView
 import com.android.systemui.keyguard.ui.viewmodel.AuthRippleScrimViewModel
 import com.android.systemui.privacy.AbstractOngoingPrivacyChip
@@ -95,6 +97,8 @@ abstract class ShadeViewProviderModule {
             tintedIconManagerFactory: TintedIconManager.Factory,
             authRippleViewModelFactory: AuthRippleScrimViewModel.Factory,
             tunableRegistry: TunableRegistry,
+            expressiveGlassRepository: ExpressiveGlassRepository,
+            glassLightTiltTracker: GlassLightTiltTracker,
         ): WindowRootView {
             return if (SceneContainerFlag.isEnabled) {
                 checkNoSceneDuplicates(scenesProvider.get())
@@ -118,6 +122,8 @@ abstract class ShadeViewProviderModule {
                     tintedIconManagerFactory = tintedIconManagerFactory,
                     authRippleViewModelFactory = authRippleViewModelFactory,
                     tunableRegistry = tunableRegistry,
+                    expressiveGlassRepository = expressiveGlassRepository,
+                    glassLightTiltTracker = glassLightTiltTracker,
                 )
                 sceneWindowRootView
             } else {

@@ -28,11 +28,11 @@ import android.widget.FrameLayout
 import androidx.annotation.VisibleForTesting
 import androidx.compose.ui.geometry.Offset
 import androidx.core.graphics.ColorUtils
+import com.android.internal.graphics.drawable.BackgroundBlurDrawable
 import com.android.systemui.eos.glass.model.ExpressiveGlassSpec
 import com.android.systemui.eos.glass.model.GlassSurface
 import com.android.systemui.eos.glass.ui.ExpressiveGlassShader
 import com.android.systemui.eos.glass.ui.GlassShaderRenderer
-import com.android.internal.graphics.drawable.BackgroundBlurDrawable
 import com.android.systemui.res.R
 import java.text.NumberFormat
 import java.util.Date
@@ -69,6 +69,7 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
     private val innerRect = RectF()
     private val outerRect = RectF()
     private val headerPillRect = RectF()
+    private val combinedRingClipPath = Path()
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -571,6 +572,10 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
             )
         }
         activeSliceCount = slotIdx
+        combinedRingClipPath.reset()
+        for (i in 0 until activeSliceCount) {
+            combinedRingClipPath.addPath(sliceSlots[i].path)
+        }
 
         val iconHalfPx = (dp(ICON_SIZE_DP) * 0.5f).roundToInt()
         for (i in 0 until activeSliceCount) {
@@ -820,32 +825,63 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
                     canvas.drawPath(slot.path, strokePaint)
                 }
 
-                if (glassSpec.isSurfaceActive(GlassSurface.PIE)) {
-                    val outerR = currentRadii.outerMaxPx
-                    val saveGlass = canvas.save()
-                    canvas.clipPath(slot.path)
-                    canvas.translate(pivotX - outerR, pivotY - outerR)
-                    glassRenderer.draw(
-                        canvas = canvas,
-                        width = outerR * 2f,
-                        height = outerR * 2f,
-                        radiusTopLeft = outerR,
-                        radiusTopRight = outerR,
-                        radiusBottomRight = outerR,
-                        radiusBottomLeft = outerR,
-                        spec = glassSpec,
-                        density = density,
-                        lightDir = glassLightDir,
-                        touchX = outerR,
-                        touchY = outerR,
-                        touchAlpha = if (slot.active) 0.45f else 0f,
-                        isLightTheme = isLightPieTheme(),
-                        tintOverlayAlphaOverride = 0f,
-                    )
-                    canvas.restoreToCount(saveGlass)
-                }
-
                 iconCache[slot.action]?.draw(canvas)
+            }
+
+            if (glassSpec.isSurfaceActive(GlassSurface.PIE) && activeSliceCount > 0) {
+                val outerR = currentRadii.outerMaxPx
+                val lightTheme = isLightPieTheme()
+                val saveRing = canvas.save()
+                canvas.clipPath(combinedRingClipPath)
+                canvas.translate(pivotX - outerR, pivotY - outerR)
+                glassRenderer.draw(
+                    canvas = canvas,
+                    width = outerR * 2f,
+                    height = outerR * 2f,
+                    radiusTopLeft = outerR,
+                    radiusTopRight = outerR,
+                    radiusBottomRight = outerR,
+                    radiusBottomLeft = outerR,
+                    spec = glassSpec,
+                    density = density,
+                    lightDir = glassLightDir,
+                    touchX = outerR,
+                    touchY = outerR,
+                    touchAlpha = 0f,
+                    isLightTheme = lightTheme,
+                    tintOverlayAlphaOverride = 0f,
+                )
+                canvas.restoreToCount(saveRing)
+
+                if (openProgress >= 0.999f) {
+                    for (i in 0 until activeSliceCount) {
+                        val activeSlot = sliceSlots[i]
+                        if (activeSlot.active) {
+                            val saveActive = canvas.save()
+                            canvas.clipPath(activeSlot.path)
+                            canvas.translate(pivotX - outerR, pivotY - outerR)
+                            glassRenderer.draw(
+                                canvas = canvas,
+                                width = outerR * 2f,
+                                height = outerR * 2f,
+                                radiusTopLeft = outerR,
+                                radiusTopRight = outerR,
+                                radiusBottomRight = outerR,
+                                radiusBottomLeft = outerR,
+                                spec = glassSpec,
+                                density = density,
+                                lightDir = glassLightDir,
+                                touchX = outerR,
+                                touchY = outerR,
+                                touchAlpha = 0.45f,
+                                isLightTheme = lightTheme,
+                                tintOverlayAlphaOverride = 0f,
+                            )
+                            canvas.restoreToCount(saveActive)
+                            break
+                        }
+                    }
+                }
             }
 
             if (config.showStatus && statusLabel.isNotEmpty()) {

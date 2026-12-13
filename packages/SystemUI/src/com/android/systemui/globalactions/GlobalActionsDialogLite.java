@@ -65,6 +65,7 @@ import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.LayerDrawable;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -94,15 +95,9 @@ import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.Window;
-import android.graphics.drawable.Drawable;
-import android.graphics.drawable.LayerDrawable;
 import android.view.ViewRootImpl;
+import android.view.Window;
 import android.view.WindowManager;
-import com.android.internal.graphics.drawable.BackgroundBlurDrawable;
-import com.android.systemui.eos.glass.model.ExpressiveGlassSpec;
-import com.android.systemui.eos.glass.model.GlassSurface;
-import com.android.systemui.eos.glass.ui.ViewGlassBinder;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -129,6 +124,7 @@ import com.android.internal.R;
 import com.android.internal.annotations.VisibleForTesting;
 import com.android.internal.colorextraction.ColorExtractor;
 import com.android.internal.colorextraction.ColorExtractor.GradientColors;
+import com.android.internal.graphics.drawable.BackgroundBlurDrawable;
 import com.android.internal.jank.InteractionJankMonitor;
 import com.android.internal.logging.MetricsLogger;
 import com.android.internal.logging.UiEventLogger;
@@ -160,6 +156,9 @@ import com.android.systemui.dagger.qualifiers.Main;
 import com.android.systemui.deviceentry.domain.interactor.DeviceEntryInteractor;
 import com.android.systemui.display.data.repository.DisplayWindowPropertiesRepository;
 import com.android.systemui.display.shared.model.DisplayWindowProperties;
+import com.android.systemui.eos.glass.model.ExpressiveGlassSpec;
+import com.android.systemui.eos.glass.model.GlassSurface;
+import com.android.systemui.eos.glass.ui.ViewGlassBinder;
 import com.android.systemui.feedback.FeedbackLauncher;
 import com.android.systemui.globalactions.domain.interactor.GlobalActionsInteractor;
 import com.android.systemui.globalactions.shared.model.GlobalActionType;
@@ -3264,7 +3263,11 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
         @Nullable
         private Drawable mPowerOriginalListBg;
         @Nullable
+        private Drawable mPowerGlassLayer;
+        @Nullable
         private View mPowerListView;
+        private int mInitialWindowBlurBehind = -1;
+        private boolean mModifiedWindowBlurBehind = false;
         private final boolean mShowBlur;
         private final int mBlurRadius;
 
@@ -3554,6 +3557,8 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
                 window.getAttributes().setBlurBehindRadius(0);
                 window.setDimAmount(WINDOW_SCRIM_ALPHA_FALLBACK);
             }
+            mInitialWindowBlurBehind = window.getAttributes().getBlurBehindRadius();
+            mModifiedWindowBlurBehind = false;
             mPowerListView = mGlobalActionsLayout != null
                     ? mGlobalActionsLayout.findViewById(android.R.id.list)
                     : null;
@@ -3685,16 +3690,26 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
             final boolean glassActive =
                     spec.isSurfaceActive(GlassSurface.POWER_MENU) && supportsWindowBlur;
             if (window != null) {
-                final int baseBlur = mContext.getResources().getDimensionPixelSize(
-                        com.android.systemui.res.R.dimen.max_window_blur_radius);
-                final int targetBlur = supportsWindowBlur
-                        ? (glassActive ? spec.scaledBlurRadiusPx(baseBlur) : baseBlur)
-                        : 0;
                 final WindowManager.LayoutParams lp = window.getAttributes();
-                if (lp.getBlurBehindRadius() != targetBlur) {
-                    lp.setBlurBehindRadius(targetBlur);
-                    if (window.getDecorView().isAttachedToWindow()) {
-                        window.setAttributes(lp);
+                if (glassActive) {
+                    final int baseBlur = mContext.getResources().getDimensionPixelSize(
+                            com.android.systemui.res.R.dimen.max_window_blur_radius);
+                    final int targetBlur = spec.scaledBlurRadiusPx(baseBlur);
+                    if (lp.getBlurBehindRadius() != targetBlur) {
+                        lp.setBlurBehindRadius(targetBlur);
+                        if (window.getDecorView().isAttachedToWindow()) {
+                            window.setAttributes(lp);
+                        }
+                    }
+                    mModifiedWindowBlurBehind = true;
+                } else if (mModifiedWindowBlurBehind) {
+                    mModifiedWindowBlurBehind = false;
+                    if (mInitialWindowBlurBehind >= 0
+                            && lp.getBlurBehindRadius() != mInitialWindowBlurBehind) {
+                        lp.setBlurBehindRadius(mInitialWindowBlurBehind);
+                        if (window.getDecorView().isAttachedToWindow()) {
+                            window.setAttributes(lp);
+                        }
                     }
                 }
             }
@@ -3707,10 +3722,15 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
                     mPowerSurfaceBlurDrawable.setVisible(false, false);
                     mPowerSurfaceBlurDrawable = null;
                 }
-                if (mPowerOriginalListBg != null
-                        && mPowerListView.getBackground() != mPowerOriginalListBg) {
+                if (mGlobalActionsLayout != null) {
+                    mGlobalActionsLayout.setGlassLayerWrapper(null);
+                }
+                if (mPowerGlassLayer != null
+                        && mPowerOriginalListBg != null
+                        && mPowerListView.getBackground() == mPowerGlassLayer) {
                     mPowerListView.setBackground(mPowerOriginalListBg);
                 }
+                mPowerGlassLayer = null;
                 return;
             }
             final ViewRootImpl vri = mPowerListView.getViewRootImpl();
@@ -3727,9 +3747,13 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
                 mPowerSurfaceBlurDrawable.setCornerRadius(cornerPx);
                 mPowerSurfaceBlurDrawable.setBlurRadius(spec.scaledBlurRadiusPx(baseCardBlur));
                 mPowerSurfaceBlurDrawable.setVisible(true, false);
-                if (!(mPowerListView.getBackground() instanceof LayerDrawable)) {
-                    mPowerListView.setBackground(new LayerDrawable(
-                            new Drawable[] { mPowerSurfaceBlurDrawable, mPowerOriginalListBg }));
+                if (mPowerListView.getBackground() != mPowerGlassLayer) {
+                    mPowerGlassLayer = new LayerDrawable(
+                            new Drawable[] { mPowerSurfaceBlurDrawable, mPowerOriginalListBg });
+                    if (mGlobalActionsLayout != null) {
+                        mGlobalActionsLayout.setGlassLayerWrapper(mPowerGlassLayer);
+                    }
+                    mPowerListView.setBackground(mPowerGlassLayer);
                 }
             }
         }
@@ -3739,16 +3763,24 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
                 mPowerGlassBinder.detach();
                 mPowerGlassBinder = null;
             }
+            if (mGlobalActionsLayout != null) {
+                mGlobalActionsLayout.setGlassLayerWrapper(null);
+            }
             if (mPowerSurfaceBlurDrawable != null) {
                 mPowerSurfaceBlurDrawable.setBlurRadius(0);
                 mPowerSurfaceBlurDrawable.setVisible(false, false);
                 mPowerSurfaceBlurDrawable = null;
             }
-            if (mPowerListView != null && mPowerOriginalListBg != null) {
+            if (mPowerListView != null
+                    && mPowerGlassLayer != null
+                    && mPowerOriginalListBg != null
+                    && mPowerListView.getBackground() == mPowerGlassLayer) {
                 mPowerListView.setBackground(mPowerOriginalListBg);
             }
+            mPowerGlassLayer = null;
             mPowerListView = null;
             mPowerOriginalListBg = null;
+            mModifiedWindowBlurBehind = false;
         }
 
         @Override

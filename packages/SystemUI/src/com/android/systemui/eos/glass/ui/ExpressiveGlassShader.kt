@@ -12,6 +12,7 @@ import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
@@ -24,29 +25,33 @@ import kotlin.math.min
 
 /** Clamped geometric and lighting uniforms passed to the clean-room AGSL glass shader. */
 data class ClampedGlassUniforms(
-    val width: Float,
-    val height: Float,
-    val radiusTopLeft: Float,
-    val radiusTopRight: Float,
-    val radiusBottomRight: Float,
-    val radiusBottomLeft: Float,
-    val rimWidthPx: Float,
-    val lightDirX: Float,
-    val lightDirY: Float,
-    val isDegenerate: Boolean,
+    var width: Float = 0f,
+    var height: Float = 0f,
+    var radiusTopLeft: Float = 0f,
+    var radiusTopRight: Float = 0f,
+    var radiusBottomRight: Float = 0f,
+    var radiusBottomLeft: Float = 0f,
+    var rimWidthPx: Float = 1f,
+    var lightDirX: Float = ExpressiveGlassShader.DEFAULT_LIGHT_DIR_X,
+    var lightDirY: Float = ExpressiveGlassShader.DEFAULT_LIGHT_DIR_Y,
+    var isDegenerate: Boolean = true,
 )
 
 /**
  * Clean-room AGSL [RuntimeShader] and Android 17 [RenderEffect] helpers for Expressive Glass.
- * Uses exact per-corner rounded-rect SDF, analytical outward normals, Fresnel specular catch-light,
- * chromatic prism rim dispersion in [GlassMaterial.LIQUID] mode, touch-point light pools, and
- * adaptive light/dark bevel shadows.
+ * Shares one compiled [RuntimeShader] per thread via [ThreadLocal] to eliminate first-frame
+ * multi-surface shader compilation stutter, supports interior early-out for fill-rate savings,
+ * and uses analytical rounded-rect SDF bevel refraction, chromatic dispersion, and touch pools.
  */
 object ExpressiveGlassShader {
 
     const val DEFAULT_LIGHT_DIR_X = -0.4472136f
     const val DEFAULT_LIGHT_DIR_Y = -0.8944272f
     val DEFAULT_LIGHT_DIR = Offset(DEFAULT_LIGHT_DIR_X, DEFAULT_LIGHT_DIR_Y)
+
+    private val threadLocalShader = ThreadLocal<RuntimeShader?>()
+    @Volatile
+    private var shaderCompileFailed = false
 
     const val AGSL_SOURCE: String = """
         uniform float2 uResolution;
@@ -86,6 +91,16 @@ object ExpressiveGlassShader {
                 return half4(0.0);
             }
 
+            float depth = max(0.0, -dist);
+            float rimW = max(1.0, min(uRimWidth, 0.45 * min(uResolution.x, uResolution.y)));
+            if (depth > rimW && uTouchAlpha <= 0.001) {
+                if (uTintAlpha <= 0.0001) {
+                    return half4(0.0);
+                }
+                float fastA = clamp(uTintAlpha, 0.0, 1.0) * insideMask;
+                return half4(half3(uTintColor.rgb * fastA), half(fastA));
+            }
+
             float2 signP = float2(p.x >= 0.0 ? 1.0 : -1.0, p.y >= 0.0 ? 1.0 : -1.0);
             float2 normal;
             float qLen = length(qPos);
@@ -97,9 +112,8 @@ object ExpressiveGlassShader {
                 normal = float2(0.0, signP.y);
             }
 
-            float depth = max(0.0, -dist);
-            float rimW = max(1.0, min(uRimWidth, 0.45 * min(uResolution.x, uResolution.y)));
-            float edgeProx = clamp(1.0 - depth / rimW, 0.0, 1.0);
+            float rimPhase = clamp(depth / rimW, 0.0, 1.0);
+            float edgeProx = 1.0 - rimPhase;
             float bevel = pow(edgeProx, 2.0);
             float hairline = exp(-depth * 0.85);
 
@@ -107,11 +121,16 @@ object ExpressiveGlassShader {
             float primaryLight = pow(max(0.0, nDotL), 1.35);
             float bounceLight = pow(max(0.0, -nDotL), 2.2) * 0.28;
             float glint = pow(max(0.0, nDotL), 7.0) * (0.45 + 0.55 * uRefraction);
-            float bevelBoost = 1.0 + 0.65 * uRefraction;
+            float causticBand =
+                sin(rimPhase * 3.14159265) * (0.28 + 0.72 * abs(nDotL)) * uRefraction * 0.34;
+            float innerRefractShade =
+                smoothstep(0.32, 0.96, rimPhase) * (1.0 - max(0.0, nDotL)) * uRefraction * 0.14;
+            float bevelBoost = 1.0 + 0.50 * uRefraction;
 
             float rimEnergy =
                 ((0.14 + 0.86 * (primaryLight + bounceLight)) * bevel * bevelBoost
-                    + glint * hairline) * uRimLight;
+                    + glint * hairline
+                    + causticBand) * uRimLight;
 
             float dispShift = 2.4 * uDispersion;
             float tR = pow(clamp(1.0 - max(0.0, depth - dispShift * 0.5) / rimW, 0.0, 1.0), 2.1);
@@ -126,7 +145,9 @@ object ExpressiveGlassShader {
             float3 baseHighlight = mix(
                 float3(0.96, 0.98, 1.0), float3(1.0, 1.0, 1.0), uIsLightTheme);
             float lightThemeAtten = mix(1.0, 0.82, uIsLightTheme);
-            float shadowEdge = uIsLightTheme * (1.0 - primaryLight) * hairline * 0.16 * uRimLight;
+            float shadowEdge =
+                (uIsLightTheme * (1.0 - primaryLight) * hairline * 0.16 * uRimLight)
+                + innerRefractShade;
 
             float touchRadius = max(36.0, 0.42 * min(uResolution.x, uResolution.y));
             float dTouch = length(fragCoord - uTouchPos);
@@ -141,13 +162,31 @@ object ExpressiveGlassShader {
             float glowA = clamp(max(glowRgb.r, max(glowRgb.g, glowRgb.b)), 0.0, 1.0);
 
             float tintA = clamp(uTintAlpha + shadowEdge * 0.5, 0.0, 1.0) * insideMask;
-            float3 tintRgb = mix(uTintColor.rgb, float3(0.10, 0.12, 0.16), shadowEdge);
+            float3 tintRgb = mix(
+                uTintColor.rgb, float3(0.10, 0.12, 0.16), clamp(shadowEdge, 0.0, 1.0));
 
             float3 outRgb = glowRgb + tintRgb * tintA * (1.0 - glowA);
             float outA = clamp(glowA + tintA * (1.0 - glowA), 0.0, 1.0);
             return half4(half3(outRgb), half(outA));
         }
     """
+
+    /** Pre-warms the UI-thread shared [RuntimeShader] when Liquid/Frosted Glass becomes active. */
+    fun warmUp() {
+        obtainSharedShader()
+    }
+
+    internal fun obtainSharedShader(): RuntimeShader? {
+        if (shaderCompileFailed) return null
+        threadLocalShader.get()?.let { return it }
+        val created = runCatching { RuntimeShader(AGSL_SOURCE) }.getOrNull()
+        if (created == null) {
+            shaderCompileFailed = true
+        } else {
+            threadLocalShader.set(created)
+        }
+        return created
+    }
 
     fun clampUniforms(
         width: Float,
@@ -160,6 +199,34 @@ object ExpressiveGlassShader {
         lightDirX: Float,
         lightDirY: Float,
     ): ClampedGlassUniforms {
+        val out = ClampedGlassUniforms()
+        clampUniformsInto(
+            width = width,
+            height = height,
+            radiusTopLeft = radiusTopLeft,
+            radiusTopRight = radiusTopRight,
+            radiusBottomRight = radiusBottomRight,
+            radiusBottomLeft = radiusBottomLeft,
+            rimWidthPx = rimWidthPx,
+            lightDirX = lightDirX,
+            lightDirY = lightDirY,
+            out = out,
+        )
+        return out
+    }
+
+    fun clampUniformsInto(
+        width: Float,
+        height: Float,
+        radiusTopLeft: Float,
+        radiusTopRight: Float,
+        radiusBottomRight: Float,
+        radiusBottomLeft: Float,
+        rimWidthPx: Float,
+        lightDirX: Float,
+        lightDirY: Float,
+        out: ClampedGlassUniforms,
+    ) {
         val safeW = if (width.isFinite() && width > 0f) width else 0f
         val safeH = if (height.isFinite() && height > 0f) height else 0f
         val degenerate = safeW <= 1f || safeH <= 1f
@@ -171,8 +238,8 @@ object ExpressiveGlassShader {
 
         val safeRim = if (!rimWidthPx.isFinite()) 1f else rimWidthPx.coerceIn(1f, maxRim)
 
-        val rawLx = if (lightDirX.isFinite()) lightDirX else DEFAULT_LIGHT_DIR.x
-        val rawLy = if (lightDirY.isFinite()) lightDirY else DEFAULT_LIGHT_DIR.y
+        val rawLx = if (lightDirX.isFinite()) lightDirX else DEFAULT_LIGHT_DIR_X
+        val rawLy = if (lightDirY.isFinite()) lightDirY else DEFAULT_LIGHT_DIR_Y
         val len = hypot(rawLx, rawLy)
         val nx: Float
         val ny: Float
@@ -180,28 +247,27 @@ object ExpressiveGlassShader {
             nx = rawLx / len
             ny = rawLy / len
         } else {
-            nx = DEFAULT_LIGHT_DIR.x
-            ny = DEFAULT_LIGHT_DIR.y
+            nx = DEFAULT_LIGHT_DIR_X
+            ny = DEFAULT_LIGHT_DIR_Y
         }
 
-        return ClampedGlassUniforms(
-            width = safeW,
-            height = safeH,
-            radiusTopLeft = clampR(radiusTopLeft),
-            radiusTopRight = clampR(radiusTopRight),
-            radiusBottomRight = clampR(radiusBottomRight),
-            radiusBottomLeft = clampR(radiusBottomLeft),
-            rimWidthPx = safeRim,
-            lightDirX = nx,
-            lightDirY = ny,
-            isDegenerate = degenerate,
-        )
+        out.width = safeW
+        out.height = safeH
+        out.radiusTopLeft = clampR(radiusTopLeft)
+        out.radiusTopRight = clampR(radiusTopRight)
+        out.radiusBottomRight = clampR(radiusBottomRight)
+        out.radiusBottomLeft = clampR(radiusBottomLeft)
+        out.rimWidthPx = safeRim
+        out.lightDirX = nx
+        out.lightDirY = ny
+        out.isDegenerate = degenerate
     }
 
     /**
      * Builds an Android 17 intra-window backdrop [RenderEffect] combining Gaussian blur, color
      * saturation vibrancy boost, and optional translucent surface tint overlay.
      */
+    @JvmOverloads
     fun createBackdropEffect(
         blurRadiusPx: Float,
         saturation: Float = 1.45f,
@@ -229,18 +295,19 @@ object ExpressiveGlassShader {
 }
 
 /**
- * Per-view / per-node reusable shader drawer caching [RuntimeShader] and [Paint] so `onDraw` and
- * Compose `onDrawWithContent` perform zero object allocations at 120Hz.
+ * Per-view / per-node zero-allocation drawer using [ExpressiveGlassShader.obtainSharedShader]
+ * and pre-allocated [Paint] / [ClampedGlassUniforms] holders so 120Hz draws never allocate.
  */
 class GlassShaderRenderer {
 
-    private var shader: RuntimeShader? = null
-    private var shaderFailed: Boolean = false
+    private val clamped = ClampedGlassUniforms()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val fallbackRectF = RectF()
     private val fallbackStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
     }
 
+    @JvmOverloads
     fun draw(
         canvas: Canvas,
         width: Float,
@@ -256,7 +323,7 @@ class GlassShaderRenderer {
         touchY: Float,
         touchAlpha: Float,
         isLightTheme: Boolean,
-        tintOverlayAlphaOverride: Float? = null,
+        tintOverlayAlphaOverride: Float = DEFAULT_TINT_ALPHA_OVERRIDE,
     ) {
         draw(
             canvas = canvas,
@@ -295,10 +362,10 @@ class GlassShaderRenderer {
         touchY: Float,
         touchAlpha: Float,
         isLightTheme: Boolean,
-        tintOverlayAlphaOverride: Float? = null,
+        tintOverlayAlphaOverride: Float = DEFAULT_TINT_ALPHA_OVERRIDE,
     ) {
         if (!spec.isEffectiveActive) return
-        val clamped = ExpressiveGlassShader.clampUniforms(
+        ExpressiveGlassShader.clampUniformsInto(
             width = width,
             height = height,
             radiusTopLeft = radiusTopLeft,
@@ -308,17 +375,26 @@ class GlassShaderRenderer {
             rimWidthPx = spec.effectiveRimWidthDp * density,
             lightDirX = lightDirX,
             lightDirY = lightDirY,
+            out = clamped,
         )
         if (clamped.isDegenerate) return
+        if (!canvas.isHardwareAccelerated) {
+            drawFallbackRim(canvas, clamped, spec, density, isLightTheme)
+            return
+        }
 
-        val rtShader = obtainShader()
+        val rtShader = ExpressiveGlassShader.obtainSharedShader()
         if (rtShader == null) {
             drawFallbackRim(canvas, clamped, spec, density, isLightTheme)
             return
         }
 
-        val tintFrac = (tintOverlayAlphaOverride ?: (spec.effectiveTintFraction * 0.24f))
-            .coerceIn(0f, 0.72f)
+        val resolvedTintAlpha = if (tintOverlayAlphaOverride >= 0f) {
+            tintOverlayAlphaOverride
+        } else {
+            spec.effectiveTintFraction * 0.24f
+        }
+        val tintFrac = resolvedTintAlpha.coerceIn(0f, 0.72f)
         val tintR = if (isLightTheme) 0.96f else 0.14f
         val tintG = if (isLightTheme) 0.98f else 0.16f
         val tintB = if (isLightTheme) 1.00f else 0.22f
@@ -361,19 +437,6 @@ class GlassShaderRenderer {
         canvas.drawRect(0f, 0f, clamped.width, clamped.height, paint)
     }
 
-    private fun obtainShader(): RuntimeShader? {
-        if (shaderFailed) return null
-        val existing = shader
-        if (existing != null) return existing
-        val created = runCatching { RuntimeShader(ExpressiveGlassShader.AGSL_SOURCE) }.getOrNull()
-        if (created == null) {
-            shaderFailed = true
-        } else {
-            shader = created
-        }
-        return created
-    }
-
     private fun drawFallbackRim(
         canvas: Canvas,
         c: ClampedGlassUniforms,
@@ -390,14 +453,11 @@ class GlassShaderRenderer {
         val inset = fallbackStrokePaint.strokeWidth * 0.5f
         val rSum = c.radiusTopLeft + c.radiusTopRight + c.radiusBottomRight + c.radiusBottomLeft
         val r = rSum * 0.25f
-        canvas.drawRoundRect(
-            inset,
-            inset,
-            c.width - inset,
-            c.height - inset,
-            r,
-            r,
-            fallbackStrokePaint,
-        )
+        fallbackRectF.set(inset, inset, c.width - inset, c.height - inset)
+        canvas.drawRoundRect(fallbackRectF, r, r, fallbackStrokePaint)
+    }
+
+    companion object {
+        const val DEFAULT_TINT_ALPHA_OVERRIDE = -1f
     }
 }

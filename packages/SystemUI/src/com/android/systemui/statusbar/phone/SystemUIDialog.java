@@ -1102,13 +1102,20 @@ public final class SystemUIDialog extends AlertDialog {
                         R.color.volume_dialog_view_background_blur);
                 final int resolvedTintColor;
                 if (glassActive) {
-                    final int alpha = Math.round(
-                            0xB8 + (mGlassSpec.getEffectiveTintFraction() * (0xEA - 0xB8)));
-                    resolvedTintColor = Color.argb(
-                            Math.max(0xB8, Math.min(0xFF, alpha)),
-                            Color.red(baseBlurColor),
-                            Color.green(baseBlurColor),
-                            Color.blue(baseBlurColor));
+                    final boolean isNight = (context.getResources().getConfiguration().uiMode
+                            & Configuration.UI_MODE_NIGHT_MASK)
+                            == Configuration.UI_MODE_NIGHT_YES;
+                    final int fixedInk = resolveThemeTextColor(
+                            context, isNight ? Color.WHITE : 0xFF1A1C1E);
+                    final int baseAlpha = Color.alpha(baseBlurColor);
+                    final int floorAlpha =
+                            (baseAlpha > 0x38 && baseAlpha < 0xF0) ? baseAlpha : 0x38;
+                    resolvedTintColor = ExpressiveGlassSpec.resolveContrastSafeFillForFixedInk(
+                            baseBlurColor,
+                            fixedInk,
+                            mGlassSpec.getTint(),
+                            4.5,
+                            floorAlpha);
                 } else {
                     resolvedTintColor = baseBlurColor;
                 }
@@ -1153,6 +1160,20 @@ public final class SystemUIDialog extends AlertDialog {
                 detachGlassBinder();
                 restoreOpaqueSurface();
             }
+        }
+
+        private static int resolveThemeTextColor(@NonNull Context context, int fallback) {
+            final TypedValue tv = new TypedValue();
+            if (context.getTheme().resolveAttribute(android.R.attr.textColorPrimary, tv, true)) {
+                if (tv.resourceId != 0) {
+                    return context.getColor(tv.resourceId);
+                }
+                if (tv.type >= TypedValue.TYPE_FIRST_COLOR_INT
+                        && tv.type <= TypedValue.TYPE_LAST_COLOR_INT) {
+                    return tv.data;
+                }
+            }
+            return fallback;
         }
 
         private void detachGlassBinder() {

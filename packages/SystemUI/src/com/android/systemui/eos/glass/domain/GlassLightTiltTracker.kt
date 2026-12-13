@@ -13,6 +13,7 @@ import android.hardware.SensorManager
 import android.os.Handler
 import android.view.Display
 import android.view.Surface
+import androidx.annotation.VisibleForTesting
 import androidx.compose.ui.geometry.Offset
 import com.android.systemui.CoreStartable
 import com.android.systemui.dagger.SysUISingleton
@@ -29,6 +30,7 @@ import java.io.PrintWriter
 import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.function.Consumer
 import javax.inject.Inject
 import kotlin.math.acos
@@ -43,9 +45,9 @@ import kotlinx.coroutines.launch
 
 /**
  * Ref-counted, zero-leak [Sensor.TYPE_GRAVITY] tracker projecting 3D device tilt onto
- * rotation-aware
- * 2D screen-plane specular light coordinates with low-pass filtering (`tau = 80ms`) and deadband
- * (`>= 0.015 rad`, `>= 32ms`).
+ * rotation-aware 2D screen-plane specular light coordinates with low-pass filtering (`tau = 80ms`),
+ * deadband (`>= 0.015 rad`, `>= 32ms`), background-thread sensor sampling, and coalesced
+ * main-thread UI dispatch.
  */
 @SysUISingleton
 class GlassLightTiltTracker @Inject constructor(
@@ -58,6 +60,10 @@ class GlassLightTiltTracker @Inject constructor(
     private val glassRepository: ExpressiveGlassRepository,
     private val systemClock: SystemClock,
 ) : CoreStartable {
+
+    fun interface TiltFloatListener {
+        fun onTiltChanged(lightX: Float, lightY: Float)
+    }
 
     companion object {
         const val SAMPLING_PERIOD_US = 50_000
@@ -79,26 +85,46 @@ class GlassLightTiltTracker @Inject constructor(
     val lightDirection: StateFlow<Offset> = _lightDirection.asStateFlow()
 
     private val lock = Any()
+    private val sensorBinderLock = Any()
     private val activeTokens = ArrayList<WeakReference<Any>>()
-    fun interface TiltFloatListener {
-        fun onTiltChanged(lightX: Float, lightY: Float)
-    }
 
     private val tiltListeners = CopyOnWriteArraySet<Consumer<Offset>>()
     private val tiltFloatListeners = CopyOnWriteArraySet<TiltFloatListener>()
+    private val uiDispatchPending = AtomicBoolean(false)
 
+    @Volatile
     private var isStarted: Boolean = false
+    @Volatile
+    private var isSensorRegistered: Boolean = false
     private var specJob: Job? = null
     private var currentSpec: ExpressiveGlassSpec = glassRepository.spec.value
     private var isDisplayOn: Boolean = true
     private var displayRotation: Int = Surface.ROTATION_0
-    private var isSensorRegistered: Boolean = false
     private var cancelIdleUnregister: Runnable? = null
 
     private var filteredX: Float = ExpressiveGlassShader.DEFAULT_LIGHT_DIR.x
     private var filteredY: Float = ExpressiveGlassShader.DEFAULT_LIGHT_DIR.y
     private var lastSampleTimeMs: Long = -1L
     private var lastEmitTimeMs: Long = -1L
+
+    @VisibleForTesting
+    internal val activeTokenCountForTest: Int
+        get() = synchronized(lock) {
+            pruneDeadTokensLocked()
+            activeTokens.size
+        }
+
+    private val dispatchUiRunnable = Runnable {
+        uiDispatchPending.set(false)
+        if (!isStarted) return@Runnable
+        val latest = _lightDirection.value
+        for (listener in tiltListeners) {
+            listener.accept(latest)
+        }
+        for (listener in tiltFloatListeners) {
+            listener.onTiltChanged(latest.x, latest.y)
+        }
+    }
 
     private val displayCallback = object : DisplayTracker.Callback {
         override fun onDisplayChanged(displayId: Int) {
@@ -133,13 +159,17 @@ class GlassLightTiltTracker @Inject constructor(
         )
         specJob = applicationScope.launch {
             glassRepository.spec.collect { nextSpec ->
+                var resetChanged = false
                 synchronized(lock) {
                     currentSpec = nextSpec
                     if (!nextSpec.isEffectiveActive || !nextSpec.tiltEnabled) {
-                        resetLightDirectionLocked()
+                        resetChanged = resetLightDirectionLocked()
                     }
-                    evaluateSensorStateLocked(allowIdleDelay = false)
                 }
+                if (resetChanged) {
+                    scheduleUiDispatch()
+                }
+                evaluateSensorState(allowIdleDelay = false)
             }
         }
     }
@@ -150,15 +180,16 @@ class GlassLightTiltTracker @Inject constructor(
         if (INSTANCE === this) {
             INSTANCE = null
         }
+        uiDispatchPending.set(false)
         specJob?.cancel()
         specJob = null
         displayTracker.removeCallback(displayCallback)
         synchronized(lock) {
             activeTokens.clear()
             cancelIdleTimerLocked()
-            unregisterSensorLocked()
             resetLightDirectionLocked()
         }
+        syncSensorBinderState()
     }
 
     fun onSurfaceShown(token: Any) {
@@ -166,18 +197,19 @@ class GlassLightTiltTracker @Inject constructor(
             pruneAndRemoveTokenLocked(token)
             activeTokens.add(WeakReference(token))
             cancelIdleTimerLocked()
-            if (isStarted) {
-                evaluateSensorStateLocked(allowIdleDelay = false)
-            }
+        }
+        if (isStarted) {
+            evaluateSensorState(allowIdleDelay = false)
         }
     }
 
     fun onSurfaceHidden(token: Any) {
-        synchronized(lock) {
+        val emptyAfterRemove = synchronized(lock) {
             pruneAndRemoveTokenLocked(token)
-            if (isStarted) {
-                evaluateSensorStateLocked(allowIdleDelay = activeTokens.isEmpty())
-            }
+            activeTokens.isEmpty()
+        }
+        if (isStarted) {
+            evaluateSensorState(allowIdleDelay = emptyAfterRemove)
         }
     }
 
@@ -227,73 +259,78 @@ class GlassLightTiltTracker @Inject constructor(
     }
 
     private fun evaluateSensorState(allowIdleDelay: Boolean) {
+        var needBinderSync = false
         synchronized(lock) {
-            evaluateSensorStateLocked(allowIdleDelay)
+            pruneDeadTokensLocked()
+            val envAllowed = isEnvAllowedLocked()
+            if (!envAllowed) {
+                cancelIdleTimerLocked()
+                needBinderSync = true
+            } else if (activeTokens.isNotEmpty()) {
+                cancelIdleTimerLocked()
+                needBinderSync = true
+            } else if (isSensorRegistered) {
+                if (allowIdleDelay) {
+                    scheduleIdleUnregisterLocked()
+                } else {
+                    cancelIdleTimerLocked()
+                    needBinderSync = true
+                }
+            } else {
+                cancelIdleTimerLocked()
+            }
+        }
+        if (needBinderSync) {
+            syncSensorBinderState()
         }
     }
 
-    private fun evaluateSensorStateLocked(allowIdleDelay: Boolean) {
-        pruneDeadTokensLocked()
-        val envAllowed = currentSpec.isEffectiveActive &&
+    private fun syncSensorBinderState() {
+        synchronized(sensorBinderLock) {
+            val shouldRegister = synchronized(lock) {
+                pruneDeadTokensLocked()
+                isEnvAllowedLocked() && activeTokens.isNotEmpty()
+            }
+            if (shouldRegister && !isSensorRegistered) {
+                val gravity = sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: return
+                val ok = runCatching {
+                    sensorManager.registerListener(
+                        sensorListener,
+                        gravity,
+                        SAMPLING_PERIOD_US,
+                        MAX_REPORT_LATENCY_US,
+                        bgHandler,
+                    )
+                }.getOrDefault(false)
+                if (ok) {
+                    synchronized(lock) { lastSampleTimeMs = -1L }
+                    isSensorRegistered = true
+                }
+            } else if (!shouldRegister && isSensorRegistered) {
+                isSensorRegistered = false
+                synchronized(lock) { lastSampleTimeMs = -1L }
+                runCatching { sensorManager.unregisterListener(sensorListener) }
+            }
+        }
+    }
+
+    private fun isEnvAllowedLocked(): Boolean =
+        isStarted &&
+            currentSpec.isEffectiveActive &&
             currentSpec.tiltEnabled &&
             currentSpec.animationsEnabled &&
             isDisplayOn
 
-        if (!envAllowed) {
-            cancelIdleTimerLocked()
-            unregisterSensorLocked()
-            return
+    private fun scheduleIdleUnregisterLocked() {
+        if (cancelIdleUnregister == null) {
+            cancelIdleUnregister = mainExecutor.executeDelayed({
+                synchronized(lock) {
+                    cancelIdleUnregister = null
+                    pruneDeadTokensLocked()
+                }
+                syncSensorBinderState()
+            }, IDLE_UNREGISTER_DELAY_MS)
         }
-
-        if (activeTokens.isNotEmpty()) {
-            cancelIdleTimerLocked()
-            registerSensorLocked()
-            return
-        }
-
-        // No active tokens remain.
-        if (!isSensorRegistered) return
-        if (allowIdleDelay) {
-            if (cancelIdleUnregister == null) {
-                cancelIdleUnregister = mainExecutor.executeDelayed({
-                    synchronized(lock) {
-                        cancelIdleUnregister = null
-                        pruneDeadTokensLocked()
-                        if (activeTokens.isEmpty()) {
-                            unregisterSensorLocked()
-                        }
-                    }
-                }, IDLE_UNREGISTER_DELAY_MS)
-            }
-        } else {
-            cancelIdleTimerLocked()
-            unregisterSensorLocked()
-        }
-    }
-
-    private fun registerSensorLocked() {
-        if (isSensorRegistered) return
-        val gravity = sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: return
-        val ok = runCatching {
-            sensorManager.registerListener(
-                sensorListener,
-                gravity,
-                SAMPLING_PERIOD_US,
-                MAX_REPORT_LATENCY_US,
-                bgHandler,
-            )
-        }.getOrDefault(false)
-        if (ok) {
-            isSensorRegistered = true
-            lastSampleTimeMs = -1L
-        }
-    }
-
-    private fun unregisterSensorLocked() {
-        if (!isSensorRegistered) return
-        isSensorRegistered = false
-        lastSampleTimeMs = -1L
-        runCatching { sensorManager.unregisterListener(sensorListener) }
     }
 
     private fun cancelIdleTimerLocked() {
@@ -304,34 +341,51 @@ class GlassLightTiltTracker @Inject constructor(
     }
 
     private fun pruneDeadTokensLocked() {
-        val it = activeTokens.iterator()
-        while (it.hasNext()) {
-            if (it.next().get() == null) {
-                it.remove()
+        var i = 0
+        while (i < activeTokens.size) {
+            if (activeTokens[i].get() == null) {
+                activeTokens.removeAt(i)
+            } else {
+                i++
             }
         }
     }
 
     private fun pruneAndRemoveTokenLocked(token: Any) {
-        val it = activeTokens.iterator()
-        while (it.hasNext()) {
-            val target = it.next().get()
+        var i = 0
+        while (i < activeTokens.size) {
+            val target = activeTokens[i].get()
             if (target == null || target === token) {
-                it.remove()
+                activeTokens.removeAt(i)
+            } else {
+                i++
             }
+        }
+    }
+
+    private fun scheduleUiDispatch() {
+        if (!isStarted) return
+        if (uiDispatchPending.compareAndSet(false, true)) {
+            mainExecutor.execute(dispatchUiRunnable)
         }
     }
 
     private fun handleGravitySample(gx: Float, gy: Float, gz: Float) {
         if (!gx.isFinite() || !gy.isFinite() || !gz.isFinite()) return
 
-        var emitted: Offset? = null
+        var shouldDispatch = false
         synchronized(lock) {
             if (!isStarted || !isSensorRegistered || !isDisplayOn ||
                 !currentSpec.isEffectiveActive || !currentSpec.tiltEnabled
             ) {
                 return
             }
+            pruneDeadTokensLocked()
+            if (activeTokens.isEmpty()) {
+                scheduleIdleUnregisterLocked()
+                return
+            }
+
             val nowMs = systemClock.elapsedRealtime()
             val dtMs = if (lastSampleTimeMs < 0L) {
                 LOW_PASS_TAU_MS
@@ -363,8 +417,8 @@ class GlassLightTiltTracker @Inject constructor(
             }
 
             val mag = hypot(ux, uy)
-            val defX = ExpressiveGlassShader.DEFAULT_LIGHT_DIR.x
-            val defY = ExpressiveGlassShader.DEFAULT_LIGHT_DIR.y
+            val defX = ExpressiveGlassShader.DEFAULT_LIGHT_DIR_X
+            val defY = ExpressiveGlassShader.DEFAULT_LIGHT_DIR_Y
             val targetX: Float
             val targetY: Float
             if (mag < 1e-3f) {
@@ -405,23 +459,18 @@ class GlassLightTiltTracker @Inject constructor(
                 nowMs - lastEmitTimeMs
             }
             if (angleRad >= MIN_ANGLE_CHANGE_RAD && elapsedEmit >= MIN_EMIT_INTERVAL_MS) {
-                val nextOffset = Offset(filteredX, filteredY)
-                _lightDirection.value = nextOffset
+                _lightDirection.value = Offset(filteredX, filteredY)
                 lastEmitTimeMs = nowMs
-                emitted = nextOffset
+                shouldDispatch = true
             }
         }
 
-        val out = emitted ?: return
-        for (listener in tiltListeners) {
-            listener.accept(out)
-        }
-        for (listener in tiltFloatListeners) {
-            listener.onTiltChanged(out.x, out.y)
+        if (shouldDispatch) {
+            scheduleUiDispatch()
         }
     }
 
-    private fun resetLightDirectionLocked() {
+    private fun resetLightDirectionLocked(): Boolean {
         val def = ExpressiveGlassShader.DEFAULT_LIGHT_DIR
         filteredX = def.x
         filteredY = def.y
@@ -429,12 +478,8 @@ class GlassLightTiltTracker @Inject constructor(
         lastEmitTimeMs = -1L
         if (_lightDirection.value != def) {
             _lightDirection.value = def
-            for (listener in tiltListeners) {
-                listener.accept(def)
-            }
-            for (listener in tiltFloatListeners) {
-                listener.onTiltChanged(def.x, def.y)
-            }
+            return true
         }
+        return false
     }
 }

@@ -178,31 +178,61 @@ data class ExpressiveGlassSpec(
             return opaque to if (whiteC >= blackC) Color.WHITE else Color.BLACK
         }
 
+        /**
+         * Resolves a contrast-safe background fill color for surfaces whose child text ink
+         * is theme-fixed (such as AlertDialog views), stepping fill alpha upward from [minAlpha]
+         * until worst-case contrast over `#000000` and `#FFFFFF` meets [minRatio].
+         */
+        @JvmStatic
+        @JvmOverloads
+        fun resolveContrastSafeFillForFixedInk(
+            baseTintRgb: Int,
+            fixedInk: Int,
+            tintPercent: Int,
+            minRatio: Double = 4.5,
+            minAlpha: Int = 0x38,
+        ): Int {
+            val floorAlpha = minAlpha.coerceIn(0x38, 0xFF)
+            val clampedPct = tintPercent.coerceIn(0, 100) / 100f
+            var alpha = (floorAlpha + (clampedPct * (0xEA - floorAlpha)))
+                .roundToInt()
+                .coerceIn(floorAlpha, 0xFF)
+            val opaqueInk = ColorUtils.setAlphaComponent(fixedInk, 0xFF)
+            while (true) {
+                val fill = ColorUtils.setAlphaComponent(baseTintRgb, alpha)
+                if (worstCaseContrast(fill, opaqueInk) >= minRatio) {
+                    return fill
+                }
+                if (alpha >= 0xFF) break
+                alpha = minOf(0xFF, alpha + 8)
+            }
+            return ColorUtils.setAlphaComponent(baseTintRgb, 0xFF)
+        }
+
+        private fun worstCaseContrast(fillColor: Int, opaqueInk: Int): Double {
+            val alpha = Color.alpha(fillColor)
+            if (alpha >= 0xFE) {
+                val opaque = ColorUtils.setAlphaComponent(fillColor, 0xFF)
+                return ColorUtils.calculateContrast(opaqueInk, opaque)
+            }
+            val overBlack = ColorUtils.compositeColors(fillColor, Color.BLACK)
+            val overWhite = ColorUtils.compositeColors(fillColor, Color.WHITE)
+            return minOf(
+                ColorUtils.calculateContrast(opaqueInk, overBlack),
+                ColorUtils.calculateContrast(opaqueInk, overWhite),
+            )
+        }
+
         private fun pickBestInk(
             fillColor: Int,
             lightInk: Int,
             darkInk: Int,
             minRatio: Double,
         ): Int? {
-            val alpha = Color.alpha(fillColor)
-            val lightWorst: Double
-            val darkWorst: Double
-            if (alpha >= 0xFE) {
-                val opaque = ColorUtils.setAlphaComponent(fillColor, 0xFF)
-                lightWorst = ColorUtils.calculateContrast(lightInk, opaque)
-                darkWorst = ColorUtils.calculateContrast(darkInk, opaque)
-            } else {
-                val overBlack = ColorUtils.compositeColors(fillColor, Color.BLACK)
-                val overWhite = ColorUtils.compositeColors(fillColor, Color.WHITE)
-                lightWorst = minOf(
-                    ColorUtils.calculateContrast(lightInk, overBlack),
-                    ColorUtils.calculateContrast(lightInk, overWhite),
-                )
-                darkWorst = minOf(
-                    ColorUtils.calculateContrast(darkInk, overBlack),
-                    ColorUtils.calculateContrast(darkInk, overWhite),
-                )
-            }
+            val lightWorst =
+                worstCaseContrast(fillColor, ColorUtils.setAlphaComponent(lightInk, 0xFF))
+            val darkWorst =
+                worstCaseContrast(fillColor, ColorUtils.setAlphaComponent(darkInk, 0xFF))
             return when {
                 lightWorst >= minRatio && darkWorst >= minRatio ->
                     if (lightWorst >= darkWorst) lightInk else darkInk

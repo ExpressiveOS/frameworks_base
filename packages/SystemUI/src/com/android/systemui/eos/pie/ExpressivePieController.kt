@@ -28,11 +28,11 @@ import android.view.WindowManager.LayoutParams
 import android.view.accessibility.AccessibilityManager
 import android.window.WindowContext
 import androidx.annotation.VisibleForTesting
+import androidx.compose.ui.geometry.Offset
 import com.android.systemui.CoreStartable
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.dagger.qualifiers.Main
-import androidx.compose.ui.geometry.Offset
 import com.android.systemui.deviceentry.domain.interactor.DeviceEntryInteractor
 import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
 import com.android.systemui.eos.glass.domain.GlassLightTiltTracker

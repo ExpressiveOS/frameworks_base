@@ -5,6 +5,7 @@
 
 package com.android.systemui.eos.glass.ui
 
+import android.graphics.Paint
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -20,11 +21,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -41,8 +43,11 @@ val LocalGlassLightTiltTracker = staticCompositionLocalOf<GlassLightTiltTracker?
 }
 
 /**
- * Applies clean-room Expressive Liquid Glass AGSL specular rim, refraction highlights, optional
- * chromatic prism dispersion, gravity-tilt reactive lighting, and non-consuming pointer touch glow.
+ * Applies clean-room Expressive Liquid Glass optics to a Compose surface:
+ * - reads [GlassLightTiltTracker.lightDirection] strictly inside [drawWithContent] (zero 30Hz
+ *   recomposition across QS tiles),
+ * - paints translucent surface tint behind content so labels/icons preserve legibility, and
+ * - renders AGSL bevel specular rim, dispersion, and passive pointer touch glow over content.
  */
 @Composable
 fun Modifier.expressiveGlass(
@@ -74,10 +79,10 @@ fun Modifier.expressiveGlass(
 
     if (!active) return this
 
-    val lightDir = if (tiltTracker != null && spec.tiltEnabled) {
-        tiltTracker.lightDirection.collectAsState().value
+    val lightDirState = if (tiltTracker != null && spec.tiltEnabled) {
+        tiltTracker.lightDirection.collectAsState()
     } else {
-        ExpressiveGlassShader.DEFAULT_LIGHT_DIR
+        null
     }
 
     var touchX by remember { mutableFloatStateOf(0f) }
@@ -90,6 +95,7 @@ fun Modifier.expressiveGlass(
     )
 
     val renderer = remember { GlassShaderRenderer() }
+    val backdropTintPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
 
     val touchModifier = if (spec.touchGlowEnabled) {
         Modifier.pointerInput(surface) {
@@ -119,7 +125,6 @@ fun Modifier.expressiveGlass(
     return this
         .then(touchModifier)
         .drawWithContent {
-            drawContent()
             val rTL: Float
             val rTR: Float
             val rBR: Float
@@ -151,6 +156,34 @@ fun Modifier.expressiveGlass(
                     }
                 }
             }
+
+            // Paint surface tint behind child content so foreground icons/text stay high-contrast.
+            val backTintAlpha = (spec.effectiveTintFraction * 0.14f).coerceIn(0f, 0.24f)
+            if (backTintAlpha > 0.002f) {
+                val baseColor = if (isLightTheme) {
+                    Color(0.96f, 0.98f, 1.0f, backTintAlpha)
+                } else {
+                    Color(0.14f, 0.16f, 0.22f, backTintAlpha)
+                }
+                backdropTintPaint.color = baseColor.toArgb()
+                val avgR = ((rTL + rTR + rBR + rBL) * 0.25f)
+                    .coerceIn(0f, 0.5f * minOf(size.width, size.height))
+                drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.drawRoundRect(
+                        0f,
+                        0f,
+                        size.width,
+                        size.height,
+                        avgR,
+                        avgR,
+                        backdropTintPaint,
+                    )
+                }
+            }
+
+            drawContent()
+
+            val lightDir = lightDirState?.value ?: ExpressiveGlassShader.DEFAULT_LIGHT_DIR
             drawIntoCanvas { canvas ->
                 renderer.draw(
                     canvas = canvas.nativeCanvas,
@@ -162,13 +195,14 @@ fun Modifier.expressiveGlass(
                     radiusBottomLeft = rBL,
                     spec = spec,
                     density = density,
-                    lightDir = lightDir,
+                    lightDirX = lightDir.x,
+                    lightDirY = lightDir.y,
                     touchX = touchX,
                     touchY = touchY,
                     touchAlpha = touchAlpha,
                     isLightTheme = isLightTheme,
+                    tintOverlayAlphaOverride = 0f,
                 )
             }
         }
 }
-

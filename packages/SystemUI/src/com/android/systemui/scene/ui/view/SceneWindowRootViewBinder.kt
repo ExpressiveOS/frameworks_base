@@ -110,6 +110,9 @@ object SceneWindowRootViewBinder {
         tintedIconManagerFactory: TintedIconManager.Factory,
         authRippleViewModelFactory: AuthRippleScrimViewModel.Factory,
         tunableRegistry: TunableRegistry,
+        expressiveGlassRepository: ExpressiveGlassRepository? =
+            ExpressiveGlassRepository.getOrNull(),
+        glassLightTiltTracker: GlassLightTiltTracker? = GlassLightTiltTracker.getOrNull(),
     ) {
         val unsortedSceneByKey: Map<SceneKey, Scene> = scenes.associateBy { scene -> scene.key }
         val sortedSceneByKey: Map<SceneKey, Scene> =
@@ -180,6 +183,8 @@ object SceneWindowRootViewBinder {
                                     )
                                 },
                                 tunableRegistry = tunableRegistry,
+                                expressiveGlassRepository = expressiveGlassRepository,
+                                glassLightTiltTracker = glassLightTiltTracker,
                             )
                             .also { it.id = R.id.scene_container_root_composable }
                     view.addView(sceneContainerView)
@@ -251,6 +256,8 @@ object SceneWindowRootViewBinder {
                                 toBouncerTransitionViewModel =
                                     viewModel.toBouncerTransitionViewModel,
                                 tunableRegistry = tunableRegistry,
+                                expressiveGlassRepository = expressiveGlassRepository,
+                                glassLightTiltTracker = glassLightTiltTracker,
                             )
                         )
                     }
@@ -324,6 +331,9 @@ object SceneWindowRootViewBinder {
             (transition: TransitionState.Transition, animationScope: CoroutineScope) -> Unit,
         onSnap: (idle: TransitionState.Idle) -> Unit,
         tunableRegistry: TunableRegistry,
+        expressiveGlassRepository: ExpressiveGlassRepository? =
+            ExpressiveGlassRepository.getOrNull(),
+        glassLightTiltTracker: GlassLightTiltTracker? = GlassLightTiltTracker.getOrNull(),
     ): View {
         val composeView =
             ComposeView(context).apply {
@@ -344,6 +354,8 @@ object SceneWindowRootViewBinder {
                         windowInsets = windowInsets,
                         tintedIconManagerFactory = tintedIconManagerFactory,
                         tunableRegistry = tunableRegistry,
+                        expressiveGlassRepository = expressiveGlassRepository,
+                        glassLightTiltTracker = glassLightTiltTracker,
                         modifier =
                             Modifier
                                 // Gated because attaching a pointer modifier (even a passive one)
@@ -422,6 +434,9 @@ object SceneWindowRootViewBinder {
         tintedIconManagerFactory: TintedIconManager.Factory,
         toBouncerTransitionViewModel: ToBouncerTransitionViewModel,
         tunableRegistry: TunableRegistry,
+        expressiveGlassRepository: ExpressiveGlassRepository? =
+            ExpressiveGlassRepository.getOrNull(),
+        glassLightTiltTracker: GlassLightTiltTracker? = GlassLightTiltTracker.getOrNull(),
     ): View {
         val composeView =
             ComposeView(context).apply {
@@ -430,6 +445,8 @@ object SceneWindowRootViewBinder {
                         windowInsets = windowInsets,
                         tintedIconManagerFactory = tintedIconManagerFactory,
                         tunableRegistry = tunableRegistry,
+                        expressiveGlassRepository = expressiveGlassRepository,
+                        glassLightTiltTracker = glassLightTiltTracker,
                     ) { modifier ->
                         BouncerSceneContainer(
                             viewModel = viewModel,
@@ -499,6 +516,8 @@ fun SceneContainerContainer(
     tintedIconManagerFactory: TintedIconManager.Factory,
     tunableRegistry: TunableRegistry,
     modifier: Modifier = Modifier,
+    expressiveGlassRepository: ExpressiveGlassRepository? = ExpressiveGlassRepository.getOrNull(),
+    glassLightTiltTracker: GlassLightTiltTracker? = GlassLightTiltTracker.getOrNull(),
     content: @Composable (modifier: Modifier) -> Unit,
 ) {
     PlatformTheme {
@@ -510,8 +529,8 @@ fun SceneContainerContainer(
             LocalDisplayCutout provides rememberDisplayCutout { windowInsets.value },
             LocalStatusIconContext provides rememberStatusIconContext(tintedIconManagerFactory),
             LocalTunableRegistry provides tunableRegistry,
-            LocalExpressiveGlassRepository provides ExpressiveGlassRepository.getOrNull(),
-            LocalGlassLightTiltTracker provides GlassLightTiltTracker.getOrNull(),
+            LocalExpressiveGlassRepository provides expressiveGlassRepository,
+            LocalGlassLightTiltTracker provides glassLightTiltTracker,
             LocalIndication provides
                 rememberShortcutHelperIndication(
                     InteractionsConfig(

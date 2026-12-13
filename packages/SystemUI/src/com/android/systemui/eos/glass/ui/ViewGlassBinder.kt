@@ -20,9 +20,9 @@ import com.android.systemui.eos.glass.model.GlassSurface
 import java.util.function.Consumer
 
 /**
- * Attaches a zero-allocation AGSL glass rim overlay drawable and optional intra-window
- * [View.setBackdropRenderEffect] to any Android [View] surface without altering existing
- * background drawable types or click/touch routing.
+ * Attaches a zero-allocation AGSL glass rim overlay drawable (rim-only, `tint = 0` over content)
+ * and optional intra-window [View.setBackdropRenderEffect] to any Android [View] surface without
+ * altering existing background drawable types or click/touch routing.
  */
 class ViewGlassBinder private constructor(
     private val targetView: View,
@@ -36,7 +36,6 @@ class ViewGlassBinder private constructor(
     private val repository: ExpressiveGlassRepository? = ExpressiveGlassRepository.getOrNull()
     private val tiltTracker: GlassLightTiltTracker? = GlassLightTiltTracker.getOrNull()
     private val tiltToken = Any()
-    private val density = targetView.resources.displayMetrics.density
     private val rimDrawable = GlassRimOverlayDrawable()
 
     private var currentSpec: ExpressiveGlassSpec = repository?.spec?.value ?: ExpressiveGlassSpec()
@@ -68,8 +67,7 @@ class ViewGlassBinder private constructor(
     private val attachListener = object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(v: View) {
             if (!isDetached) {
-                registerListeners()
-                refresh()
+                registerListenersAndRefresh()
             }
         }
 
@@ -83,8 +81,7 @@ class ViewGlassBinder private constructor(
         targetView.addOnLayoutChangeListener(layoutListener)
         updateRimBounds(targetView.width.coerceAtLeast(0), targetView.height.coerceAtLeast(0))
         if (targetView.isAttachedToWindow) {
-            registerListeners()
-            refresh()
+            registerListenersAndRefresh()
         }
     }
 
@@ -119,11 +116,17 @@ class ViewGlassBinder private constructor(
         rimDrawable.setBounds(left, top, right, bottom)
     }
 
-    private fun registerListeners() {
+    private fun registerListenersAndRefresh() {
         if (listenersRegistered) return
         listenersRegistered = true
-        repository?.addSpecListener(specListener)
+        repository?.let { repo ->
+            currentSpec = repo.spec.value
+            repo.addSpecListener(specListener, notifyImmediately = false)
+        }
         tiltTracker?.addTiltListener(tiltListener)
+        if (repository != null) {
+            refresh()
+        }
     }
 
     private fun unregisterListeners() {
@@ -183,6 +186,7 @@ class ViewGlassBinder private constructor(
             val rBR = radii.getOrElse(2) { rTL }
             val rBL = radii.getOrElse(3) { rTL }
             val lightTheme = repository?.isLightTheme ?: false
+            val density = targetView.resources.displayMetrics.density
 
             val save = canvas.save()
             canvas.translate(b.left.toFloat(), b.top.toFloat())
@@ -201,6 +205,7 @@ class ViewGlassBinder private constructor(
                 touchY = h * 0.5f,
                 touchAlpha = 0f,
                 isLightTheme = lightTheme,
+                tintOverlayAlphaOverride = 0f,
             )
             canvas.restoreToCount(save)
         }

@@ -5,7 +5,10 @@
 
 package com.android.systemui.eos.glass
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import androidx.core.graphics.ColorUtils
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SmallTest
@@ -14,6 +17,7 @@ import com.android.systemui.eos.glass.model.ExpressiveGlassSpec
 import com.android.systemui.eos.glass.model.GlassMaterial
 import com.android.systemui.eos.glass.model.GlassSurface
 import com.android.systemui.eos.glass.ui.ExpressiveGlassShader
+import com.android.systemui.eos.glass.ui.GlassShaderRenderer
 import com.google.common.truth.Truth.assertThat
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -24,6 +28,7 @@ import org.junit.Test
 import org.junit.rules.TestRule
 import org.junit.runner.RunWith
 import org.junit.runners.model.Statement
+import org.robolectric.Shadows.shadowOf
 
 @SmallTest
 @RunWith(AndroidJUnit4::class)
@@ -193,5 +198,78 @@ class ExpressiveGlassSpecTest : SysuiTestCase() {
                 assertThat(worst).isAtLeast(4.5)
             }
         }
+    }
+
+    @Test
+    fun wcagContrastSafeFillForFixedInk_stepsAlphaForDialogFixedThemeInk() {
+        val lightFill = ExpressiveGlassSpec.resolveContrastSafeFillForFixedInk(
+            baseTintRgb = 0xFFF4F7FC.toInt(),
+            fixedInk = 0xFF1A1C1E.toInt(),
+            tintPercent = 0,
+            minRatio = 4.5,
+        )
+        val darkFill = ExpressiveGlassSpec.resolveContrastSafeFillForFixedInk(
+            baseTintRgb = 0xFF1D2230.toInt(),
+            fixedInk = Color.WHITE,
+            tintPercent = 0,
+            minRatio = 4.5,
+        )
+        val lightWorst = minOf(
+            ColorUtils.calculateContrast(
+                0xFF1A1C1E.toInt(),
+                ColorUtils.compositeColors(lightFill, Color.BLACK),
+            ),
+            ColorUtils.calculateContrast(
+                0xFF1A1C1E.toInt(),
+                ColorUtils.compositeColors(lightFill, Color.WHITE),
+            ),
+        )
+        val darkWorst = minOf(
+            ColorUtils.calculateContrast(
+                Color.WHITE,
+                ColorUtils.compositeColors(darkFill, Color.BLACK),
+            ),
+            ColorUtils.calculateContrast(
+                Color.WHITE,
+                ColorUtils.compositeColors(darkFill, Color.WHITE),
+            ),
+        )
+        assertThat(lightWorst).isAtLeast(4.5)
+        assertThat(darkWorst).isAtLeast(4.5)
+
+        ExpressiveGlassShader.warmUp()
+        val sharedShader = ExpressiveGlassShader.obtainSharedShader()
+        assertThat(sharedShader).isNotNull()
+        assertThat(ExpressiveGlassShader.obtainSharedShader()).isSameInstanceAs(sharedShader)
+
+        val renderer = GlassShaderRenderer()
+        val bmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        renderer.draw(
+            canvas = canvas,
+            width = 64f,
+            height = 64f,
+            radiusTopLeft = 12f,
+            radiusTopRight = 12f,
+            radiusBottomRight = 12f,
+            radiusBottomLeft = 12f,
+            spec = ExpressiveGlassSpec(material = GlassMaterial.LIQUID),
+            density = 2f,
+            lightDirX = -0.44f,
+            lightDirY = -0.89f,
+            touchX = 32f,
+            touchY = 32f,
+            touchAlpha = 0f,
+            isLightTheme = false,
+            tintOverlayAlphaOverride = 0f,
+        )
+        val sc = shadowOf(canvas)
+        assertThat(sc.roundRectPaintHistoryCount).isEqualTo(1)
+        val rimEvent = sc.getLastDrawnRoundRect()
+        assertThat(rimEvent.paint.style).isEqualTo(Paint.Style.STROKE)
+        assertThat(Color.alpha(rimEvent.paint.color)).isGreaterThan(0)
+        assertThat(rimEvent.left).isWithin(1e-3f).of(rimEvent.paint.strokeWidth * 0.5f)
+        assertThat(rimEvent.right).isWithin(1e-3f).of(64f - rimEvent.paint.strokeWidth * 0.5f)
+        bmp.recycle()
     }
 }

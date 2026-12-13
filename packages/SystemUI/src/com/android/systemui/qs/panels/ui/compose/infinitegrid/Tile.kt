@@ -297,7 +297,7 @@ fun ContentScope.Tile(
         val isLightTheme = !isSystemInDarkTheme()
         val glassAdjustedColor = if (glassTilesActive) {
             val factor = (0.72f + 0.28f * glassSpec.effectiveTintFraction).coerceIn(0.65f, 0.96f)
-            animatedColor.copy(alpha = (animatedColor.alpha * factor).coerceIn(0.48f, 0.96f))
+            animatedColor.copy(alpha = (animatedColor.alpha * factor).coerceAtMost(0.96f))
         } else {
             animatedColor
         }

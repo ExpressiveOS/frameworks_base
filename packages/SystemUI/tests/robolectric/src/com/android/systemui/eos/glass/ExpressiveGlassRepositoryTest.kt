@@ -5,6 +5,7 @@
 
 package com.android.systemui.eos.glass
 
+import android.animation.ValueAnimator
 import android.content.pm.UserInfo
 import android.content.res.Configuration
 import android.os.UserHandle
@@ -15,6 +16,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SmallTest
 import com.android.systemui.SysuiTestCase
 import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
+import com.android.systemui.eos.glass.model.ExpressiveGlassSpec
 import com.android.systemui.eos.glass.model.GlassMaterial
 import com.android.systemui.eos.glass.model.GlassSurface
 import com.android.systemui.settings.FakeUserTracker
@@ -26,10 +28,10 @@ import com.android.systemui.util.settings.FakeSettings
 import com.android.systemui.util.time.FakeSystemClock
 import com.google.common.truth.Truth.assertThat
 import java.util.concurrent.Executors
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.function.Consumer
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -120,6 +122,7 @@ class ExpressiveGlassRepositoryTest : SysuiTestCase() {
     @After
     fun tearDown() {
         repository.stop()
+        ValueAnimator.setDurationScale(1f)
     }
 
     @Test
@@ -257,12 +260,15 @@ class ExpressiveGlassRepositoryTest : SysuiTestCase() {
         assertThat(repository.spec.value.material).isEqualTo(GlassMaterial.FROSTED)
         assertThat(repository.spec.value.animationsEnabled).isFalse()
 
+        globalSettings.putFloat(Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+        fakeExecutor.runAllReady()
+        assertThat(repository.spec.value.animationsEnabled).isTrue()
+
         userTracker.set(listOf(UserInfo(10, "Work", 0)), 0)
         fakeExecutor.runAllReady()
         assertThat(repository.spec.value.material).isEqualTo(GlassMaterial.LIQUID)
         assertThat(repository.spec.value.dispersion).isEqualTo(88)
     }
-
 
     @Test
     fun berryBlackThemeInNightMode_alsoDisablesEffectiveGlass() {
@@ -273,6 +279,61 @@ class ExpressiveGlassRepositoryTest : SysuiTestCase() {
         fakeExecutor.runAllReady()
         assertThat(repository.spec.value.pureBlackDarkActive).isTrue()
         assertThat(repository.spec.value.isEffectiveActive).isFalse()
+    }
+
+    @Test
+    fun malformedSettingsAndCrossUserWrites_clampSafelyAndIgnoreOtherUsers() {
+        systemSettings.putStringForUser(
+            Settings.System.EOS_GLASS_MATERIAL,
+            "not_a_number",
+            UserHandle.USER_SYSTEM,
+        )
+        systemSettings.putIntForUser(
+            Settings.System.EOS_GLASS_RIM_WIDTH,
+            999,
+            UserHandle.USER_SYSTEM,
+        )
+        systemSettings.putIntForUser(
+            Settings.System.EOS_GLASS_BLUR_STRENGTH,
+            -25,
+            UserHandle.USER_SYSTEM,
+        )
+        repository.start()
+        fakeExecutor.runAllReady()
+
+        assertThat(repository.spec.value.material).isEqualTo(GlassMaterial.SOLID)
+        assertThat(repository.spec.value.rimWidthDp).isEqualTo(ExpressiveGlassSpec.MAX_RIM_WIDTH_DP)
+        assertThat(repository.spec.value.blurStrength).isEqualTo(0)
+
+        systemSettings.putIntForUser(Settings.System.EOS_GLASS_MATERIAL, 7, UserHandle.USER_SYSTEM)
+        fakeExecutor.runAllReady()
+        assertThat(repository.spec.value.material).isEqualTo(GlassMaterial.SOLID)
+
+        // Writing material=2 for user 10 must not affect active user 0.
+        systemSettings.putIntForUser(Settings.System.EOS_GLASS_MATERIAL, 2, 10)
+        fakeExecutor.runAllReady()
+        assertThat(repository.spec.value.material).isEqualTo(GlassMaterial.SOLID)
+        assertThat(repository.spec.value.isEffectiveActive).isFalse()
+    }
+
+    @Test
+    fun configChanged_sameNightModeSkipsReload_whileNightModeChangeReloads() {
+        systemSettings.putIntForUser(Settings.System.EOS_GLASS_MATERIAL, 2, UserHandle.USER_SYSTEM)
+        secureSettings.putIntForUser(Settings.Secure.EOS_BLACK_THEME, 1, UserHandle.USER_SYSTEM)
+        repository.start()
+        fakeExecutor.runAllReady()
+        val initialReloadCount = repository.reloadCountForTest
+
+        val landscape = Configuration(mContext.resources.configuration).apply {
+            orientation = Configuration.ORIENTATION_LANDSCAPE
+        }
+        repository.onConfigChanged(landscape)
+        assertThat(repository.reloadCountForTest).isEqualTo(initialReloadCount)
+
+        setNightMode(true)
+        repository.onConfigChanged(Configuration(mContext.resources.configuration))
+        assertThat(repository.reloadCountForTest).isEqualTo(initialReloadCount + 1)
+        assertThat(repository.spec.value.pureBlackDarkActive).isTrue()
     }
 
     private fun setNightMode(night: Boolean) {

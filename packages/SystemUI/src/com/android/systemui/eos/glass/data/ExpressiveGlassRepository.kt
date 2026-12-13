@@ -13,12 +13,14 @@ import android.net.Uri
 import android.os.UserHandle
 import android.provider.Settings
 import android.view.WindowManager
+import androidx.annotation.VisibleForTesting
 import com.android.systemui.CoreStartable
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.dagger.qualifiers.Main
 import com.android.systemui.eos.glass.model.ExpressiveGlassSpec
 import com.android.systemui.eos.glass.model.GlassMaterial
+import com.android.systemui.eos.glass.ui.ExpressiveGlassShader
 import com.android.systemui.settings.UserTracker
 import com.android.systemui.statusbar.policy.BatteryController
 import com.android.systemui.statusbar.policy.ConfigurationController
@@ -95,6 +97,13 @@ class ExpressiveGlassRepository @Inject constructor(
     private var isPowerSaveActive: Boolean = false
     private var wmBlurEnabled: Boolean = true
     private var isBlurListenerRegistered: Boolean = false
+    private var durationScaleFromAnimator: Float = 1f
+    private var lastUiModeNight: Int =
+        context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+
+    @VisibleForTesting
+    internal var reloadCountForTest: Int = 0
+        private set
 
     val isLightTheme: Boolean
         get() = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) !=
@@ -133,6 +142,15 @@ class ExpressiveGlassRepository @Inject constructor(
         }
     }
 
+    private val durationScaleListener = ValueAnimator.DurationScaleChangeListener { scale ->
+        mainExecutor.execute {
+            durationScaleFromAnimator = scale
+            if (isStarted) {
+                reloadSpec(userTracker.userId)
+            }
+        }
+    }
+
     private val userTrackerCallback = object : UserTracker.Callback {
         override fun onUserChanged(newUser: Int, userContext: Context) {
             if (isStarted) {
@@ -146,8 +164,12 @@ class ExpressiveGlassRepository @Inject constructor(
         isStarted = true
         INSTANCE = this
 
+        lastUiModeNight =
+            context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         isPowerSaveActive = runCatching { batteryController.isPowerSave }.getOrDefault(false)
         wmBlurEnabled = runCatching { windowManager.isCrossWindowBlurEnabled }.getOrDefault(true)
+        durationScaleFromAnimator =
+            runCatching { ValueAnimator.getDurationScale() }.getOrDefault(1f)
 
         for (key in OBSERVED_SYSTEM_KEYS) {
             systemSettings.registerContentObserverForUserAsync(
@@ -170,6 +192,7 @@ class ExpressiveGlassRepository @Inject constructor(
         userTracker.addCallback(userTrackerCallback, Executor { r -> mainExecutor.execute(r) })
         configurationController.addCallback(this)
         batteryController.addCallback(this)
+        runCatching { ValueAnimator.registerDurationScaleChangeListener(durationScaleListener) }
         isBlurListenerRegistered = runCatching {
             windowManager.addCrossWindowBlurEnabledListener(mainExecutor, wmBlurListener)
             true
@@ -190,15 +213,22 @@ class ExpressiveGlassRepository @Inject constructor(
         userTracker.removeCallback(userTrackerCallback)
         configurationController.removeCallback(this)
         batteryController.removeCallback(this)
+        runCatching { ValueAnimator.unregisterDurationScaleChangeListener(durationScaleListener) }
         if (isBlurListenerRegistered) {
             runCatching { windowManager.removeCrossWindowBlurEnabledListener(wmBlurListener) }
             isBlurListenerRegistered = false
         }
     }
 
-    fun addSpecListener(listener: Consumer<ExpressiveGlassSpec>) {
+    @JvmOverloads
+    fun addSpecListener(
+        listener: Consumer<ExpressiveGlassSpec>,
+        notifyImmediately: Boolean = true,
+    ) {
         listeners.add(listener)
-        listener.accept(_spec.value)
+        if (notifyImmediately) {
+            listener.accept(_spec.value)
+        }
     }
 
     fun removeSpecListener(listener: Consumer<ExpressiveGlassSpec>) {
@@ -206,15 +236,27 @@ class ExpressiveGlassRepository @Inject constructor(
     }
 
     override fun onConfigChanged(newConfig: Configuration?) {
-        if (isStarted) reloadSpec(userTracker.userId)
+        if (!isStarted) return
+        val nightBits = (newConfig?.uiMode ?: context.resources.configuration.uiMode) and
+            Configuration.UI_MODE_NIGHT_MASK
+        if (nightBits != lastUiModeNight) {
+            lastUiModeNight = nightBits
+            reloadSpec(userTracker.userId)
+        }
     }
 
     override fun onUiModeChanged() {
-        if (isStarted) reloadSpec(userTracker.userId)
+        if (!isStarted) return
+        lastUiModeNight =
+            context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        reloadSpec(userTracker.userId)
     }
 
     override fun onThemeChanged() {
-        if (isStarted) reloadSpec(userTracker.userId)
+        if (!isStarted) return
+        lastUiModeNight =
+            context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        reloadSpec(userTracker.userId)
     }
 
     override fun onPowerSaveChanged(isPowerSave: Boolean) {
@@ -229,6 +271,7 @@ class ExpressiveGlassRepository @Inject constructor(
     }
 
     private fun reloadSpec(userId: Int) {
+        reloadCountForTest++
         val materialId = readSystemInt(Settings.System.EOS_GLASS_MATERIAL, 0, userId)
         val blurStrength = readSystemInt(
             Settings.System.EOS_GLASS_BLUR_STRENGTH,
@@ -272,11 +315,16 @@ class ExpressiveGlassRepository @Inject constructor(
         val animatorScale = runCatching {
             globalSettings.getFloat(Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
         }.getOrDefault(1f)
-        val animationsEnabled = animatorScale > 0f && ValueAnimator.areAnimatorsEnabled()
+        val animationsEnabled = animatorScale > 0f && durationScaleFromAnimator > 0f
 
         val nightMode =
             (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                 Configuration.UI_MODE_NIGHT_YES
+        lastUiModeNight = if (nightMode) {
+            Configuration.UI_MODE_NIGHT_YES
+        } else {
+            Configuration.UI_MODE_NIGHT_NO
+        }
         val eosBlack = readSecureInt(Settings.Secure.EOS_BLACK_THEME, 0, userId) == 1
         val berryBlack = readSecureInt(SETTING_BERRY_BLACK_THEME, 0, userId) == 1
         val pureBlackDark = nightMode && (eosBlack || berryBlack)
@@ -298,8 +346,12 @@ class ExpressiveGlassRepository @Inject constructor(
             animationsEnabled = animationsEnabled,
         ).normalized()
 
-        if (_spec.value != nextSpec) {
+        val prevSpec = _spec.value
+        if (prevSpec != nextSpec) {
             _spec.value = nextSpec
+            if (nextSpec.isEffectiveActive && !prevSpec.isEffectiveActive) {
+                mainExecutor.execute { ExpressiveGlassShader.warmUp() }
+            }
             for (listener in listeners) {
                 listener.accept(nextSpec)
             }

@@ -10,6 +10,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.os.UserHandle
 import android.provider.Settings
@@ -17,6 +18,7 @@ import android.testing.TestableLooper
 import android.view.Display
 import android.view.Surface
 import android.view.WindowManager
+import androidx.compose.ui.geometry.Offset
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SmallTest
 import com.android.systemui.SysuiTestCase
@@ -26,14 +28,17 @@ import com.android.systemui.settings.DisplayTracker
 import com.android.systemui.settings.FakeUserTracker
 import com.android.systemui.statusbar.policy.BatteryController
 import com.android.systemui.statusbar.policy.FakeConfigurationController
+import com.android.systemui.util.concurrency.DelayableExecutor
 import com.android.systemui.util.concurrency.FakeExecutor
 import com.android.systemui.util.settings.FakeGlobalSettings
 import com.android.systemui.util.settings.FakeSettings
 import com.android.systemui.util.time.FakeSystemClock
 import com.google.common.truth.Truth.assertThat
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.function.Consumer
 import kotlin.math.hypot
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -53,6 +58,7 @@ import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import org.robolectric.Shadows.shadowOf
 
 @SmallTest
 @RunWith(AndroidJUnit4::class)
@@ -299,7 +305,184 @@ class GlassLightTiltTrackerTest : SysuiTestCase() {
     }
 
     @Test
-    fun tiltProjection_rotatesCorrectlyAcrossAllFourDisplayRotations() {
+    fun sensorLifecycle_negativeGatesPreventRegistrationAndTiltDisableUnregistersImmediately() {
+        val displayCaptor = argumentCaptor<DisplayTracker.Callback>()
+        val token = Any()
+
+        // 1. SOLID leaves sensor unregistered even when token is shown.
+        repository.start()
+        tracker.start()
+        verify(displayTracker).addDisplayChangeCallback(displayCaptor.capture(), any())
+        tracker.onSurfaceShown(token)
+        fakeExecutor.runAllReady()
+
+        // 2. LIQUID with tiltEnabled=0 leaves sensor unregistered.
+        systemSettings.putIntForUser(Settings.System.EOS_GLASS_MATERIAL, 2, UserHandle.USER_SYSTEM)
+        systemSettings.putIntForUser(
+            Settings.System.EOS_GLASS_TILT_ENABLED,
+            0,
+            UserHandle.USER_SYSTEM,
+        )
+        fakeExecutor.runAllReady()
+
+        // 3. Animations disabled leaves sensor unregistered.
+        systemSettings.putIntForUser(
+            Settings.System.EOS_GLASS_TILT_ENABLED,
+            1,
+            UserHandle.USER_SYSTEM,
+        )
+        globalSettings.putFloat(Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+        fakeExecutor.runAllReady()
+
+        // 4. Display off leaves sensor unregistered even after animations return.
+        displayState = Display.STATE_OFF
+        displayCaptor.firstValue.onDisplayChanged(Display.DEFAULT_DISPLAY)
+        fakeExecutor.runAllReady()
+        globalSettings.putFloat(Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+        fakeExecutor.runAllReady()
+        verify(sensorManager, never()).registerListener(
+            any<SensorEventListener>(),
+            any<Sensor>(),
+            any<Int>(),
+            any<Int>(),
+            any<Handler>(),
+        )
+
+        // Turning display on registers once, and disabling tilt immediately unregisters.
+        displayState = Display.STATE_ON
+        displayCaptor.firstValue.onDisplayChanged(Display.DEFAULT_DISPLAY)
+        fakeExecutor.runAllReady()
+        verify(sensorManager, times(1)).registerListener(
+            any<SensorEventListener>(),
+            eq(gravitySensor),
+            eq(50_000),
+            eq(100_000),
+            eq(bgHandler),
+        )
+
+        systemSettings.putIntForUser(
+            Settings.System.EOS_GLASS_TILT_ENABLED,
+            0,
+            UserHandle.USER_SYSTEM,
+        )
+        fakeExecutor.runAllReady()
+        verify(sensorManager, times(1)).unregisterListener(any<SensorEventListener>())
+    }
+
+    @Test
+    fun sensorEmission_dispatchesCoalescedUiListenersStrictlyOnMainThreadFromBgHandlerThread() {
+        val bgThread = HandlerThread("TiltBgSensorTest").apply { start() }
+        val realBgHandler = Handler(bgThread.looper)
+        val bgClock = FakeSystemClock()
+        val mainHandler = Handler(Looper.getMainLooper())
+        val mainHandlerExecutor = object : DelayableExecutor {
+            override fun execute(command: Runnable) {
+                mainHandler.post(command)
+            }
+
+            override fun executeDelayed(
+                r: Runnable,
+                delay: Long,
+                unit: TimeUnit,
+            ): Runnable {
+                mainHandler.postDelayed(r, unit.toMillis(delay))
+                return Runnable { mainHandler.removeCallbacks(r) }
+            }
+
+            override fun executeAtTime(
+                r: Runnable,
+                uptimeMillis: Long,
+                unit: TimeUnit,
+            ): Runnable {
+                mainHandler.postAtTime(r, unit.toMillis(uptimeMillis))
+                return Runnable { mainHandler.removeCallbacks(r) }
+            }
+        }
+        val threadedTracker = GlassLightTiltTracker(
+            context = mContext,
+            applicationScope = testScope,
+            mainExecutor = mainHandlerExecutor,
+            bgHandler = realBgHandler,
+            sensorManager = sensorManager,
+            displayTracker = displayTracker,
+            glassRepository = repository,
+            systemClock = bgClock,
+        )
+        try {
+            val sensorCaptor = argumentCaptor<SensorEventListener>()
+            val mainThreadFlags = mutableListOf<Boolean>()
+            val floatDirections = mutableListOf<Offset>()
+            val offsetDirections = mutableListOf<Offset>()
+
+            systemSettings.putIntForUser(
+                Settings.System.EOS_GLASS_MATERIAL,
+                2,
+                UserHandle.USER_SYSTEM,
+            )
+            repository.start()
+            threadedTracker.start()
+            fakeExecutor.runAllReady()
+
+            val floatListener = GlassLightTiltTracker.TiltFloatListener { lx, ly ->
+                mainThreadFlags.add(Looper.getMainLooper().isCurrentThread)
+                floatDirections.add(Offset(lx, ly))
+            }
+            val offsetListener = Consumer<Offset> { offset ->
+                mainThreadFlags.add(Looper.getMainLooper().isCurrentThread)
+                offsetDirections.add(offset)
+            }
+            threadedTracker.addTiltFloatListener(floatListener)
+            threadedTracker.addTiltListener(offsetListener)
+            mainThreadFlags.clear()
+            floatDirections.clear()
+            offsetDirections.clear()
+
+            val token = Any()
+            threadedTracker.onSurfaceShown(token)
+            shadowOf(Looper.getMainLooper()).idle()
+            verify(sensorManager).registerListener(
+                sensorCaptor.capture(),
+                eq(gravitySensor),
+                eq(50_000),
+                eq(100_000),
+                eq(realBgHandler),
+            )
+            val sensorListener = sensorCaptor.firstValue
+
+            val bgDone = CountDownLatch(1)
+            realBgHandler.post {
+                val e1 = mockGravityEvent(-8f, 0f, 0f)
+                val e2 = mockGravityEvent(0f, 9.81f, 0f)
+                val e3 = mockGravityEvent(8f, 4f, 0f)
+                bgClock.advanceTime(50L)
+                sensorListener.onSensorChanged(e1)
+                bgClock.advanceTime(50L)
+                sensorListener.onSensorChanged(e2)
+                bgClock.advanceTime(50L)
+                sensorListener.onSensorChanged(e3)
+                bgDone.countDown()
+            }
+            assertThat(bgDone.await(3, TimeUnit.SECONDS)).isTrue()
+
+            // Before draining Main Looper, UI listeners must NOT have been called off-thread.
+            assertThat(floatDirections).isEmpty()
+            assertThat(offsetDirections).isEmpty()
+
+            shadowOf(Looper.getMainLooper()).idle()
+            assertThat(mainThreadFlags).isNotEmpty()
+            assertThat(mainThreadFlags.all { it }).isTrue()
+            // Burst of 3 emissions before main drain must coalesce to a single UI callback.
+            assertThat(floatDirections).hasSize(1)
+            assertThat(offsetDirections).hasSize(1)
+            assertThat(floatDirections.single()).isEqualTo(threadedTracker.lightDirection.value)
+        } finally {
+            threadedTracker.stop()
+            bgThread.quitSafely()
+        }
+    }
+
+    @Test
+    fun tiltProjection_rotatesDistinctlyAcrossAllFourDisplayRotations() {
         val displayCaptor = argumentCaptor<DisplayTracker.Callback>()
         val sensorCaptor = argumentCaptor<SensorEventListener>()
 
@@ -320,52 +503,52 @@ class GlassLightTiltTrackerTest : SysuiTestCase() {
         )
         val listener = sensorCaptor.firstValue
 
-        fun feedGravity(gx: Float, gy: Float, gz: Float) {
-            val event = mockGravityEvent(gx, gy, gz)
-            repeat(15) {
+        fun feedAsymmetricGravity() {
+            // Device sky gravity (-8, +4, 0) maps to 4 distinct quadrants across rotations.
+            val event = mockGravityEvent(-8.0f, 4.0f, 0f)
+            repeat(20) {
                 fakeClock.advanceTime(50L)
                 listener.onSensorChanged(event)
             }
         }
 
-        // ROTATION_0: upright + screen-left tilted up (-X, +Y) -> (-0.707, -0.707).
+        // ROTATION_0: ux = -8, uy = -4 -> (-0.8944, -0.4472).
         displayRotation = Surface.ROTATION_0
         displayCaptor.firstValue.onDisplayChanged(Display.DEFAULT_DISPLAY)
         fakeExecutor.runAllReady()
-        feedGravity(-6.0f, 6.0f, 0f)
+        feedAsymmetricGravity()
         val r0 = tracker.lightDirection.value
         assertThat(hypot(r0.x, r0.y)).isWithin(1e-3f).of(1f)
-        assertThat(r0.x).isWithin(0.1f).of(-0.707f)
-        assertThat(r0.y).isWithin(0.1f).of(-0.707f)
+        assertThat(r0.x).isWithin(0.08f).of(-0.8944f)
+        assertThat(r0.y).isWithin(0.08f).of(-0.4472f)
 
-        // ROTATION_90: +Y is screen-left, +X is screen-top -> (+6, +6) gives (-0.707, -0.707).
+        // ROTATION_90: ux = -4, uy = +8 -> (-0.4472, +0.8944).
         displayRotation = Surface.ROTATION_90
         displayCaptor.firstValue.onDisplayChanged(Display.DEFAULT_DISPLAY)
         fakeExecutor.runAllReady()
-        feedGravity(6.0f, 6.0f, 0f)
+        feedAsymmetricGravity()
         val r90 = tracker.lightDirection.value
-        assertThat(r90.x).isWithin(0.1f).of(-0.707f)
-        assertThat(r90.y).isWithin(0.1f).of(-0.707f)
+        assertThat(r90.x).isWithin(0.08f).of(-0.4472f)
+        assertThat(r90.y).isWithin(0.08f).of(0.8944f)
 
-        // ROTATION_180: +X is screen-left, -Y is screen-top -> (+6, -6) gives (-0.707, -0.707).
+        // ROTATION_180: ux = +8, uy = +4 -> (+0.8944, +0.4472).
         displayRotation = Surface.ROTATION_180
         displayCaptor.firstValue.onDisplayChanged(Display.DEFAULT_DISPLAY)
         fakeExecutor.runAllReady()
-        feedGravity(6.0f, -6.0f, 0f)
+        feedAsymmetricGravity()
         val r180 = tracker.lightDirection.value
-        assertThat(r180.x).isWithin(0.1f).of(-0.707f)
-        assertThat(r180.y).isWithin(0.1f).of(-0.707f)
+        assertThat(r180.x).isWithin(0.08f).of(0.8944f)
+        assertThat(r180.y).isWithin(0.08f).of(0.4472f)
 
-        // ROTATION_270: -Y is screen-left, -X is screen-top -> (-6, -6) gives (-0.707, -0.707).
+        // ROTATION_270: ux = +4, uy = -8 -> (+0.4472, -0.8944).
         displayRotation = Surface.ROTATION_270
         displayCaptor.firstValue.onDisplayChanged(Display.DEFAULT_DISPLAY)
         fakeExecutor.runAllReady()
-        feedGravity(-6.0f, -6.0f, 0f)
+        feedAsymmetricGravity()
         val r270 = tracker.lightDirection.value
-        assertThat(r270.x).isWithin(0.1f).of(-0.707f)
-        assertThat(r270.y).isWithin(0.1f).of(-0.707f)
+        assertThat(r270.x).isWithin(0.08f).of(0.4472f)
+        assertThat(r270.y).isWithin(0.08f).of(-0.8944f)
     }
-
 
     @Test
     fun tiltFilter_enforcesLowPassSmoothingAndDeadband() {
@@ -387,8 +570,6 @@ class GlassLightTiltTrackerTest : SysuiTestCase() {
         val listener = sensorCaptor.firstValue
         val initial = tracker.lightDirection.value
 
-        // First sample < 32ms from previous emit? Wait: initial emit allows >= 32ms or first emit.
-        // Settle at (0, 9.81, 0) -> (0, -1).
         val upright = mockGravityEvent(0f, 9.81f, 0f)
         repeat(15) {
             fakeClock.advanceTime(50L)
@@ -397,20 +578,20 @@ class GlassLightTiltTrackerTest : SysuiTestCase() {
         val settled = tracker.lightDirection.value
         assertThat(settled).isNotEqualTo(initial)
 
-        // Sub-threshold jitter (< 0.015 rad) should be ignored.
+        // Sub-threshold jitter (< 0.015 rad) is suppressed.
         fakeClock.advanceTime(50L)
         listener.onSensorChanged(mockGravityEvent(-0.04f, 9.81f, 0f))
         assertThat(tracker.lightDirection.value).isEqualTo(settled)
 
-        // First large tilt emits immediately (>= 32ms since last emit), smoothed (tau = 80ms).
+        // Step tilt emits immediately (>= 32ms) while smoothed by low-pass filter (tau=80ms).
         val tiltedLeft = mockGravityEvent(-7.0f, 7.0f, 0f)
         fakeClock.advanceTime(50L)
         listener.onSensorChanged(tiltedLeft)
         val afterFirstEmit = tracker.lightDirection.value
         assertThat(afterFirstEmit).isNotEqualTo(settled)
-        assertThat(afterFirstEmit.x).isGreaterThan(-0.65f)
+        assertThat(afterFirstEmit.x).isIn(com.google.common.collect.Range.closed(-0.55f, -0.05f))
 
-        // Subsequent tilt within < 32ms of that emission is throttled.
+        // Follow-up tilt within < 32ms of previous emission is throttled.
         val hardLeft = mockGravityEvent(-9.5f, 1.0f, 0f)
         fakeClock.advanceTime(10L)
         listener.onSensorChanged(hardLeft)

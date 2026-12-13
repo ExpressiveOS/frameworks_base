@@ -40,6 +40,7 @@ import com.android.systemui.dreams.DreamOverlayRegistrant
 import com.android.systemui.dreams.homecontrols.system.HomeControlsDreamStartable
 import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
 import com.android.systemui.eos.glass.domain.GlassLightTiltTracker
+import com.android.systemui.eos.glass.domain.ShadeGlassTokenCoordinator
 import com.android.systemui.eos.pie.ExpressivePieController
 import com.android.systemui.globalactions.GlobalActionsComponent
 import com.android.systemui.haptics.msdl.MSDLCoreStartable
@@ -411,4 +412,9 @@ abstract class SystemUICoreStartableModule {
     @IntoMap
     @ClassKey(GlassLightTiltTracker::class)
     abstract fun bindGlassLightTiltTracker(impl: GlassLightTiltTracker): CoreStartable
+
+    @Binds
+    @IntoMap
+    @ClassKey(ShadeGlassTokenCoordinator::class)
+    abstract fun bindShadeGlassTokenCoordinator(impl: ShadeGlassTokenCoordinator): CoreStartable
 }
