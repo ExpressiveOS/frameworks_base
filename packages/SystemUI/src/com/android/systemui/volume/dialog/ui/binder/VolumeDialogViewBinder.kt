@@ -19,7 +19,6 @@ package com.android.systemui.volume.dialog.ui.binder
 import android.animation.ValueAnimator
 import android.app.Dialog
 import android.content.Context
-import android.graphics.drawable.LayerDrawable
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -36,7 +35,6 @@ import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
 import com.android.app.tracing.coroutines.launchInTraced
 import com.android.app.tracing.coroutines.launchTraced
-import com.android.internal.graphics.drawable.BackgroundBlurDrawable
 import com.android.systemui.Flags
 import com.android.systemui.common.ui.view.onApplyWindowInsets
 import com.android.systemui.common.ui.view.updateMargin
@@ -218,27 +216,12 @@ constructor(
         if (backgroundView != null) {
             val cornerRadiusPx =
                 root.resources.getDimension(R.dimen.volume_dialog_background_corner_radius)
-            val baseBlurRadiusPx = root.resources.getDimensionPixelSize(
-                R.dimen.volume_dialog_background_surface_blur_radius
-            )
             launchTraced("VDVB#expressiveGlass") {
-                var modifiedBlurRadius = false
                 val binder = ViewGlassBinder.attach(
                     targetView = backgroundView,
                     surface = GlassSurface.VOLUME_PANEL,
                     cornerRadiusPx = cornerRadiusPx,
-                ) { spec ->
-                    val layers = backgroundView.background as? LayerDrawable ?: return@attach
-                    val blurDrawable =
-                        layers.getDrawable(0) as? BackgroundBlurDrawable ?: return@attach
-                    if (spec.isSurfaceActive(GlassSurface.VOLUME_PANEL)) {
-                        blurDrawable.setBlurRadius(spec.scaledBlurRadiusPx(baseBlurRadiusPx))
-                        modifiedBlurRadius = true
-                    } else if (modifiedBlurRadius) {
-                        blurDrawable.setBlurRadius(baseBlurRadiusPx)
-                        modifiedBlurRadius = false
-                    }
-                }
+                )
                 try {
                     awaitCancellation()
                 } finally {

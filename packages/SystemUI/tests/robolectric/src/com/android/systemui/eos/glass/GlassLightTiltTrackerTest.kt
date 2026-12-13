@@ -22,8 +22,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SmallTest
 import com.android.systemui.SysuiTestCase
+import com.android.systemui.eos.EosSameThreadWatchdogRule
 import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
 import com.android.systemui.eos.glass.domain.GlassLightTiltTracker
+import com.android.systemui.keyguard.WakefulnessLifecycle
 import com.android.systemui.settings.DisplayTracker
 import com.android.systemui.settings.FakeUserTracker
 import com.android.systemui.statusbar.policy.BatteryController
@@ -35,9 +37,7 @@ import com.android.systemui.util.settings.FakeSettings
 import com.android.systemui.util.time.FakeSystemClock
 import com.google.common.truth.Truth.assertThat
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.function.Consumer
 import kotlin.math.hypot
 import kotlinx.coroutines.test.TestDispatcher
@@ -49,7 +49,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestRule
 import org.junit.runner.RunWith
-import org.junit.runners.model.Statement
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.eq
@@ -67,31 +66,7 @@ class GlassLightTiltTrackerTest : SysuiTestCase() {
 
     @Rule(order = 1)
     @JvmField
-    val perTestTimeout: TestRule = TestRule { base, desc ->
-        object : Statement() {
-            override fun evaluate() {
-                val testThread = Thread.currentThread()
-                val timedOut = AtomicBoolean(false)
-                val exec = Executors.newSingleThreadScheduledExecutor { r ->
-                    Thread(r, "test-watchdog-${desc.methodName}").apply { isDaemon = true }
-                }
-                val future = exec.schedule({
-                    timedOut.set(true)
-                    testThread.interrupt()
-                }, 10_000L, TimeUnit.MILLISECONDS)
-                try {
-                    base.evaluate()
-                    if (timedOut.get()) {
-                        throw AssertionError("Test ${desc.methodName} exceeded 10_000ms budget")
-                    }
-                } finally {
-                    future.cancel(true)
-                    exec.shutdownNow()
-                    Thread.interrupted()
-                }
-            }
-        }
-    }
+    val perTestTimeout: TestRule = EosSameThreadWatchdogRule()
 
     private lateinit var testDispatcher: TestDispatcher
     private lateinit var testScope: TestScope
@@ -109,6 +84,9 @@ class GlassLightTiltTrackerTest : SysuiTestCase() {
     private lateinit var gravitySensor: Sensor
     private lateinit var displayTracker: DisplayTracker
     private lateinit var display: Display
+    private lateinit var wakefulnessLifecycle: WakefulnessLifecycle
+    private val wakefulnessObservers = mutableListOf<WakefulnessLifecycle.Observer>()
+    private var currentWakefulness = WakefulnessLifecycle.WAKEFULNESS_AWAKE
     private lateinit var repository: ExpressiveGlassRepository
     private lateinit var tracker: GlassLightTiltTracker
 
@@ -156,6 +134,19 @@ class GlassLightTiltTrackerTest : SysuiTestCase() {
         whenever(displayTracker.defaultDisplayId).thenReturn(Display.DEFAULT_DISPLAY)
         whenever(displayTracker.getDisplay(Display.DEFAULT_DISPLAY)).thenReturn(display)
 
+        wakefulnessObservers.clear()
+        currentWakefulness = WakefulnessLifecycle.WAKEFULNESS_AWAKE
+        wakefulnessLifecycle = mock()
+        whenever(wakefulnessLifecycle.wakefulness).thenAnswer { currentWakefulness }
+        whenever(wakefulnessLifecycle.addObserver(any())).thenAnswer { inv ->
+            wakefulnessObservers.add(inv.getArgument(0))
+            Unit
+        }
+        whenever(wakefulnessLifecycle.removeObserver(any())).thenAnswer { inv ->
+            wakefulnessObservers.remove(inv.getArgument(0) as WakefulnessLifecycle.Observer)
+            Unit
+        }
+
         repository = ExpressiveGlassRepository(
             context = mContext,
             mainExecutor = fakeExecutor,
@@ -174,6 +165,7 @@ class GlassLightTiltTrackerTest : SysuiTestCase() {
             bgHandler = bgHandler,
             sensorManager = sensorManager,
             displayTracker = displayTracker,
+            wakefulnessLifecycle = wakefulnessLifecycle,
             glassRepository = repository,
             systemClock = fakeClock,
         )
@@ -405,6 +397,7 @@ class GlassLightTiltTrackerTest : SysuiTestCase() {
             bgHandler = realBgHandler,
             sensorManager = sensorManager,
             displayTracker = displayTracker,
+            wakefulnessLifecycle = wakefulnessLifecycle,
             glassRepository = repository,
             systemClock = bgClock,
         )
@@ -482,7 +475,53 @@ class GlassLightTiltTrackerTest : SysuiTestCase() {
     }
 
     @Test
-    fun tiltProjection_rotatesDistinctlyAcrossAllFourDisplayRotations() {
+    fun wakefulnessGoingToSleep_unregistersImmediatelyWithoutDisplayStateEvent() {
+        systemSettings.putIntForUser(Settings.System.EOS_GLASS_MATERIAL, 2, UserHandle.USER_SYSTEM)
+        repository.start()
+        tracker.start()
+
+        val token = Any()
+        tracker.onSurfaceShown(token)
+        fakeExecutor.runAllReady()
+        verify(sensorManager, times(1)).registerListener(
+            any<SensorEventListener>(),
+            eq(gravitySensor),
+            eq(50_000),
+            eq(100_000),
+            eq(bgHandler),
+        )
+
+        // Display state stays ON, yet WakefulnessLifecycle sleep must immediately unregister.
+        currentWakefulness = WakefulnessLifecycle.WAKEFULNESS_GOING_TO_SLEEP
+        wakefulnessObservers.toList().forEach { it.onStartedGoingToSleep() }
+        fakeExecutor.runAllReady()
+        verify(sensorManager, times(1)).unregisterListener(any<SensorEventListener>())
+
+        val secondToken = Any()
+        tracker.onSurfaceShown(secondToken)
+        fakeExecutor.runAllReady()
+        verify(sensorManager, times(1)).registerListener(
+            any<SensorEventListener>(),
+            any<Sensor>(),
+            any<Int>(),
+            any<Int>(),
+            any<Handler>(),
+        )
+
+        currentWakefulness = WakefulnessLifecycle.WAKEFULNESS_WAKING
+        wakefulnessObservers.toList().forEach { it.onStartedWakingUp() }
+        fakeExecutor.runAllReady()
+        verify(sensorManager, times(2)).registerListener(
+            any<SensorEventListener>(),
+            eq(gravitySensor),
+            eq(50_000),
+            eq(100_000),
+            eq(bgHandler),
+        )
+    }
+
+    @Test
+    fun tiltProjection_rotatesCorrectlyAcrossAllFourDisplayRotations() {
         val displayCaptor = argumentCaptor<DisplayTracker.Callback>()
         val sensorCaptor = argumentCaptor<SensorEventListener>()
 

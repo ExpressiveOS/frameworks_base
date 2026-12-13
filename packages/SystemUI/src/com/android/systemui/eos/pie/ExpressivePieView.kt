@@ -260,6 +260,14 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
         }
     }
 
+    fun updateGlassSpec(nextSpec: ExpressiveGlassSpec) {
+        if (glassSpec == nextSpec) return
+        glassSpec = nextSpec
+        resolveColors()
+        updateBackdropBlur()
+        canvasView.invalidate()
+    }
+
     fun updateSelection(action: PieActionId?, accessibleLabel: CharSequence? = null) {
         if (selectedAction == action) return
         selectedAction = action
@@ -438,12 +446,22 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
                         darkInk,
                         3.0,
                     )
-                    val (hdrBg, hdrInk) = resolveContrastPair(
-                        ColorUtils.setAlphaComponent(frostBase, headerAlpha),
-                        Color.WHITE,
-                        darkInk,
-                        4.5,
-                    )
+                    val (hdrBg, hdrInk) = if (glassSpec.isSurfaceActive(GlassSurface.PIE)) {
+                        ExpressiveGlassSpec.resolveContrastSafeFill(
+                            baseTintRgb = frostBase,
+                            preferredLightInk = Color.WHITE,
+                            preferredDarkInk = darkInk,
+                            tintPercent = glassSpec.tint,
+                            minRatio = 4.5,
+                        )
+                    } else {
+                        resolveContrastPair(
+                            ColorUtils.setAlphaComponent(frostBase, headerAlpha),
+                            Color.WHITE,
+                            darkInk,
+                            4.5,
+                        )
+                    }
                     idleFillColor = idleBg
                     idleIconTint = idleInk
                     activeFillColor = activeBg
@@ -824,16 +842,16 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
                 if (Color.alpha(strokePaint.color) > 0) {
                     canvas.drawPath(slot.path, strokePaint)
                 }
-
-                iconCache[slot.action]?.draw(canvas)
             }
 
             if (glassSpec.isSurfaceActive(GlassSurface.PIE) && activeSliceCount > 0) {
                 val outerR = currentRadii.outerMaxPx
+                val originX = pivotX - outerR
+                val originY = pivotY - outerR
                 val lightTheme = isLightPieTheme()
                 val saveRing = canvas.save()
                 canvas.clipPath(combinedRingClipPath)
-                canvas.translate(pivotX - outerR, pivotY - outerR)
+                canvas.translate(originX, originY)
                 glassRenderer.draw(
                     canvas = canvas,
                     width = outerR * 2f,
@@ -859,7 +877,7 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
                         if (activeSlot.active) {
                             val saveActive = canvas.save()
                             canvas.clipPath(activeSlot.path)
-                            canvas.translate(pivotX - outerR, pivotY - outerR)
+                            canvas.translate(originX, originY)
                             glassRenderer.draw(
                                 canvas = canvas,
                                 width = outerR * 2f,
@@ -871,8 +889,8 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
                                 spec = glassSpec,
                                 density = density,
                                 lightDir = glassLightDir,
-                                touchX = outerR,
-                                touchY = outerR,
+                                touchX = activeSlot.iconCenterX - originX,
+                                touchY = activeSlot.iconCenterY - originY,
                                 touchAlpha = 0.45f,
                                 isLightTheme = lightTheme,
                                 tintOverlayAlphaOverride = 0f,
@@ -882,6 +900,10 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
                         }
                     }
                 }
+            }
+
+            for (i in 0 until activeSliceCount) {
+                iconCache[sliceSlots[i].action]?.draw(canvas)
             }
 
             if (config.showStatus && statusLabel.isNotEmpty()) {

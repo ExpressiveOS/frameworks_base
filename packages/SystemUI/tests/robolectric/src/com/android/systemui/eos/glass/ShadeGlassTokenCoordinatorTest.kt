@@ -19,14 +19,17 @@ import android.view.WindowManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SmallTest
 import com.android.systemui.SysuiTestCase
+import com.android.systemui.eos.EosSameThreadWatchdogRule
 import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
 import com.android.systemui.eos.glass.domain.GlassLightTiltTracker
 import com.android.systemui.eos.glass.domain.ShadeGlassTokenCoordinator
+import com.android.systemui.keyguard.WakefulnessLifecycle
 import com.android.systemui.keyguard.domain.interactor.KeyguardInteractor
 import com.android.systemui.power.domain.interactor.PowerInteractor
 import com.android.systemui.settings.DisplayTracker
 import com.android.systemui.settings.FakeUserTracker
 import com.android.systemui.shade.domain.interactor.ShadeInteractor
+import com.android.systemui.statusbar.NotificationLockscreenUserManager
 import com.android.systemui.statusbar.notification.domain.interactor.ActiveNotificationsInteractor
 import com.android.systemui.statusbar.notification.domain.interactor.HeadsUpNotificationInteractor
 import com.android.systemui.statusbar.policy.BatteryController
@@ -36,9 +39,6 @@ import com.android.systemui.util.settings.FakeGlobalSettings
 import com.android.systemui.util.settings.FakeSettings
 import com.android.systemui.util.time.FakeSystemClock
 import com.google.common.truth.Truth.assertThat
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -48,7 +48,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestRule
 import org.junit.runner.RunWith
-import org.junit.runners.model.Statement
 import org.mockito.kotlin.any
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
@@ -64,31 +63,7 @@ class ShadeGlassTokenCoordinatorTest : SysuiTestCase() {
 
     @Rule(order = 1)
     @JvmField
-    val perTestTimeout: TestRule = TestRule { base, desc ->
-        object : Statement() {
-            override fun evaluate() {
-                val testThread = Thread.currentThread()
-                val timedOut = AtomicBoolean(false)
-                val exec = Executors.newSingleThreadScheduledExecutor { r ->
-                    Thread(r, "test-watchdog-${desc.methodName}").apply { isDaemon = true }
-                }
-                val future = exec.schedule({
-                    timedOut.set(true)
-                    testThread.interrupt()
-                }, 10_000L, TimeUnit.MILLISECONDS)
-                try {
-                    base.evaluate()
-                    if (timedOut.get()) {
-                        throw AssertionError("Test ${desc.methodName} exceeded 10_000ms budget")
-                    }
-                } finally {
-                    future.cancel(true)
-                    exec.shutdownNow()
-                    Thread.interrupted()
-                }
-            }
-        }
-    }
+    val perTestTimeout: TestRule = EosSameThreadWatchdogRule()
 
     private lateinit var testScope: TestScope
     private lateinit var clock: FakeSystemClock
@@ -104,6 +79,9 @@ class ShadeGlassTokenCoordinatorTest : SysuiTestCase() {
     private val isAwake = MutableStateFlow(true)
     private val areAnyNotificationsPresent = MutableStateFlow(true)
     private val hasPinnedRows = MutableStateFlow(false)
+    private var showLockscreenNotifs = true
+    private val lockscreenListeners =
+        mutableListOf<NotificationLockscreenUserManager.NotificationStateChangedListener>()
 
     @Before
     fun setUp() {
@@ -150,6 +128,9 @@ class ShadeGlassTokenCoordinatorTest : SysuiTestCase() {
         whenever(displayTracker.defaultDisplayId).thenReturn(Display.DEFAULT_DISPLAY)
         whenever(displayTracker.getDisplay(Display.DEFAULT_DISPLAY)).thenReturn(display)
 
+        val wakefulnessLifecycle = mock<WakefulnessLifecycle>()
+        whenever(wakefulnessLifecycle.wakefulness)
+            .thenReturn(WakefulnessLifecycle.WAKEFULNESS_AWAKE)
         tracker = GlassLightTiltTracker(
             context = mContext,
             applicationScope = testScope,
@@ -157,6 +138,7 @@ class ShadeGlassTokenCoordinatorTest : SysuiTestCase() {
             bgHandler = Handler(Looper.getMainLooper()),
             sensorManager = sensorManager,
             displayTracker = displayTracker,
+            wakefulnessLifecycle = wakefulnessLifecycle,
             glassRepository = repository,
             systemClock = clock,
         )
@@ -171,6 +153,25 @@ class ShadeGlassTokenCoordinatorTest : SysuiTestCase() {
         whenever(activeNotifs.areAnyNotificationsPresent).thenReturn(areAnyNotificationsPresent)
         val headsUp = mock<HeadsUpNotificationInteractor>()
         whenever(headsUp.hasPinnedRows).thenReturn(hasPinnedRows)
+        lockscreenListeners.clear()
+        showLockscreenNotifs = true
+        val lockscreenUserManager = mock<NotificationLockscreenUserManager>()
+        whenever(lockscreenUserManager.shouldShowLockscreenNotifications())
+            .thenAnswer { showLockscreenNotifs }
+        whenever(lockscreenUserManager.addNotificationStateChangedListener(any()))
+            .thenAnswer { inv ->
+            lockscreenListeners.add(inv.getArgument(0))
+            Unit
+        }
+        whenever(lockscreenUserManager.removeNotificationStateChangedListener(any()))
+            .thenAnswer { inv ->
+                lockscreenListeners.remove(
+                    inv.getArgument(
+                        0,
+                    )
+                )
+                Unit
+            }
 
         coordinator = ShadeGlassTokenCoordinator(
             applicationScope = testScope,
@@ -181,6 +182,7 @@ class ShadeGlassTokenCoordinatorTest : SysuiTestCase() {
             powerInteractor = powerInteractor,
             activeNotificationsInteractor = activeNotifs,
             headsUpInteractor = headsUp,
+            lockscreenUserManager = lockscreenUserManager,
         )
     }
 
@@ -245,5 +247,65 @@ class ShadeGlassTokenCoordinatorTest : SysuiTestCase() {
         clock.advanceTime(GlassLightTiltTracker.IDLE_UNREGISTER_DELAY_MS)
         executor.runAllReady()
         assertThat(tracker.activeTokenCountForTest).isEqualTo(0)
+    }
+
+    @Test
+    fun solidAndTiltDisabled_holdZeroTokensEvenWhenShadeExpanded() {
+        repository.start()
+        tracker.start()
+        coordinator.start()
+        isAnyExpanded.value = true
+        executor.runAllReady()
+        assertThat(tracker.activeTokenCountForTest).isEqualTo(0)
+
+        systemSettings.putIntForUser(Settings.System.EOS_GLASS_MATERIAL, 2, UserHandle.USER_SYSTEM)
+        systemSettings.putIntForUser(
+            Settings.System.EOS_GLASS_TILT_ENABLED,
+            0,
+            UserHandle.USER_SYSTEM,
+        )
+        executor.runAllReady()
+        assertThat(tracker.activeTokenCountForTest).isEqualTo(0)
+    }
+
+    @Test
+    fun qsTilesOnly_acquiresOnShadeExpansion_notOnLockscreenNotifications() {
+        systemSettings.putIntForUser(Settings.System.EOS_GLASS_MATERIAL, 2, UserHandle.USER_SYSTEM)
+        systemSettings.putStringForUser(
+            Settings.System.EOS_GLASS_SURFACES,
+            "qs_tiles",
+            UserHandle.USER_SYSTEM,
+        )
+        repository.start()
+        tracker.start()
+        coordinator.start()
+
+        isKeyguardVisible.value = true
+        areAnyNotificationsPresent.value = true
+        executor.runAllReady()
+        assertThat(tracker.activeTokenCountForTest).isEqualTo(0)
+
+        isAnyExpanded.value = true
+        executor.runAllReady()
+        assertThat(tracker.activeTokenCountForTest).isEqualTo(1)
+    }
+
+    @Test
+    fun lockscreenHiddenNotifications_holdsZeroTokensUntilAllowed() {
+        systemSettings.putIntForUser(Settings.System.EOS_GLASS_MATERIAL, 2, UserHandle.USER_SYSTEM)
+        showLockscreenNotifs = false
+        repository.start()
+        tracker.start()
+        coordinator.start()
+
+        isKeyguardVisible.value = true
+        areAnyNotificationsPresent.value = true
+        executor.runAllReady()
+        assertThat(tracker.activeTokenCountForTest).isEqualTo(0)
+
+        showLockscreenNotifs = true
+        lockscreenListeners.toList().forEach { it.onNotificationStateChanged() }
+        executor.runAllReady()
+        assertThat(tracker.activeTokenCountForTest).isEqualTo(1)
     }
 }

@@ -6,8 +6,9 @@
 package com.android.systemui.eos.glass.ui
 
 import android.graphics.Paint
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
+import android.graphics.RectF
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.CornerBasedShape
@@ -15,9 +16,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -32,7 +32,10 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
 import com.android.systemui.eos.glass.domain.GlassLightTiltTracker
+import com.android.systemui.eos.glass.model.ExpressiveGlassSpec
 import com.android.systemui.eos.glass.model.GlassSurface
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 val LocalExpressiveGlassRepository = staticCompositionLocalOf<ExpressiveGlassRepository?> {
     ExpressiveGlassRepository.getOrNull()
@@ -42,12 +45,58 @@ val LocalGlassLightTiltTracker = staticCompositionLocalOf<GlassLightTiltTracker?
     GlassLightTiltTracker.getOrNull()
 }
 
+private class GlassTouchState {
+    var x: Float = 0f
+    var y: Float = 0f
+}
+
+private fun launchTouchAlpha(
+    scope: CoroutineScope,
+    anim: Animatable<Float, AnimationVector1D>,
+    target: Float,
+    animate: Boolean,
+    durationMs: Int,
+) {
+    if (anim.targetValue == target) return
+    scope.launch {
+        if (animate) {
+            anim.animateTo(target, tween(durationMillis = durationMs))
+        } else {
+            anim.snapTo(target)
+        }
+    }
+}
+
+/**
+ * Adjusts a QS tile background fill color cleanly under active Liquid/Frosted Glass while
+ * guaranteeing strict WCAG AA (`>= 4.5:1`) contrast against [labelColor] over light and dark
+ * backdrops, leaving `SOLID` and near-transparent animating states untouched.
+ */
+fun resolveQsTileGlassColor(
+    baseColor: Color,
+    labelColor: Color,
+    spec: ExpressiveGlassSpec,
+): Color {
+    if (!spec.isSurfaceActive(GlassSurface.QS_TILES) || baseColor.alpha < 0.05f) {
+        return baseColor
+    }
+    val safeArgb = ExpressiveGlassSpec.resolveContrastSafeFillForFixedInk(
+        baseTintRgb = baseColor.toArgb(),
+        fixedInk = labelColor.toArgb(),
+        tintPercent = spec.tint,
+        minRatio = 4.5,
+        minAlpha = 0x8C,
+    )
+    val resolvedAlpha = (Color(safeArgb).alpha * baseColor.alpha).coerceIn(0f, 1f)
+    return baseColor.copy(alpha = resolvedAlpha)
+}
+
 /**
  * Applies clean-room Expressive Liquid Glass optics to a Compose surface:
- * - reads [GlassLightTiltTracker.lightDirection] strictly inside [drawWithContent] (zero 30Hz
- *   recomposition across QS tiles),
- * - paints translucent surface tint behind content so labels/icons preserve legibility, and
- * - renders AGSL bevel specular rim, dispersion, and passive pointer touch glow over content.
+ * - reads tilt direction and animated touch glow strictly inside [drawWithContent] (zero Compose
+ *   recomposition during 30Hz sensor tilt or pointer press/release),
+ * - draws translucent glass tint and AGSL bevel specular rim/touch pool strictly behind child
+ *   [drawContent] so foreground icons and labels preserve razor-sharp contrast.
  */
 @Composable
 fun Modifier.expressiveGlass(
@@ -85,20 +134,16 @@ fun Modifier.expressiveGlass(
         null
     }
 
-    var touchX by remember { mutableFloatStateOf(0f) }
-    var touchY by remember { mutableFloatStateOf(0f) }
-    var touchTargetAlpha by remember { mutableFloatStateOf(0f) }
-    val touchAlpha by animateFloatAsState(
-        targetValue = if (spec.touchGlowEnabled) touchTargetAlpha else 0f,
-        animationSpec = if (spec.animationsEnabled) tween(durationMillis = 180) else snap(),
-        label = "ExpressiveGlassTouchGlow",
-    )
+    val touchScope = rememberCoroutineScope()
+    val touchState = remember { GlassTouchState() }
+    val touchAlphaAnim = remember { Animatable(0f) }
 
     val renderer = remember { GlassShaderRenderer() }
     val backdropTintPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
+    val backdropRectF = remember { RectF() }
 
     val touchModifier = if (spec.touchGlowEnabled) {
-        Modifier.pointerInput(surface) {
+        Modifier.pointerInput(surface, spec.animationsEnabled) {
             awaitPointerEventScope {
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -106,12 +151,24 @@ fun Modifier.expressiveGlass(
                     if (first != null) {
                         when (event.type) {
                             PointerEventType.Press, PointerEventType.Move -> {
-                                touchX = first.position.x
-                                touchY = first.position.y
-                                touchTargetAlpha = if (first.pressed) 1f else 0f
+                                touchState.x = first.position.x
+                                touchState.y = first.position.y
+                                launchTouchAlpha(
+                                    scope = touchScope,
+                                    anim = touchAlphaAnim,
+                                    target = if (first.pressed) 1f else 0f,
+                                    animate = spec.animationsEnabled,
+                                    durationMs = if (first.pressed) 90 else 180,
+                                )
                             }
                             PointerEventType.Release, PointerEventType.Exit -> {
-                                touchTargetAlpha = 0f
+                                launchTouchAlpha(
+                                    scope = touchScope,
+                                    anim = touchAlphaAnim,
+                                    target = 0f,
+                                    animate = spec.animationsEnabled,
+                                    durationMs = 180,
+                                )
                             }
                         }
                     }
@@ -157,7 +214,7 @@ fun Modifier.expressiveGlass(
                 }
             }
 
-            // Paint surface tint behind child content so foreground icons/text stay high-contrast.
+            // Paint both glass tint and AGSL specular rim/touch behind child icons and text.
             val backTintAlpha = (spec.effectiveTintFraction * 0.14f).coerceIn(0f, 0.24f)
             if (backTintAlpha > 0.002f) {
                 val baseColor = if (isLightTheme) {
@@ -168,12 +225,10 @@ fun Modifier.expressiveGlass(
                 backdropTintPaint.color = baseColor.toArgb()
                 val avgR = ((rTL + rTR + rBR + rBL) * 0.25f)
                     .coerceIn(0f, 0.5f * minOf(size.width, size.height))
+                backdropRectF.set(0f, 0f, size.width, size.height)
                 drawIntoCanvas { canvas ->
                     canvas.nativeCanvas.drawRoundRect(
-                        0f,
-                        0f,
-                        size.width,
-                        size.height,
+                        backdropRectF,
                         avgR,
                         avgR,
                         backdropTintPaint,
@@ -181,9 +236,8 @@ fun Modifier.expressiveGlass(
                 }
             }
 
-            drawContent()
-
             val lightDir = lightDirState?.value ?: ExpressiveGlassShader.DEFAULT_LIGHT_DIR
+            val currentTouchAlpha = if (spec.touchGlowEnabled) touchAlphaAnim.value else 0f
             drawIntoCanvas { canvas ->
                 renderer.draw(
                     canvas = canvas.nativeCanvas,
@@ -197,12 +251,14 @@ fun Modifier.expressiveGlass(
                     density = density,
                     lightDirX = lightDir.x,
                     lightDirY = lightDir.y,
-                    touchX = touchX,
-                    touchY = touchY,
-                    touchAlpha = touchAlpha,
+                    touchX = touchState.x,
+                    touchY = touchState.y,
+                    touchAlpha = currentTouchAlpha,
                     isLightTheme = isLightTheme,
                     tintOverlayAlphaOverride = 0f,
                 )
             }
+
+            drawContent()
         }
 }

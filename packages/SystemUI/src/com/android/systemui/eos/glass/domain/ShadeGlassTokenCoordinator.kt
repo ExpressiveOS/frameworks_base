@@ -13,12 +13,14 @@ import com.android.systemui.eos.glass.model.GlassSurface
 import com.android.systemui.keyguard.domain.interactor.KeyguardInteractor
 import com.android.systemui.power.domain.interactor.PowerInteractor
 import com.android.systemui.shade.domain.interactor.ShadeInteractor
+import com.android.systemui.statusbar.NotificationLockscreenUserManager
 import com.android.systemui.statusbar.notification.domain.interactor.ActiveNotificationsInteractor
 import com.android.systemui.statusbar.notification.domain.interactor.HeadsUpNotificationInteractor
 import java.io.PrintWriter
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -37,14 +39,26 @@ class ShadeGlassTokenCoordinator @Inject constructor(
     private val powerInteractor: PowerInteractor,
     private val activeNotificationsInteractor: ActiveNotificationsInteractor,
     private val headsUpInteractor: HeadsUpNotificationInteractor,
+    private val lockscreenUserManager: NotificationLockscreenUserManager,
 ) : CoreStartable {
 
     private val shadeToken = Any()
+    private val lockscreenNotifsAllowed = MutableStateFlow(true)
     private var collectorJob: Job? = null
     private var tokenHeld = false
+    private val lockscreenNotifListener =
+        NotificationLockscreenUserManager.NotificationStateChangedListener {
+        lockscreenNotifsAllowed.value =
+            runCatching { lockscreenUserManager.shouldShowLockscreenNotifications() }
+                .getOrDefault(true)
+    }
 
     override fun start() {
         if (collectorJob != null) return
+        lockscreenNotifsAllowed.value =
+            runCatching { lockscreenUserManager.shouldShowLockscreenNotifications() }
+                .getOrDefault(true)
+        lockscreenUserManager.addNotificationStateChangedListener(lockscreenNotifListener)
         val envFlow = combine(
             glassRepository.spec,
             powerInteractor.isAwake,
@@ -60,13 +74,13 @@ class ShadeGlassTokenCoordinator @Inject constructor(
             Triple(keyguardVisible, hasNotifs, hasPinned)
         }
         collectorJob = applicationScope.launch {
-            combine(envFlow, notifFlow) { env, notif ->
+            combine(envFlow, notifFlow, lockscreenNotifsAllowed) { env, notif, allowLockscreen ->
                 val (spec, awake, isExpanded) = env
                 val (keyguardVisible, hasNotifs, hasPinned) = notif
                 val notifGlass = spec.isSurfaceActive(GlassSurface.SHADE_NOTIFICATIONS)
                 val tileGlass = spec.isSurfaceActive(GlassSurface.QS_TILES)
-                val visible = isExpanded ||
-                    (notifGlass && ((keyguardVisible && hasNotifs) || hasPinned))
+                val lockscreenVisible = keyguardVisible && allowLockscreen && hasNotifs
+                val visible = isExpanded || (notifGlass && (lockscreenVisible || hasPinned))
                 awake && spec.tiltEnabled && (notifGlass || tileGlass) && visible
             }.distinctUntilChanged().collect { shouldHold ->
                 if (shouldHold && !tokenHeld) {
@@ -83,6 +97,9 @@ class ShadeGlassTokenCoordinator @Inject constructor(
     fun stop() {
         collectorJob?.cancel()
         collectorJob = null
+        runCatching {
+            lockscreenUserManager.removeNotificationStateChangedListener(lockscreenNotifListener)
+        }
         if (tokenHeld) {
             tokenHeld = false
             tiltTracker.onSurfaceHidden(shadeToken)

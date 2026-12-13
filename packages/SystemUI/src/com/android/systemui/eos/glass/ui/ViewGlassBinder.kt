@@ -48,6 +48,10 @@ class ViewGlassBinder private constructor(
     internal val rimBoundsForTest: Rect
         get() = Rect(rimDrawable.bounds)
 
+    @VisibleForTesting
+    internal var lastRimWidthPxForTest: Float = 0f
+        private set
+
     private val specListener = Consumer<ExpressiveGlassSpec> { next ->
         currentSpec = next
         refresh()
@@ -187,6 +191,7 @@ class ViewGlassBinder private constructor(
             val rBL = radii.getOrElse(3) { rTL }
             val lightTheme = repository?.isLightTheme ?: false
             val density = targetView.resources.displayMetrics.density
+            val maxOverlayRimPx = (MAX_OVERLAY_RIM_DP * density).coerceAtLeast(1f)
 
             val save = canvas.save()
             canvas.translate(b.left.toFloat(), b.top.toFloat())
@@ -206,7 +211,9 @@ class ViewGlassBinder private constructor(
                 touchAlpha = 0f,
                 isLightTheme = lightTheme,
                 tintOverlayAlphaOverride = 0f,
+                maxRimWidthPx = maxOverlayRimPx,
             )
+            lastRimWidthPxForTest = renderer.lastRimWidthPx
             canvas.restoreToCount(save)
         }
 
@@ -219,6 +226,8 @@ class ViewGlassBinder private constructor(
     }
 
     companion object {
+        private const val MAX_OVERLAY_RIM_DP = 10f
+
         @JvmStatic
         @JvmOverloads
         fun attach(

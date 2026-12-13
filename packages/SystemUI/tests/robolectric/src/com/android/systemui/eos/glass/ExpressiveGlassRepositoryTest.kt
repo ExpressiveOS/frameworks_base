@@ -15,6 +15,7 @@ import android.view.WindowManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SmallTest
 import com.android.systemui.SysuiTestCase
+import com.android.systemui.eos.EosSameThreadWatchdogRule
 import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
 import com.android.systemui.eos.glass.model.ExpressiveGlassSpec
 import com.android.systemui.eos.glass.model.GlassMaterial
@@ -27,9 +28,6 @@ import com.android.systemui.util.settings.FakeGlobalSettings
 import com.android.systemui.util.settings.FakeSettings
 import com.android.systemui.util.time.FakeSystemClock
 import com.google.common.truth.Truth.assertThat
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.function.Consumer
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.After
@@ -38,7 +36,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestRule
 import org.junit.runner.RunWith
-import org.junit.runners.model.Statement
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.mock
@@ -52,31 +49,7 @@ class ExpressiveGlassRepositoryTest : SysuiTestCase() {
 
     @Rule(order = 1)
     @JvmField
-    val perTestTimeout: TestRule = TestRule { base, desc ->
-        object : Statement() {
-            override fun evaluate() {
-                val testThread = Thread.currentThread()
-                val timedOut = AtomicBoolean(false)
-                val exec = Executors.newSingleThreadScheduledExecutor { r ->
-                    Thread(r, "test-watchdog-${desc.methodName}").apply { isDaemon = true }
-                }
-                val future = exec.schedule({
-                    timedOut.set(true)
-                    testThread.interrupt()
-                }, 10_000L, TimeUnit.MILLISECONDS)
-                try {
-                    base.evaluate()
-                    if (timedOut.get()) {
-                        throw AssertionError("Test ${desc.methodName} exceeded 10_000ms budget")
-                    }
-                } finally {
-                    future.cancel(true)
-                    exec.shutdownNow()
-                    Thread.interrupted()
-                }
-            }
-        }
-    }
+    val perTestTimeout: TestRule = EosSameThreadWatchdogRule()
 
     private lateinit var fakeClock: FakeSystemClock
     private lateinit var fakeExecutor: FakeExecutor
@@ -334,6 +307,40 @@ class ExpressiveGlassRepositoryTest : SysuiTestCase() {
         repository.onConfigChanged(Configuration(mContext.resources.configuration))
         assertThat(repository.reloadCountForTest).isEqualTo(initialReloadCount + 1)
         assertThat(repository.spec.value.pureBlackDarkActive).isTrue()
+    }
+
+    @Test
+    fun highContrastTextAndUiModeContrast_disableEffectiveGlass() {
+        systemSettings.putIntForUser(Settings.System.EOS_GLASS_MATERIAL, 2, UserHandle.USER_SYSTEM)
+        repository.start()
+        fakeExecutor.runAllReady()
+        assertThat(repository.spec.value.isEffectiveActive).isTrue()
+
+        secureSettings.putIntForUser(
+            Settings.Secure.ACCESSIBILITY_HIGH_TEXT_CONTRAST_ENABLED,
+            1,
+            UserHandle.USER_SYSTEM,
+        )
+        fakeExecutor.runAllReady()
+        assertThat(repository.spec.value.highContrastActive).isTrue()
+        assertThat(repository.spec.value.isEffectiveActive).isFalse()
+
+        secureSettings.putIntForUser(
+            Settings.Secure.ACCESSIBILITY_HIGH_TEXT_CONTRAST_ENABLED,
+            0,
+            UserHandle.USER_SYSTEM,
+        )
+        fakeExecutor.runAllReady()
+        assertThat(repository.spec.value.highContrastActive).isFalse()
+        assertThat(repository.spec.value.isEffectiveActive).isTrue()
+
+        repository.setUiModeContrastForTest(0.6f)
+        assertThat(repository.spec.value.highContrastActive).isTrue()
+        assertThat(repository.spec.value.isEffectiveActive).isFalse()
+
+        repository.setUiModeContrastForTest(0.0f)
+        assertThat(repository.spec.value.highContrastActive).isFalse()
+        assertThat(repository.spec.value.isEffectiveActive).isTrue()
     }
 
     private fun setNightMode(night: Boolean) {

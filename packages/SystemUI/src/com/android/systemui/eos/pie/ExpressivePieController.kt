@@ -57,6 +57,7 @@ import com.android.systemui.util.settings.SystemSettings
 import dagger.Lazy
 import java.io.PrintWriter
 import java.util.concurrent.Executor
+import java.util.function.Consumer
 import javax.inject.Inject
 import kotlin.math.hypot
 import kotlinx.coroutines.CoroutineScope
@@ -151,7 +152,7 @@ class ExpressivePieController @Inject constructor(
     private var cancelPendingHoldToken: Runnable? = null
     private val glassTiltToken = Any()
     private var glassTiltListenerRegistered = false
-    private val glassTiltListener = java.util.function.Consumer<Offset> { dir ->
+    private val glassTiltListener = Consumer<Offset> { dir ->
         pieView?.updateGlassLightDirection(dir)
     }
 
@@ -309,6 +310,31 @@ class ExpressivePieController @Inject constructor(
                 }
             )
         }
+        stateJobs.add(
+            applicationScope.launch {
+                glassRepository.spec.collect { nextSpec ->
+                    mainExecutor.execute {
+                        if (!isStarted || !isPieOpen) return@execute
+                        val openView = pieView ?: return@execute
+                        openView.updateGlassSpec(nextSpec)
+                        val glassActive = nextSpec.isSurfaceActive(GlassSurface.PIE)
+                        if (glassActive && nextSpec.tiltEnabled) {
+                            glassLightTiltTracker.onSurfaceShown(glassTiltToken)
+                            if (!glassTiltListenerRegistered) {
+                                glassLightTiltTracker.addTiltListener(glassTiltListener)
+                                glassTiltListenerRegistered = true
+                            }
+                        } else {
+                            if (glassTiltListenerRegistered) {
+                                glassLightTiltTracker.removeTiltListener(glassTiltListener)
+                                glassTiltListenerRegistered = false
+                            }
+                            glassLightTiltTracker.onSurfaceHidden(glassTiltToken)
+                        }
+                    }
+                }
+            }
+        )
 
         reloadConfig(userTracker.userId)
     }

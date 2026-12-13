@@ -15,21 +15,18 @@ import com.android.internal.util.ScreenshotHelper
 import com.android.systemui.LauncherProxyService
 import com.android.systemui.SysuiTestCase
 import com.android.systemui.assist.AssistManager
+import com.android.systemui.eos.EosSameThreadWatchdogRule
 import com.android.systemui.plugins.ActivityStarter
 import com.android.systemui.shared.recents.ILauncherProxy
 import com.android.systemui.statusbar.CommandQueue
 import com.android.systemui.statusbar.policy.FlashlightController
 import com.google.common.truth.Truth.assertThat
 import dagger.Lazy
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestRule
 import org.junit.runner.RunWith
-import org.junit.runners.model.Statement
 import org.mockito.kotlin.any
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.isNull
@@ -44,31 +41,7 @@ class PieActionExecutorTest : SysuiTestCase() {
 
     @Rule(order = 1)
     @JvmField
-    val perTestTimeout: TestRule = TestRule { base, desc ->
-        object : Statement() {
-            override fun evaluate() {
-                val testThread = Thread.currentThread()
-                val timedOut = AtomicBoolean(false)
-                val exec = Executors.newSingleThreadScheduledExecutor { r ->
-                    Thread(r, "test-watchdog-${desc.methodName}").apply { isDaemon = true }
-                }
-                val future = exec.schedule({
-                    timedOut.set(true)
-                    testThread.interrupt()
-                }, 10_000L, TimeUnit.MILLISECONDS)
-                try {
-                    base.evaluate()
-                    if (timedOut.get()) {
-                        throw AssertionError("Test ${desc.methodName} exceeded 10_000ms budget")
-                    }
-                } finally {
-                    future.cancel(true)
-                    exec.shutdownNow()
-                    Thread.interrupted()
-                }
-            }
-        }
-    }
+    val perTestTimeout: TestRule = EosSameThreadWatchdogRule()
 
     private lateinit var mainHandler: Handler
     private lateinit var commandQueue: CommandQueue

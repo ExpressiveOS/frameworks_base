@@ -6,6 +6,7 @@
 package com.android.systemui.eos.glass.data
 
 import android.animation.ValueAnimator
+import android.app.UiModeManager
 import android.content.Context
 import android.content.res.Configuration
 import android.database.ContentObserver
@@ -30,7 +31,6 @@ import com.android.systemui.util.settings.SecureSettings
 import com.android.systemui.util.settings.SystemSettings
 import java.io.PrintWriter
 import java.util.concurrent.CopyOnWriteArraySet
-import java.util.concurrent.Executor
 import java.util.function.Consumer
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -81,6 +81,7 @@ class ExpressiveGlassRepository @Inject constructor(
         private val OBSERVED_SECURE_KEYS = listOf(
             Settings.Secure.EOS_BLACK_THEME,
             SETTING_BERRY_BLACK_THEME,
+            Settings.Secure.ACCESSIBILITY_HIGH_TEXT_CONTRAST_ENABLED,
         )
 
         private val OBSERVED_GLOBAL_KEYS = listOf(
@@ -92,11 +93,16 @@ class ExpressiveGlassRepository @Inject constructor(
     private val _spec = MutableStateFlow(ExpressiveGlassSpec())
     val spec: StateFlow<ExpressiveGlassSpec> = _spec.asStateFlow()
 
+    private val uiModeManager: UiModeManager? =
+        context.getSystemService(UiModeManager::class.java)
     private val listeners = CopyOnWriteArraySet<Consumer<ExpressiveGlassSpec>>()
     private var isStarted: Boolean = false
     private var isPowerSaveActive: Boolean = false
     private var wmBlurEnabled: Boolean = true
     private var isBlurListenerRegistered: Boolean = false
+    private var uiModeContrast: Float = 0f
+    private var uiModeContrastOverrideForTest: Float? = null
+    private var isContrastListenerRegistered: Boolean = false
     private var durationScaleFromAnimator: Float = 1f
     private var lastUiModeNight: Int =
         context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
@@ -142,6 +148,13 @@ class ExpressiveGlassRepository @Inject constructor(
         }
     }
 
+    private val contrastChangeListener = UiModeManager.ContrastChangeListener { contrast ->
+        uiModeContrast = contrast
+        if (isStarted) {
+            reloadSpec(userTracker.userId)
+        }
+    }
+
     private val durationScaleListener = ValueAnimator.DurationScaleChangeListener { scale ->
         mainExecutor.execute {
             durationScaleFromAnimator = scale
@@ -168,6 +181,7 @@ class ExpressiveGlassRepository @Inject constructor(
             context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         isPowerSaveActive = runCatching { batteryController.isPowerSave }.getOrDefault(false)
         wmBlurEnabled = runCatching { windowManager.isCrossWindowBlurEnabled }.getOrDefault(true)
+        uiModeContrast = runCatching { uiModeManager?.contrast ?: 0f }.getOrDefault(0f)
         durationScaleFromAnimator =
             runCatching { ValueAnimator.getDurationScale() }.getOrDefault(1f)
 
@@ -189,13 +203,17 @@ class ExpressiveGlassRepository @Inject constructor(
             globalSettings.registerContentObserverAsync(key, globalObserver)
         }
 
-        userTracker.addCallback(userTrackerCallback, Executor { r -> mainExecutor.execute(r) })
+        userTracker.addCallback(userTrackerCallback, mainExecutor)
         configurationController.addCallback(this)
         batteryController.addCallback(this)
         runCatching { ValueAnimator.registerDurationScaleChangeListener(durationScaleListener) }
         isBlurListenerRegistered = runCatching {
             windowManager.addCrossWindowBlurEnabledListener(mainExecutor, wmBlurListener)
             true
+        }.getOrDefault(false)
+        isContrastListenerRegistered = runCatching {
+            uiModeManager?.addContrastChangeListener(mainExecutor, contrastChangeListener)
+            uiModeManager != null
         }.getOrDefault(false)
 
         reloadSpec(userTracker.userId)
@@ -217,6 +235,18 @@ class ExpressiveGlassRepository @Inject constructor(
         if (isBlurListenerRegistered) {
             runCatching { windowManager.removeCrossWindowBlurEnabledListener(wmBlurListener) }
             isBlurListenerRegistered = false
+        }
+        if (isContrastListenerRegistered) {
+            runCatching { uiModeManager?.removeContrastChangeListener(contrastChangeListener) }
+            isContrastListenerRegistered = false
+        }
+    }
+
+    @VisibleForTesting
+    internal fun setUiModeContrastForTest(contrast: Float) {
+        uiModeContrastOverrideForTest = contrast
+        if (isStarted) {
+            reloadSpec(userTracker.userId)
         }
     }
 
@@ -328,6 +358,13 @@ class ExpressiveGlassRepository @Inject constructor(
         val eosBlack = readSecureInt(Settings.Secure.EOS_BLACK_THEME, 0, userId) == 1
         val berryBlack = readSecureInt(SETTING_BERRY_BLACK_THEME, 0, userId) == 1
         val pureBlackDark = nightMode && (eosBlack || berryBlack)
+        val highTextContrast = readSecureInt(
+            Settings.Secure.ACCESSIBILITY_HIGH_TEXT_CONTRAST_ENABLED,
+            0,
+            userId,
+        ) == 1
+        val effectiveContrast = uiModeContrastOverrideForTest ?: uiModeContrast
+        val highContrastActive = highTextContrast || effectiveContrast >= 0.5f
 
         val nextSpec = ExpressiveGlassSpec(
             material = GlassMaterial.fromId(materialId),
@@ -344,6 +381,7 @@ class ExpressiveGlassRepository @Inject constructor(
             batterySaverActive = isPowerSaveActive,
             pureBlackDarkActive = pureBlackDark,
             animationsEnabled = animationsEnabled,
+            highContrastActive = highContrastActive,
         ).normalized()
 
         val prevSpec = _spec.value

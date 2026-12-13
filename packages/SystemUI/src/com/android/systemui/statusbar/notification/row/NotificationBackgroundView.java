@@ -124,6 +124,9 @@ public class NotificationBackgroundView extends View implements Dumpable,
                 }
             });
 
+    private static final int MAX_INTRA_BLUR_RADIUS_PX = 32;
+    private static final float MAX_GLASS_RIM_DP = 10f;
+
     private boolean mIsBlurSupported = false;
     @Nullable private GlassShaderRenderer mGlassRenderer;
     @Nullable private ExpressiveGlassSpec mGlassSpec;
@@ -203,6 +206,9 @@ public class NotificationBackgroundView extends View implements Dumpable,
             mIsBlurSupported = isBlurSupported;
             updateNormalColor();
             setStatefulColors();
+            if (isNotifGlassActive() || mUsingIntraBackdropBlur) {
+                syncGlassState();
+            }
             invalidate();
         }
     }
@@ -235,7 +241,7 @@ public class NotificationBackgroundView extends View implements Dumpable,
     @Override
     public void onVisibilityAggregated(boolean isVisible) {
         super.onVisibilityAggregated(isVisible);
-        if (mIsAggregatedVisible != isVisible) {
+        if (mIsAggregatedVisible != isVisible || !mGlassSpecRegistered) {
             mIsAggregatedVisible = isVisible;
             syncGlassState();
         }
@@ -261,16 +267,22 @@ public class NotificationBackgroundView extends View implements Dumpable,
                 && getWindowVisibility() == VISIBLE;
     }
 
-    private void registerGlassSpecListener() {
-        if (mGlassSpecRegistered) {
-            return;
+    private boolean tryRegisterGlassSpecListener() {
+        if (mGlassSpecRegistered || !isAttachedToWindow()) {
+            return mGlassSpecRegistered;
         }
-        mGlassSpecRegistered = true;
         ExpressiveGlassRepository repo = ExpressiveGlassRepository.getOrNull();
         if (repo != null) {
+            mGlassSpecRegistered = true;
             mGlassSpec = repo.getSpec().getValue();
             repo.addSpecListener(mGlassSpecListener, false);
+            return true;
         }
+        return false;
+    }
+
+    private void registerGlassSpecListener() {
+        tryRegisterGlassSpecListener();
         syncGlassState();
     }
 
@@ -297,7 +309,13 @@ public class NotificationBackgroundView extends View implements Dumpable,
     }
 
     private void syncGlassState() {
+        if (!mGlassSpecRegistered) {
+            tryRegisterGlassSpecListener();
+        }
         boolean active = isNotifGlassActive();
+        if (active && mGlassRenderer == null) {
+            mGlassRenderer = new GlassShaderRenderer();
+        }
         boolean visibleGlass = isNotifGlassVisible();
         GlassLightTiltTracker tracker = GlassLightTiltTracker.getOrNull();
         if (visibleGlass && mGlassSpec != null && mGlassSpec.getTiltEnabled()) {
@@ -322,13 +340,19 @@ public class NotificationBackgroundView extends View implements Dumpable,
             }
         }
 
-        boolean crossWindowBlurActive = isLockscreenBlurForNotificationsEnabled()
-                && mBlurDrawable != null
-                && mShouldBlurBehind;
-        boolean wantIntraBackdrop =
-                visibleGlass && !mExpandAnimationRunning && !crossWindowBlurActive;
+        boolean crossWindowBlurActive = mIsBlurSupported
+                || (isLockscreenBlurForNotificationsEnabled()
+                        && mBlurDrawable != null
+                        && mShouldBlurBehind);
+        boolean focusActive = mFocused || isFocused();
+        boolean wantIntraBackdrop = visibleGlass
+                && !mExpandAnimationRunning
+                && !crossWindowBlurActive
+                && !focusActive;
         if (wantIntraBackdrop && mGlassSpec != null) {
-            int radius = mGlassSpec.scaledBlurRadiusPx(mBlurRadius);
+            int radius = Math.min(
+                    MAX_INTRA_BLUR_RADIUS_PX,
+                    mGlassSpec.scaledBlurRadiusPx(mBlurRadius));
             if (radius > 0) {
                 applyIntraBackdropBlur(radius);
             } else {
@@ -337,6 +361,11 @@ public class NotificationBackgroundView extends View implements Dumpable,
         } else {
             clearIntraBackdropBlur();
         }
+    }
+
+    @VisibleForTesting
+    public int getAppliedIntraBlurRadiusForTest() {
+        return mAppliedIntraBlurRadius;
     }
 
     private void applyIntraBackdropBlur(int radiusPx) {
@@ -393,16 +422,14 @@ public class NotificationBackgroundView extends View implements Dumpable,
     }
 
     private void drawGlassOverlayIfActive(Canvas canvas, @Nullable Rect bounds) {
-        if (!isNotifGlassActive() || mExpandAnimationRunning || bounds == null) {
+        if (!isNotifGlassActive() || mExpandAnimationRunning || bounds == null
+                || mGlassRenderer == null) {
             return;
         }
         int w = bounds.width();
         int h = bounds.height();
         if (w <= 1 || h <= 1) {
             return;
-        }
-        if (mGlassRenderer == null) {
-            mGlassRenderer = new GlassShaderRenderer();
         }
         float density = getResources().getDisplayMetrics().density;
         boolean lightTheme = (getResources().getConfiguration().uiMode
@@ -425,7 +452,8 @@ public class NotificationBackgroundView extends View implements Dumpable,
                 h * 0.5f,
                 0f,
                 lightTheme,
-                0f);
+                0f,
+                MAX_GLASS_RIM_DP * density);
         canvas.restoreToCount(save);
     }
 
@@ -820,6 +848,9 @@ public class NotificationBackgroundView extends View implements Dumpable,
         if (mFocused != focused) {
             mFocused = focused;
             updateFocusRingAppearanceIfFocused(FocusRingDrawable.find(mBackground));
+            if (isNotifGlassActive() || mUsingIntraBackdropBlur) {
+                syncGlassState();
+            }
         }
     }
 
@@ -896,6 +927,9 @@ public class NotificationBackgroundView extends View implements Dumpable,
                     }
                 }
             }
+        }
+        if (mUsingIntraBackdropBlur) {
+            invalidateOutline();
         }
         updateBlurDrawableCornerRadii();
     }

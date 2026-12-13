@@ -20,6 +20,7 @@ import android.testing.TestableLooper
 import android.view.Display
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
@@ -31,6 +32,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SmallTest
 import com.android.systemui.SysuiTestCase
 import com.android.systemui.deviceentry.domain.interactor.DeviceEntryInteractor
+import com.android.systemui.eos.EosSameThreadWatchdogRule
 import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
 import com.android.systemui.eos.glass.domain.GlassLightTiltTracker
 import com.android.systemui.eos.glass.model.ExpressiveGlassSpec
@@ -57,9 +59,6 @@ import com.google.common.truth.Truth.assertThat
 import dagger.Lazy
 import java.io.PrintWriter
 import java.io.StringWriter
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.hypot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestDispatcher
@@ -71,8 +70,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestRule
 import org.junit.runner.RunWith
-import org.junit.runners.model.Statement
 import org.mockito.kotlin.any
+import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.clearInvocations
 import org.mockito.kotlin.doNothing
 import org.mockito.kotlin.doThrow
@@ -88,34 +87,9 @@ import org.robolectric.Shadows.shadowOf
 @TestableLooper.RunWithLooper(setAsMainLooper = true)
 class ExpressivePieControllerTest : SysuiTestCase() {
 
-    // Runs on the caller/TestableLooper thread while enforcing a 10s per-test deadline.
     @Rule(order = 1)
     @JvmField
-    val perTestTimeout: TestRule = TestRule { base, desc ->
-        object : Statement() {
-            override fun evaluate() {
-                val testThread = Thread.currentThread()
-                val timedOut = AtomicBoolean(false)
-                val exec = Executors.newSingleThreadScheduledExecutor { r ->
-                    Thread(r, "test-watchdog-${desc.methodName}").apply { isDaemon = true }
-                }
-                val future = exec.schedule({
-                    timedOut.set(true)
-                    testThread.interrupt()
-                }, 10_000L, TimeUnit.MILLISECONDS)
-                try {
-                    base.evaluate()
-                    if (timedOut.get()) {
-                        throw AssertionError("Test ${desc.methodName} exceeded 10_000ms budget")
-                    }
-                } finally {
-                    future.cancel(true)
-                    exec.shutdownNow()
-                    Thread.interrupted()
-                }
-            }
-        }
-    }
+    val perTestTimeout: TestRule = EosSameThreadWatchdogRule()
 
     private lateinit var testDispatcher: TestDispatcher
     private lateinit var testScope: TestScope
@@ -140,6 +114,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
     private lateinit var batteryController: BatteryController
     private lateinit var accessibilityManager: AccessibilityManager
     private lateinit var actionExecutor: PieActionExecutor
+    private lateinit var glassSpecFlow: MutableStateFlow<ExpressiveGlassSpec>
     private lateinit var glassRepository: ExpressiveGlassRepository
     private lateinit var glassLightTiltTracker: GlassLightTiltTracker
     private lateinit var inputMonitor: InputMonitorCompat
@@ -221,8 +196,9 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             WindowMetrics(Rect(currentBounds), insets)
         }
 
+        glassSpecFlow = MutableStateFlow(ExpressiveGlassSpec())
         glassRepository = mock()
-        whenever(glassRepository.spec).thenReturn(MutableStateFlow(ExpressiveGlassSpec()))
+        whenever(glassRepository.spec).thenReturn(glassSpecFlow)
         glassLightTiltTracker = mock()
         whenever(glassLightTiltTracker.lightDirection)
             .thenReturn(MutableStateFlow(ExpressiveGlassShader.DEFAULT_LIGHT_DIR))
@@ -1485,6 +1461,52 @@ class ExpressivePieControllerTest : SysuiTestCase() {
         val closestY = pivotY.coerceIn(header.top, header.bottom)
         val distToOuterCircle = hypot(closestX - pivotX, closestY - pivotY)
         assertThat(distToOuterCircle).isGreaterThan(outerRadiusPx)
+    }
+
+    @Test
+    fun openPie_updatesLiveOnMidOpenGlassSpecChange() {
+        fakeSettings.putIntForUser(Settings.System.EOS_PIE_ENABLED, 1, 0)
+        fakeSettings.putIntForUser(
+            Settings.System.EOS_PIE_STYLE,
+            PieVisualStyle.FROSTED_GLASS.id,
+            0,
+        )
+        fakeSettings.putIntForUser(Settings.System.EOS_PIE_ZONE, PieZone.FULL_EDGE.id, 0)
+        controller.start()
+
+        val down = motionEvent(MotionEvent.ACTION_DOWN, 10f, 1200f, 100L)
+        try {
+            controller.handleInputEvent(down)
+            fakeClock.advanceTime(250L)
+            fakeExecutor.runAllReady()
+
+            val viewCaptor = argumentCaptor<View>()
+            verify(uiWindowManager).addView(viewCaptor.capture(), any())
+            val pieView = viewCaptor.firstValue as ExpressivePieView
+            pieView.hardwareBlurAvailableOverrideForTest = true
+            clearInvocations(glassLightTiltTracker)
+
+            glassSpecFlow.value = ExpressiveGlassSpec(
+                material = GlassMaterial.LIQUID,
+                tint = 85,
+            )
+            fakeExecutor.runAllReady()
+            verify(glassLightTiltTracker, times(1)).onSurfaceShown(any())
+            verify(glassLightTiltTracker, times(1)).addTiltListener(any())
+            assertThat(pieView.isBlurActiveForTest).isTrue()
+            assertWorstCaseContrast(
+                pieView.headerTextColorForTest,
+                pieView.headerBgColorForTest,
+                4.5,
+            )
+
+            glassSpecFlow.value = ExpressiveGlassSpec(material = GlassMaterial.SOLID)
+            fakeExecutor.runAllReady()
+            verify(glassLightTiltTracker, times(1)).removeTiltListener(any())
+            verify(glassLightTiltTracker, times(1)).onSurfaceHidden(any())
+        } finally {
+            down.recycle()
+        }
     }
 
     private fun assertWorstCaseContrast(fg: Int, bg: Int, minContrast: Double) {

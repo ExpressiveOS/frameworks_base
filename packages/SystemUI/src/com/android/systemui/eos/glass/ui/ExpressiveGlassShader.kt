@@ -66,6 +66,7 @@ object ExpressiveGlassShader {
         uniform float2 uTouchPos;
         uniform float uTouchAlpha;
         uniform float uIsLightTheme;
+        uniform float uSuppressInteriorTint;
 
         half4 main(float2 fragCoord) {
             if (uResolution.x <= 1.0 || uResolution.y <= 1.0) {
@@ -94,7 +95,7 @@ object ExpressiveGlassShader {
             float depth = max(0.0, -dist);
             float rimW = max(1.0, min(uRimWidth, 0.45 * min(uResolution.x, uResolution.y)));
             if (depth > rimW && uTouchAlpha <= 0.001) {
-                if (uTintAlpha <= 0.0001) {
+                if (uTintAlpha <= 0.0001 || uSuppressInteriorTint > 0.5) {
                     return half4(0.0);
                 }
                 float fastA = clamp(uTintAlpha, 0.0, 1.0) * insideMask;
@@ -145,9 +146,10 @@ object ExpressiveGlassShader {
             float3 baseHighlight = mix(
                 float3(0.96, 0.98, 1.0), float3(1.0, 1.0, 1.0), uIsLightTheme);
             float lightThemeAtten = mix(1.0, 0.82, uIsLightTheme);
-            float shadowEdge =
+            float suppressTint = step(0.5, uSuppressInteriorTint);
+            float shadowEdge = (1.0 - suppressTint) * (
                 (uIsLightTheme * (1.0 - primaryLight) * hairline * 0.16 * uRimLight)
-                + innerRefractShade;
+                + innerRefractShade);
 
             float touchRadius = max(36.0, 0.42 * min(uResolution.x, uResolution.y));
             float dTouch = length(fragCoord - uTouchPos);
@@ -161,7 +163,8 @@ object ExpressiveGlassShader {
             ) * insideMask;
             float glowA = clamp(max(glowRgb.r, max(glowRgb.g, glowRgb.b)), 0.0, 1.0);
 
-            float tintA = clamp(uTintAlpha + shadowEdge * 0.5, 0.0, 1.0) * insideMask;
+            float tintA = (1.0 - suppressTint)
+                * clamp(uTintAlpha + shadowEdge * 0.5, 0.0, 1.0) * insideMask;
             float3 tintRgb = mix(
                 uTintColor.rgb, float3(0.10, 0.12, 0.16), clamp(shadowEdge, 0.0, 1.0));
 
@@ -188,6 +191,7 @@ object ExpressiveGlassShader {
         return created
     }
 
+    @JvmOverloads
     fun clampUniforms(
         width: Float,
         height: Float,
@@ -198,6 +202,7 @@ object ExpressiveGlassShader {
         rimWidthPx: Float,
         lightDirX: Float,
         lightDirY: Float,
+        maxRimWidthPx: Float = -1f,
     ): ClampedGlassUniforms {
         val out = ClampedGlassUniforms()
         clampUniformsInto(
@@ -211,10 +216,12 @@ object ExpressiveGlassShader {
             lightDirX = lightDirX,
             lightDirY = lightDirY,
             out = out,
+            maxRimWidthPx = maxRimWidthPx,
         )
         return out
     }
 
+    @JvmOverloads
     fun clampUniformsInto(
         width: Float,
         height: Float,
@@ -226,12 +233,18 @@ object ExpressiveGlassShader {
         lightDirX: Float,
         lightDirY: Float,
         out: ClampedGlassUniforms,
+        maxRimWidthPx: Float = -1f,
     ) {
         val safeW = if (width.isFinite() && width > 0f) width else 0f
         val safeH = if (height.isFinite() && height > 0f) height else 0f
         val degenerate = safeW <= 1f || safeH <= 1f
         val maxR = if (degenerate) 0f else 0.5f * min(safeW, safeH)
-        val maxRim = if (degenerate) 1f else max(1f, 0.45f * min(safeW, safeH))
+        val geomMaxRim = if (degenerate) 1f else max(1f, 0.45f * min(safeW, safeH))
+        val maxRim = if (maxRimWidthPx.isFinite() && maxRimWidthPx > 0f) {
+            min(geomMaxRim, max(1f, maxRimWidthPx))
+        } else {
+            geomMaxRim
+        }
 
         fun clampR(v: Float): Float =
             if (!v.isFinite() || degenerate) 0f else v.coerceIn(0f, maxR)
@@ -300,6 +313,9 @@ object ExpressiveGlassShader {
  */
 class GlassShaderRenderer {
 
+    var lastRimWidthPx: Float = 0f
+        private set
+
     private val clamped = ClampedGlassUniforms()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val fallbackRectF = RectF()
@@ -324,6 +340,7 @@ class GlassShaderRenderer {
         touchAlpha: Float,
         isLightTheme: Boolean,
         tintOverlayAlphaOverride: Float = DEFAULT_TINT_ALPHA_OVERRIDE,
+        maxRimWidthPx: Float = -1f,
     ) {
         draw(
             canvas = canvas,
@@ -342,6 +359,7 @@ class GlassShaderRenderer {
             touchAlpha = touchAlpha,
             isLightTheme = isLightTheme,
             tintOverlayAlphaOverride = tintOverlayAlphaOverride,
+            maxRimWidthPx = maxRimWidthPx,
         )
     }
 
@@ -363,8 +381,12 @@ class GlassShaderRenderer {
         touchAlpha: Float,
         isLightTheme: Boolean,
         tintOverlayAlphaOverride: Float = DEFAULT_TINT_ALPHA_OVERRIDE,
+        maxRimWidthPx: Float = -1f,
     ) {
-        if (!spec.isEffectiveActive) return
+        if (!spec.isEffectiveActive) {
+            lastRimWidthPx = 0f
+            return
+        }
         ExpressiveGlassShader.clampUniformsInto(
             width = width,
             height = height,
@@ -376,8 +398,13 @@ class GlassShaderRenderer {
             lightDirX = lightDirX,
             lightDirY = lightDirY,
             out = clamped,
+            maxRimWidthPx = maxRimWidthPx,
         )
-        if (clamped.isDegenerate) return
+        if (clamped.isDegenerate) {
+            lastRimWidthPx = 0f
+            return
+        }
+        lastRimWidthPx = clamped.rimWidthPx
         if (!canvas.isHardwareAccelerated) {
             drawFallbackRim(canvas, clamped, spec, density, isLightTheme)
             return
@@ -429,9 +456,12 @@ class GlassShaderRenderer {
         rtShader.setFloatUniform("uDispersion", spec.effectiveDispersion)
         rtShader.setFloatUniform("uTintAlpha", tintFrac)
         rtShader.setFloatUniform("uTintColor", tintR, tintG, tintB, 1f)
+        val suppressInterior =
+            if (tintOverlayAlphaOverride >= 0f && tintOverlayAlphaOverride <= 0.0001f) 1f else 0f
         rtShader.setFloatUniform("uTouchPos", safeTouchX, safeTouchY)
         rtShader.setFloatUniform("uTouchAlpha", safeTouchAlpha)
         rtShader.setFloatUniform("uIsLightTheme", if (isLightTheme) 1f else 0f)
+        rtShader.setFloatUniform("uSuppressInteriorTint", suppressInterior)
 
         paint.shader = rtShader
         canvas.drawRect(0f, 0f, clamped.width, clamped.height, paint)

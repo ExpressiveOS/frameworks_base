@@ -13,6 +13,7 @@ import android.graphics.RenderEffect
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
+import android.app.Dialog
 import android.hardware.Sensor
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
@@ -25,6 +26,7 @@ import android.view.Display
 import android.view.Surface
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -32,16 +34,21 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SmallTest
 import com.android.systemui.HardwareBgDrawable
 import com.android.systemui.SysuiTestCase
+import com.android.systemui.eos.EosSameThreadWatchdogRule
 import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
 import com.android.systemui.eos.glass.domain.GlassLightTiltTracker
 import com.android.systemui.eos.glass.model.ExpressiveGlassSpec
+import com.android.systemui.eos.glass.model.GlassMaterial
 import com.android.systemui.eos.glass.model.GlassSurface
 import com.android.systemui.eos.glass.ui.ExpressiveGlassShader
 import com.android.systemui.eos.glass.ui.ViewGlassBinder
+import com.android.systemui.globalactions.GlobalActionsDialogLite
 import com.android.systemui.globalactions.GlobalActionsLayout
+import com.android.systemui.keyguard.WakefulnessLifecycle
 import com.android.systemui.settings.DisplayTracker
 import com.android.systemui.settings.FakeUserTracker
 import com.android.systemui.statusbar.notification.row.NotificationBackgroundView
+import com.android.systemui.statusbar.phone.SystemUIDialog
 import com.android.systemui.statusbar.policy.BatteryController
 import com.android.systemui.statusbar.policy.FakeConfigurationController
 import com.android.systemui.util.concurrency.FakeExecutor
@@ -49,16 +56,12 @@ import com.android.systemui.util.settings.FakeGlobalSettings
 import com.android.systemui.util.settings.FakeSettings
 import com.android.systemui.util.time.FakeSystemClock
 import com.google.common.truth.Truth.assertThat
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestRule
 import org.junit.runner.RunWith
-import org.junit.runners.model.Statement
 import org.mockito.kotlin.any
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
@@ -74,31 +77,7 @@ class ViewGlassBinderTest : SysuiTestCase() {
 
     @Rule(order = 1)
     @JvmField
-    val perTestTimeout: TestRule = TestRule { base, desc ->
-        object : Statement() {
-            override fun evaluate() {
-                val testThread = Thread.currentThread()
-                val timedOut = AtomicBoolean(false)
-                val exec = Executors.newSingleThreadScheduledExecutor { r ->
-                    Thread(r, "test-watchdog-${desc.methodName}").apply { isDaemon = true }
-                }
-                val future = exec.schedule({
-                    timedOut.set(true)
-                    testThread.interrupt()
-                }, 10_000L, TimeUnit.MILLISECONDS)
-                try {
-                    base.evaluate()
-                    if (timedOut.get()) {
-                        throw AssertionError("Test ${desc.methodName} exceeded 10_000ms budget")
-                    }
-                } finally {
-                    future.cancel(true)
-                    exec.shutdownNow()
-                    Thread.interrupted()
-                }
-            }
-        }
-    }
+    val perTestTimeout: TestRule = EosSameThreadWatchdogRule()
 
     private data class GlassEnv(
         val clock: FakeSystemClock,
@@ -157,6 +136,9 @@ class ViewGlassBinderTest : SysuiTestCase() {
         whenever(displayTracker.defaultDisplayId).thenReturn(Display.DEFAULT_DISPLAY)
         whenever(displayTracker.getDisplay(Display.DEFAULT_DISPLAY)).thenReturn(display)
 
+        val wakefulnessLifecycle = mock<WakefulnessLifecycle>()
+        whenever(wakefulnessLifecycle.wakefulness)
+            .thenReturn(WakefulnessLifecycle.WAKEFULNESS_AWAKE)
         val tracker = GlassLightTiltTracker(
             context = mContext,
             applicationScope = scope,
@@ -164,6 +146,7 @@ class ViewGlassBinderTest : SysuiTestCase() {
             bgHandler = Handler(Looper.getMainLooper()),
             sensorManager = sensorManager,
             displayTracker = displayTracker,
+            wakefulnessLifecycle = wakefulnessLifecycle,
             glassRepository = repo,
             systemClock = clock,
         )
@@ -422,19 +405,164 @@ class ViewGlassBinderTest : SysuiTestCase() {
             override fun getAnimationOffsetX(): Float = 0f
             override fun getAnimationOffsetY(): Float = 0f
             override fun getBackgroundDrawable(backgroundColor: Int): HardwareBgDrawable = hwBg
+            fun callSetGlassLayerWrapper(w: android.graphics.drawable.Drawable?) =
+                setGlassLayerWrapper(w)
+            fun callUpdateBackground(color: Int) = updateBackground(color)
         }
         gaLayout.addView(listContainer)
         listContainer.background = hwBg
 
         // SOLID path: mGlassLayerWrapper is null, so HardwareBgDrawable gets setTint directly.
-        gaLayout.updateBackground(0xFF112233.toInt())
+        gaLayout.callUpdateBackground(0xFF112233.toInt())
         assertThat(directTintColor).isEqualTo(0xFF112233.toInt())
 
         // Glass wrapper path: wrapper identity is matched and inner HardwareBgDrawable tints.
         val wrapper = LayerDrawable(arrayOf(ColorDrawable(Color.TRANSPARENT), hwBg))
         listContainer.background = wrapper
-        gaLayout.setGlassLayerWrapper(wrapper)
-        gaLayout.updateBackground(0xFF445566.toInt())
+        gaLayout.callSetGlassLayerWrapper(wrapper)
+        gaLayout.callUpdateBackground(0xFF445566.toInt())
         assertThat(directTintColor).isEqualTo(0xFF445566.toInt())
+    }
+
+    @Test
+    fun attach_clampsOverlayRimWidthToTenDpMax() {
+        val env = createStartedEnv(material = 2)
+        env.systemSettings.putIntForUser(
+            Settings.System.EOS_GLASS_RIM_WIDTH,
+            32,
+            UserHandle.USER_SYSTEM,
+        )
+        env.executor.runAllReady()
+
+        val attachedChild = object : View(mContext) {
+            override fun isAttachedToWindow(): Boolean = true
+        }
+        attachedChild.measure(
+            View.MeasureSpec.makeMeasureSpec(240, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(160, View.MeasureSpec.EXACTLY),
+        )
+        attachedChild.layout(0, 0, 240, 160)
+        val binder = ViewGlassBinder.attach(attachedChild, GlassSurface.DIALOGS, 24f)
+        try {
+            attachedChild.draw(Canvas(Bitmap.createBitmap(240, 160, Bitmap.Config.ARGB_8888)))
+            val maxExpectedPx = 10f * attachedChild.resources.displayMetrics.density
+            assertThat(binder.lastRimWidthPxForTest).isAtMost(maxExpectedPx + 0.01f)
+            assertThat(binder.lastRimWidthPxForTest).isGreaterThan(0f)
+        } finally {
+            binder.detach()
+            env.stop()
+        }
+    }
+
+    @Test
+    fun notificationBackgroundView_doubleBlurGuardFocusRingSafetyAndEarlyRetry() {
+        // Inflate/attach BEFORE ExpressiveGlassRepository starts to verify retry once started.
+        var shown = true
+        val bgView = object : NotificationBackgroundView(mContext, null) {
+            var lastBackdropEffect: RenderEffect? = null
+            override fun isAttachedToWindow(): Boolean = true
+            override fun isShown(): Boolean = shown
+            override fun getWindowVisibility(): Int = if (shown) View.VISIBLE else View.GONE
+            override fun setBackdropRenderEffect(effect: RenderEffect?) {
+                lastBackdropEffect = effect
+                super.setBackdropRenderEffect(effect)
+            }
+            fun attachForTest() = super.onAttachedToWindow()
+            fun detachForTest() = super.onDetachedFromWindow()
+        }
+        bgView.setCustomBackground(LayerDrawable(arrayOf(GradientDrawable(), GradientDrawable())))
+        bgView.setRadius(24f, 24f)
+        bgView.setActualHeight(160)
+        bgView.measure(
+            View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(160, View.MeasureSpec.EXACTLY),
+        )
+        bgView.layout(0, 0, 300, 160)
+        bgView.attachForTest()
+        assertThat(bgView.lastBackdropEffect).isNull()
+
+        val env = createStartedEnv(material = 2)
+        env.systemSettings.putIntForUser(
+            Settings.System.EOS_GLASS_BLUR_STRENGTH,
+            100,
+            UserHandle.USER_SYSTEM,
+        )
+        env.executor.runAllReady()
+
+        try {
+            // Re-evaluating visibility retries late CoreStartable registration & caps blur <= 32px.
+            bgView.onVisibilityAggregated(true)
+            assertThat(bgView.lastBackdropEffect).isNotNull()
+            assertThat(bgView.appliedIntraBlurRadiusForTest).isIn(1..32)
+            assertThat(bgView.clipToOutline).isTrue()
+
+            // Focused state must disable clipToOutline so FocusRingDrawable is never clipped.
+            bgView.setState(intArrayOf(android.R.attr.state_focused))
+            assertThat(bgView.clipToOutline).isFalse()
+            assertThat(bgView.lastBackdropEffect).isNull()
+
+            bgView.setState(intArrayOf())
+            assertThat(bgView.clipToOutline).isTrue()
+            assertThat(bgView.lastBackdropEffect).isNotNull()
+
+            // When shade cross-window blur is active (isBlurSupported), never double-blur rows.
+            bgView.setIsBlurSupported(true)
+            assertThat(bgView.lastBackdropEffect).isNull()
+            assertThat(bgView.clipToOutline).isFalse()
+        } finally {
+            bgView.detachForTest()
+            env.stop()
+        }
+    }
+
+    @Test
+    fun solidMaterial_leavesSystemUiDialogAndGlobalActionsWindowBlurUntouched() {
+        val solidSpec = ExpressiveGlassSpec(material = GlassMaterial.SOLID)
+
+        // 1. GlobalActionsDialogLite power window blur stays bit-identical to initial value.
+        val gaWindow = mock<Window>()
+        val gaLp = WindowManager.LayoutParams().apply {
+            flags = WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+            setBlurBehindRadius(23)
+        }
+        whenever(gaWindow.attributes).thenReturn(gaLp)
+        whenever(gaWindow.decorView).thenReturn(View(mContext))
+
+        val modified = GlobalActionsDialogLite.applyPowerMenuWindowBlurForTest(
+            gaWindow,
+            /* supportsWindowBlur= */ true,
+            /* baseBlurRadius= */ 90,
+            /* initialWindowBlurBehind= */ 23,
+            /* modifiedPreviously= */ false,
+            solidSpec,
+        )
+        assertThat(modified).isFalse()
+        assertThat(gaLp.getBlurBehindRadius()).isEqualTo(23)
+        verify(gaWindow, never()).setAttributes(any())
+
+        // 2. SystemUIDialog window blur behind stays at base radius when SOLID (never scales).
+        val dlgTarget = SystemUIDialog.computeDialogBlurBehindForTest(
+            /* baseBlurBehind= */ 12,
+            /* glassActive= */ solidSpec.isSurfaceActive(GlassSurface.DIALOGS),
+            solidSpec,
+        )
+        assertThat(dlgTarget).isEqualTo(12)
+
+        // Check actual Dialog window under SOLID FrostedBlurController keeps original attributes.
+        val dialog = Dialog(mContext)
+        val dlgWindow = dialog.window!!
+        val originalBg = ColorDrawable(Color.DKGRAY)
+        val surfaceView = View(mContext).apply { background = originalBg }
+        val controller = SystemUIDialog.FrostedBlurController(
+            dialog,
+            dlgWindow.decorView,
+            surfaceView,
+            28f,
+            null,
+        )
+        controller.applyGlassSpecForTest(solidSpec)
+        assertThat(dlgWindow.attributes.getBlurBehindRadius()).isEqualTo(0)
+        assertThat(surfaceView.background).isSameInstanceAs(originalBg)
+        assertThat(controller.hasGlassBinderForTest()).isFalse()
     }
 }

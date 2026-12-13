@@ -94,12 +94,12 @@ public abstract class GlobalActionsLayout extends MultiListLayout {
     }
 
     /** Tracks the glass-owned [LayerDrawable] so stock [HardwareBgDrawable] stays intact. */
-    public void setGlassLayerWrapper(@Nullable Drawable wrapper) {
+    protected void setGlassLayerWrapper(@Nullable Drawable wrapper) {
         mGlassLayerWrapper = wrapper;
     }
 
     @VisibleForTesting
-    public void updateBackground(int color) {
+    protected void updateBackground(int color) {
         Drawable drawable = getListView().getBackground();
         if (drawable instanceof GradientDrawable gradientDrawable) {
             gradientDrawable.setColor(color);

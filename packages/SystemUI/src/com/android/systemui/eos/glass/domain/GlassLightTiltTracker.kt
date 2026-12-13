@@ -23,13 +23,13 @@ import com.android.systemui.dagger.qualifiers.Main
 import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
 import com.android.systemui.eos.glass.model.ExpressiveGlassSpec
 import com.android.systemui.eos.glass.ui.ExpressiveGlassShader
+import com.android.systemui.keyguard.WakefulnessLifecycle
 import com.android.systemui.settings.DisplayTracker
 import com.android.systemui.util.concurrency.DelayableExecutor
 import com.android.systemui.util.time.SystemClock
 import java.io.PrintWriter
 import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArraySet
-import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.function.Consumer
 import javax.inject.Inject
@@ -57,6 +57,7 @@ class GlassLightTiltTracker @Inject constructor(
     @Background private val bgHandler: Handler,
     private val sensorManager: SensorManager,
     private val displayTracker: DisplayTracker,
+    private val wakefulnessLifecycle: WakefulnessLifecycle,
     private val glassRepository: ExpressiveGlassRepository,
     private val systemClock: SystemClock,
 ) : CoreStartable {
@@ -99,6 +100,7 @@ class GlassLightTiltTracker @Inject constructor(
     private var specJob: Job? = null
     private var currentSpec: ExpressiveGlassSpec = glassRepository.spec.value
     private var isDisplayOn: Boolean = true
+    private var isAwake: Boolean = true
     private var displayRotation: Int = Surface.ROTATION_0
     private var cancelIdleUnregister: Runnable? = null
 
@@ -128,13 +130,27 @@ class GlassLightTiltTracker @Inject constructor(
 
     private val displayCallback = object : DisplayTracker.Callback {
         override fun onDisplayChanged(displayId: Int) {
-            if (displayId != displayTracker.defaultDisplayId) return
-            mainExecutor.execute {
-                if (isStarted) {
-                    refreshDisplayState()
-                    evaluateSensorState(allowIdleDelay = false)
-                }
-            }
+            if (displayId != displayTracker.defaultDisplayId || !isStarted) return
+            refreshDisplayState()
+            evaluateSensorState(allowIdleDelay = false)
+        }
+    }
+
+    private val wakefulnessObserver = object : WakefulnessLifecycle.Observer {
+        override fun onStartedGoingToSleep() {
+            updateAwakeState(awake = false)
+        }
+
+        override fun onFinishedGoingToSleep() {
+            updateAwakeState(awake = false)
+        }
+
+        override fun onStartedWakingUp() {
+            updateAwakeState(awake = true)
+        }
+
+        override fun onFinishedWakingUp() {
+            updateAwakeState(awake = true)
         }
     }
 
@@ -153,10 +169,13 @@ class GlassLightTiltTracker @Inject constructor(
         INSTANCE = this
 
         refreshDisplayState()
-        displayTracker.addDisplayChangeCallback(
-            displayCallback,
-            Executor { r -> mainExecutor.execute(r) },
-        )
+        synchronized(lock) {
+            isAwake = runCatching {
+                isAwakeState(wakefulnessLifecycle.wakefulness)
+            }.getOrDefault(true)
+        }
+        wakefulnessLifecycle.addObserver(wakefulnessObserver)
+        displayTracker.addDisplayChangeCallback(displayCallback, mainExecutor)
         specJob = applicationScope.launch {
             glassRepository.spec.collect { nextSpec ->
                 var resetChanged = false
@@ -183,6 +202,7 @@ class GlassLightTiltTracker @Inject constructor(
         uiDispatchPending.set(false)
         specJob?.cancel()
         specJob = null
+        wakefulnessLifecycle.removeObserver(wakefulnessObserver)
         displayTracker.removeCallback(displayCallback)
         synchronized(lock) {
             activeTokens.clear()
@@ -230,6 +250,40 @@ class GlassLightTiltTracker @Inject constructor(
 
     fun removeTiltFloatListener(listener: TiltFloatListener) {
         tiltFloatListeners.remove(listener)
+    }
+
+    @VisibleForTesting
+    internal fun setLightDirectionForTest(direction: Offset) {
+        synchronized(lock) {
+            filteredX = direction.x
+            filteredY = direction.y
+            _lightDirection.value = direction
+        }
+        val latest = _lightDirection.value
+        for (listener in tiltListeners) {
+            listener.accept(latest)
+        }
+        for (listener in tiltFloatListeners) {
+            listener.onTiltChanged(latest.x, latest.y)
+        }
+    }
+
+    private fun isAwakeState(wakefulness: Int): Boolean =
+        wakefulness == WakefulnessLifecycle.WAKEFULNESS_AWAKE ||
+            wakefulness == WakefulnessLifecycle.WAKEFULNESS_WAKING
+
+    private fun updateAwakeState(awake: Boolean) {
+        var resetChanged = false
+        synchronized(lock) {
+            isAwake = awake
+            if (!awake) {
+                resetChanged = resetLightDirectionLocked()
+            }
+        }
+        if (resetChanged) {
+            scheduleUiDispatch()
+        }
+        evaluateSensorState(allowIdleDelay = false)
     }
 
     override fun dump(pw: PrintWriter, args: Array<out String>) {
@@ -319,7 +373,8 @@ class GlassLightTiltTracker @Inject constructor(
             currentSpec.isEffectiveActive &&
             currentSpec.tiltEnabled &&
             currentSpec.animationsEnabled &&
-            isDisplayOn
+            isDisplayOn &&
+            isAwake
 
     private fun scheduleIdleUnregisterLocked() {
         if (cancelIdleUnregister == null) {
@@ -375,7 +430,7 @@ class GlassLightTiltTracker @Inject constructor(
 
         var shouldDispatch = false
         synchronized(lock) {
-            if (!isStarted || !isSensorRegistered || !isDisplayOn ||
+            if (!isStarted || !isSensorRegistered || !isDisplayOn || !isAwake ||
                 !currentSpec.isEffectiveActive || !currentSpec.tiltEnabled
             ) {
                 return

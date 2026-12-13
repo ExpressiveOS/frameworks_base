@@ -255,6 +255,43 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
     private static final float WINDOW_SCRIM_ALPHA_BLUR = 0.54f;
     private static final float WINDOW_SCRIM_ALPHA_FALLBACK = 0.85f;
 
+    /** Applies or restores power menu window blur behind, staying no-op under SOLID. */
+    @VisibleForTesting
+    public static boolean applyPowerMenuWindowBlurForTest(
+            @Nullable Window window,
+            boolean supportsWindowBlur,
+            int baseBlurRadius,
+            int initialWindowBlurBehind,
+            boolean modifiedPreviously,
+            @NonNull ExpressiveGlassSpec spec) {
+        final boolean glassActive =
+                spec.isSurfaceActive(GlassSurface.POWER_MENU) && supportsWindowBlur;
+        if (window == null) {
+            return glassActive && modifiedPreviously;
+        }
+        final WindowManager.LayoutParams lp = window.getAttributes();
+        if (glassActive) {
+            final int targetBlur = spec.scaledBlurRadiusPx(baseBlurRadius);
+            if (lp.getBlurBehindRadius() != targetBlur) {
+                lp.setBlurBehindRadius(targetBlur);
+                if (window.getDecorView().isAttachedToWindow()) {
+                    window.setAttributes(lp);
+                }
+            }
+            return true;
+        } else if (modifiedPreviously) {
+            if (initialWindowBlurBehind >= 0
+                    && lp.getBlurBehindRadius() != initialWindowBlurBehind) {
+                lp.setBlurBehindRadius(initialWindowBlurBehind);
+                if (window.getDecorView().isAttachedToWindow()) {
+                    window.setAttributes(lp);
+                }
+            }
+            return false;
+        }
+        return false;
+    }
+
     static boolean isWindowBlurActive(@NonNull Context context, @NonNull BlurUtils blurUtils) {
         if (!blurUtils.supportsBlursOnWindows()) {
             return false;
@@ -3689,30 +3726,13 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
             final Window window = dialog.getWindow();
             final boolean glassActive =
                     spec.isSurfaceActive(GlassSurface.POWER_MENU) && supportsWindowBlur;
-            if (window != null) {
-                final WindowManager.LayoutParams lp = window.getAttributes();
-                if (glassActive) {
-                    final int baseBlur = mContext.getResources().getDimensionPixelSize(
-                            com.android.systemui.res.R.dimen.max_window_blur_radius);
-                    final int targetBlur = spec.scaledBlurRadiusPx(baseBlur);
-                    if (lp.getBlurBehindRadius() != targetBlur) {
-                        lp.setBlurBehindRadius(targetBlur);
-                        if (window.getDecorView().isAttachedToWindow()) {
-                            window.setAttributes(lp);
-                        }
-                    }
-                    mModifiedWindowBlurBehind = true;
-                } else if (mModifiedWindowBlurBehind) {
-                    mModifiedWindowBlurBehind = false;
-                    if (mInitialWindowBlurBehind >= 0
-                            && lp.getBlurBehindRadius() != mInitialWindowBlurBehind) {
-                        lp.setBlurBehindRadius(mInitialWindowBlurBehind);
-                        if (window.getDecorView().isAttachedToWindow()) {
-                            window.setAttributes(lp);
-                        }
-                    }
-                }
-            }
+            mModifiedWindowBlurBehind = applyPowerMenuWindowBlurForTest(
+                    window,
+                    supportsWindowBlur,
+                    mBlurRadius,
+                    mInitialWindowBlurBehind,
+                    mModifiedWindowBlurBehind,
+                    spec);
             if (mPowerListView == null) {
                 return;
             }
@@ -3741,11 +3761,8 @@ public class GlobalActionsDialogLite implements DialogInterface.OnDismissListene
                 mPowerSurfaceBlurDrawable = vri.createBackgroundBlurDrawable();
             }
             if (mPowerSurfaceBlurDrawable != null) {
-                final int baseCardBlur = mContext.getResources().getDimensionPixelSize(
-                        com.android.systemui.res.R.dimen
-                                .volume_dialog_background_surface_blur_radius);
                 mPowerSurfaceBlurDrawable.setCornerRadius(cornerPx);
-                mPowerSurfaceBlurDrawable.setBlurRadius(spec.scaledBlurRadiusPx(baseCardBlur));
+                mPowerSurfaceBlurDrawable.setBlurRadius(spec.scaledBlurRadiusPx(mBlurRadius));
                 mPowerSurfaceBlurDrawable.setVisible(true, false);
                 if (mPowerListView.getBackground() != mPowerGlassLayer) {
                     mPowerGlassLayer = new LayerDrawable(

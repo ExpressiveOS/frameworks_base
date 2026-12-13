@@ -109,6 +109,7 @@ import com.android.systemui.eos.glass.model.ExpressiveGlassSpec
 import com.android.systemui.eos.glass.model.GlassSurface
 import com.android.systemui.eos.glass.ui.LocalExpressiveGlassRepository
 import com.android.systemui.eos.glass.ui.expressiveGlass
+import com.android.systemui.eos.glass.ui.resolveQsTileGlassColor
 import com.android.systemui.gradient.diagonal
 import com.android.systemui.gradient.rememberGradientColors
 import com.android.systemui.gradient.rememberGradientEnabled
@@ -295,12 +296,7 @@ fun ContentScope.Tile(
         }
         val glassTilesActive = glassSpec.isSurfaceActive(GlassSurface.QS_TILES)
         val isLightTheme = !isSystemInDarkTheme()
-        val glassAdjustedColor = if (glassTilesActive) {
-            val factor = (0.72f + 0.28f * glassSpec.effectiveTintFraction).coerceIn(0.65f, 0.96f)
-            animatedColor.copy(alpha = (animatedColor.alpha * factor).coerceAtMost(0.96f))
-        } else {
-            animatedColor
-        }
+        val glassAdjustedColor = resolveQsTileGlassColor(animatedColor, colors.label, glassSpec)
         val outerShape = if (wantCircle && !classicStyle) RoundedCornerShape(0.dp) else tileShape
         val outerColor: () -> Color =
             if (wantCircle || classicStyle) {
@@ -344,17 +340,6 @@ fun ContentScope.Tile(
                         .fillMaxWidth()
                         .thenIf(classicStyle && !labelHide) { Modifier.heightIn(min = tileHeight) }
                         .thenIf(!classicStyle || labelHide) { Modifier.height(tileHeight) }
-                        .then(
-                            if (glassTilesActive && !wantCircle && !classicStyle) {
-                                Modifier.expressiveGlass(
-                                    surface = GlassSurface.QS_TILES,
-                                    shape = tileShape,
-                                    isLightTheme = isLightTheme,
-                                )
-                            } else {
-                                Modifier
-                            }
-                        )
                         .tileToggleAnimation(animationStyle, uiState.visualState)
                         .bounceable(
                             currentBounceableInfo.bounceable,
@@ -506,6 +491,16 @@ fun ContentScope.Tile(
                         }
                     }
                 } else {
+                    val tileGlassModifier = if (glassTilesActive) {
+                        Modifier.expressiveGlass(
+                            surface = GlassSurface.QS_TILES,
+                            shape = tileShape,
+                            repository = glassRepo,
+                            isLightTheme = isLightTheme,
+                        )
+                    } else {
+                        Modifier
+                    }
                     TileContainer(
                         interactionSource = interactionSource.takeIf { bounceContainer },
                         onClick = click,
@@ -516,6 +511,7 @@ fun ContentScope.Tile(
                         modifier = contentRevealModifier,
                         enabled = isTileEnabled,
                         gradient = colors.backgroundGradient,
+                        glassOverlayModifier = tileGlassModifier,
                     ) {
                         val iconProvider: Context.() -> Icon = { getTileIcon(icon = icon) }
                         if (iconOnly) {
@@ -603,6 +599,7 @@ fun TileContainer(
     contentAlignment: Alignment = Alignment.Center,
     enabled: Boolean = true,
     gradient: Brush? = null,
+    glassOverlayModifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
 ) {
     Box(
@@ -613,6 +610,7 @@ fun TileContainer(
                 .thenIf(gradient != null && (!isDualTarget || iconOnly)) {
                     Modifier.drawBehind { drawRect(brush = gradient!!) }
                 }
+                .then(glassOverlayModifier)
                 .tileCombinedClickable(
                     onClick = onClick ?: {},
                     onLongClick = onLongClick,

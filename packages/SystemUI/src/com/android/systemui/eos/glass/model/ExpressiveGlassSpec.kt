@@ -56,12 +56,14 @@ data class ExpressiveGlassSpec(
     val batterySaverActive: Boolean = false,
     val pureBlackDarkActive: Boolean = false,
     val animationsEnabled: Boolean = true,
+    val highContrastActive: Boolean = false,
 ) {
     val isEffectiveActive: Boolean
         get() = material != GlassMaterial.SOLID &&
             windowBlurAllowed &&
             !batterySaverActive &&
-            !pureBlackDarkActive
+            !pureBlackDarkActive &&
+            !highContrastActive
 
     val blurScale: Float
         get() = computeBlurScale(blurStrength)
@@ -197,10 +199,9 @@ data class ExpressiveGlassSpec(
             var alpha = (floorAlpha + (clampedPct * (0xEA - floorAlpha)))
                 .roundToInt()
                 .coerceIn(floorAlpha, 0xFF)
-            val opaqueInk = ColorUtils.setAlphaComponent(fixedInk, 0xFF)
             while (true) {
                 val fill = ColorUtils.setAlphaComponent(baseTintRgb, alpha)
-                if (worstCaseContrast(fill, opaqueInk) >= minRatio) {
+                if (worstCaseContrast(fill, fixedInk) >= minRatio) {
                     return fill
                 }
                 if (alpha >= 0xFF) break
@@ -209,17 +210,33 @@ data class ExpressiveGlassSpec(
             return ColorUtils.setAlphaComponent(baseTintRgb, 0xFF)
         }
 
-        private fun worstCaseContrast(fillColor: Int, opaqueInk: Int): Double {
-            val alpha = Color.alpha(fillColor)
-            if (alpha >= 0xFE) {
-                val opaque = ColorUtils.setAlphaComponent(fillColor, 0xFF)
-                return ColorUtils.calculateContrast(opaqueInk, opaque)
+        private fun worstCaseContrast(fillColor: Int, rawInk: Int): Double {
+            val fillAlpha = Color.alpha(fillColor)
+            val inkAlpha = Color.alpha(rawInk)
+            if (fillAlpha >= 0xFE) {
+                val opaqueBg = ColorUtils.setAlphaComponent(fillColor, 0xFF)
+                val resolvedInk = if (inkAlpha >= 0xFE) {
+                    ColorUtils.setAlphaComponent(rawInk, 0xFF)
+                } else {
+                    ColorUtils.compositeColors(rawInk, opaqueBg)
+                }
+                return ColorUtils.calculateContrast(resolvedInk, opaqueBg)
             }
             val overBlack = ColorUtils.compositeColors(fillColor, Color.BLACK)
             val overWhite = ColorUtils.compositeColors(fillColor, Color.WHITE)
+            val inkOverBlack = if (inkAlpha >= 0xFE) {
+                ColorUtils.setAlphaComponent(rawInk, 0xFF)
+            } else {
+                ColorUtils.compositeColors(rawInk, overBlack)
+            }
+            val inkOverWhite = if (inkAlpha >= 0xFE) {
+                ColorUtils.setAlphaComponent(rawInk, 0xFF)
+            } else {
+                ColorUtils.compositeColors(rawInk, overWhite)
+            }
             return minOf(
-                ColorUtils.calculateContrast(opaqueInk, overBlack),
-                ColorUtils.calculateContrast(opaqueInk, overWhite),
+                ColorUtils.calculateContrast(inkOverBlack, overBlack),
+                ColorUtils.calculateContrast(inkOverWhite, overWhite),
             )
         }
 
@@ -229,10 +246,8 @@ data class ExpressiveGlassSpec(
             darkInk: Int,
             minRatio: Double,
         ): Int? {
-            val lightWorst =
-                worstCaseContrast(fillColor, ColorUtils.setAlphaComponent(lightInk, 0xFF))
-            val darkWorst =
-                worstCaseContrast(fillColor, ColorUtils.setAlphaComponent(darkInk, 0xFF))
+            val lightWorst = worstCaseContrast(fillColor, lightInk)
+            val darkWorst = worstCaseContrast(fillColor, darkInk)
             return when {
                 lightWorst >= minRatio && darkWorst >= minRatio ->
                     if (lightWorst >= darkWorst) lightInk else darkInk

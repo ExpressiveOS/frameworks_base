@@ -55,6 +55,7 @@ import com.android.internal.graphics.drawable.BackgroundBlurDrawable;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.StyleRes;
+import androidx.annotation.VisibleForTesting;
 import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.LifecycleOwner;
 import androidx.lifecycle.LifecycleRegistry;
@@ -65,14 +66,14 @@ import androidx.savedstate.SavedStateRegistryOwner;
 import androidx.savedstate.ViewTreeSavedStateRegistryOwner;
 
 import com.android.systemui.Dependency;
-import com.android.systemui.eos.glass.data.ExpressiveGlassRepository;
-import com.android.systemui.eos.glass.model.ExpressiveGlassSpec;
-import com.android.systemui.eos.glass.model.GlassSurface;
-import com.android.systemui.eos.glass.ui.ViewGlassBinder;
 import com.android.systemui.Flags;
 import com.android.systemui.animation.DialogTransitionAnimator;
 import com.android.systemui.broadcast.BroadcastDispatcher;
 import com.android.systemui.dagger.qualifiers.Application;
+import com.android.systemui.eos.glass.data.ExpressiveGlassRepository;
+import com.android.systemui.eos.glass.model.ExpressiveGlassSpec;
+import com.android.systemui.eos.glass.model.GlassSurface;
+import com.android.systemui.eos.glass.ui.ViewGlassBinder;
 import com.android.systemui.res.R;
 import com.android.systemui.util.DialogKt;
 import com.android.systemui.window.domain.interactor.WindowRootViewBlurInteractor;
@@ -858,7 +859,19 @@ public final class SystemUIDialog extends AlertDialog {
         return false;
     }
 
-    private static final class FrostedBlurController implements View.OnAttachStateChangeListener {
+    /** Resolves dialog window blur-behind radius without scaling when DIALOGS glass is SOLID. */
+    @VisibleForTesting
+    public static int computeDialogBlurBehindForTest(
+            int baseBlurBehind,
+            boolean glassActive,
+            @Nullable ExpressiveGlassSpec spec) {
+        return glassActive && spec != null
+                ? spec.scaledBlurRadiusPx(baseBlurBehind)
+                : baseBlurBehind;
+    }
+
+    @VisibleForTesting
+    public static final class FrostedBlurController implements View.OnAttachStateChangeListener {
         private final Dialog mDialog;
         private final View mDecorView;
         @Nullable
@@ -894,7 +907,8 @@ public final class SystemUIDialog extends AlertDialog {
             }
         };
 
-        FrostedBlurController(
+        @VisibleForTesting
+        public FrostedBlurController(
                 @NonNull Dialog dialog,
                 @NonNull View decorView,
                 @Nullable View explicitSurfaceView,
@@ -919,6 +933,17 @@ public final class SystemUIDialog extends AlertDialog {
             unregisterListeners();
             restoreOpaqueSurface();
             mResolvedSurfaceView = null;
+        }
+
+        @VisibleForTesting
+        public void applyGlassSpecForTest(@Nullable ExpressiveGlassSpec spec) {
+            mGlassSpec = spec;
+            updateBlurState();
+        }
+
+        @VisibleForTesting
+        public boolean hasGlassBinderForTest() {
+            return mGlassBinder != null;
         }
 
         void onOriginalBackgroundChanged(@Nullable Drawable newOriginalBackground) {
@@ -1036,14 +1061,18 @@ public final class SystemUIDialog extends AlertDialog {
             if (useBlur) {
                 final int baseBlurBehind = context.getResources()
                         .getDimensionPixelSize(R.dimen.max_window_blur_radius) / 2;
-                final int targetBlurBehind = glassActive
-                        ? mGlassSpec.scaledBlurRadiusPx(baseBlurBehind)
-                        : baseBlurBehind;
+                final int targetBlurBehind = computeDialogBlurBehindForTest(
+                        baseBlurBehind, glassActive, mGlassSpec);
                 if ((lp.flags & LayoutParams.FLAG_DIM_BEHIND) != 0
                         && (lp.getBlurBehindRadius() == 0 || mAppliedBlurBehind)) {
-                    window.addFlags(LayoutParams.FLAG_BLUR_BEHIND);
-                    lp.setBlurBehindRadius(targetBlurBehind);
-                    window.setAttributes(lp);
+                    final boolean needFlag = (lp.flags & LayoutParams.FLAG_BLUR_BEHIND) == 0;
+                    if (needFlag) {
+                        window.addFlags(LayoutParams.FLAG_BLUR_BEHIND);
+                    }
+                    if (needFlag || lp.getBlurBehindRadius() != targetBlurBehind) {
+                        lp.setBlurBehindRadius(targetBlurBehind);
+                        window.setAttributes(lp);
+                    }
                     mAppliedBlurBehind = true;
                 }
             } else if (mAppliedBlurBehind) {
