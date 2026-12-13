@@ -296,13 +296,25 @@ fun ContentScope.Tile(
         }
         val glassTilesActive = glassSpec.isSurfaceActive(GlassSurface.QS_TILES)
         val isLightTheme = !isSystemInDarkTheme()
-        val glassAdjustedColor = resolveQsTileGlassColor(animatedColor, colors.label, glassSpec)
         val outerShape = if (wantCircle && !classicStyle) RoundedCornerShape(0.dp) else tileShape
         val outerColor: () -> Color =
             if (wantCircle || classicStyle) {
                 { Color.Transparent }
             } else {
-                { glassAdjustedColor }
+                {
+                    if (glassTilesActive) {
+                        resolveQsTileGlassColor(
+                            baseColor = animatedColor,
+                            labelColor = colors.label,
+                            secondaryLabelColor = colors.secondaryLabel,
+                            iconColor = colors.icon,
+                            spec = glassSpec,
+                            includeIconContrast = !(isDualTarget && !iconOnly),
+                        )
+                    } else {
+                        animatedColor
+                    }
+                }
             }
         val focusBorderColor = MaterialTheme.colorScheme.secondary
 
@@ -440,7 +452,22 @@ fun ContentScope.Tile(
                                         .then(
                                             colors.backgroundGradient?.let {
                                                 Modifier.background(it)
-                                            } ?: Modifier.background(glassAdjustedColor)
+                                            } ?: Modifier.drawBehind {
+                                                val fill = if (glassTilesActive) {
+                                                    resolveQsTileGlassColor(
+                                                        baseColor = animatedColor,
+                                                        labelColor = colors.label,
+                                                        secondaryLabelColor =
+                                                            colors.secondaryLabel,
+                                                        iconColor = colors.icon,
+                                                        spec = glassSpec,
+                                                        includeIconContrast = true,
+                                                    )
+                                                } else {
+                                                    animatedColor
+                                                }
+                                                drawRect(color = fill)
+                                            }
                                         )
                                 }
                                 .then(

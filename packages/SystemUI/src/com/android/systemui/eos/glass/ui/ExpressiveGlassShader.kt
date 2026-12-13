@@ -179,6 +179,11 @@ object ExpressiveGlassShader {
         obtainSharedShader()
     }
 
+    internal fun markShaderFailed() {
+        shaderCompileFailed = true
+        threadLocalShader.remove()
+    }
+
     internal fun obtainSharedShader(): RuntimeShader? {
         if (shaderCompileFailed) return null
         threadLocalShader.get()?.let { return it }
@@ -441,27 +446,35 @@ class GlassShaderRenderer {
             clamped.height * 0.5f
         }
 
-        rtShader.setFloatUniform("uResolution", clamped.width, clamped.height)
-        rtShader.setFloatUniform(
-            "uRadii",
-            clamped.radiusTopLeft,
-            clamped.radiusTopRight,
-            clamped.radiusBottomRight,
-            clamped.radiusBottomLeft,
-        )
-        rtShader.setFloatUniform("uRimWidth", clamped.rimWidthPx)
-        rtShader.setFloatUniform("uLightDir", clamped.lightDirX, clamped.lightDirY)
-        rtShader.setFloatUniform("uRimLight", spec.effectiveRimLight)
-        rtShader.setFloatUniform("uRefraction", spec.effectiveRefraction)
-        rtShader.setFloatUniform("uDispersion", spec.effectiveDispersion)
-        rtShader.setFloatUniform("uTintAlpha", tintFrac)
-        rtShader.setFloatUniform("uTintColor", tintR, tintG, tintB, 1f)
         val suppressInterior =
             if (tintOverlayAlphaOverride >= 0f && tintOverlayAlphaOverride <= 0.0001f) 1f else 0f
-        rtShader.setFloatUniform("uTouchPos", safeTouchX, safeTouchY)
-        rtShader.setFloatUniform("uTouchAlpha", safeTouchAlpha)
-        rtShader.setFloatUniform("uIsLightTheme", if (isLightTheme) 1f else 0f)
-        rtShader.setFloatUniform("uSuppressInteriorTint", suppressInterior)
+        val uniformsBound = runCatching {
+            rtShader.setFloatUniform("uResolution", clamped.width, clamped.height)
+            rtShader.setFloatUniform(
+                "uRadii",
+                clamped.radiusTopLeft,
+                clamped.radiusTopRight,
+                clamped.radiusBottomRight,
+                clamped.radiusBottomLeft,
+            )
+            rtShader.setFloatUniform("uRimWidth", clamped.rimWidthPx)
+            rtShader.setFloatUniform("uLightDir", clamped.lightDirX, clamped.lightDirY)
+            rtShader.setFloatUniform("uRimLight", spec.effectiveRimLight)
+            rtShader.setFloatUniform("uRefraction", spec.effectiveRefraction)
+            rtShader.setFloatUniform("uDispersion", spec.effectiveDispersion)
+            rtShader.setFloatUniform("uTintAlpha", tintFrac)
+            rtShader.setFloatUniform("uTintColor", tintR, tintG, tintB, 1f)
+            rtShader.setFloatUniform("uTouchPos", safeTouchX, safeTouchY)
+            rtShader.setFloatUniform("uTouchAlpha", safeTouchAlpha)
+            rtShader.setFloatUniform("uIsLightTheme", if (isLightTheme) 1f else 0f)
+            rtShader.setFloatUniform("uSuppressInteriorTint", suppressInterior)
+        }.isSuccess
+        if (!uniformsBound) {
+            ExpressiveGlassShader.markShaderFailed()
+            paint.shader = null
+            drawFallbackRim(canvas, clamped, spec, density, isLightTheme)
+            return
+        }
 
         paint.shader = rtShader
         canvas.drawRect(0f, 0f, clamped.width, clamped.height, paint)

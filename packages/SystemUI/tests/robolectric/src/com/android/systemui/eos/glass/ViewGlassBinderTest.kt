@@ -11,6 +11,7 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.RenderEffect
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.app.Dialog
@@ -405,7 +406,7 @@ class ViewGlassBinderTest : SysuiTestCase() {
             override fun getAnimationOffsetX(): Float = 0f
             override fun getAnimationOffsetY(): Float = 0f
             override fun getBackgroundDrawable(backgroundColor: Int): HardwareBgDrawable = hwBg
-            fun callSetGlassLayerWrapper(w: android.graphics.drawable.Drawable?) =
+            fun callSetGlassLayerWrapper(w: Drawable?) =
                 setGlassLayerWrapper(w)
             fun callUpdateBackground(color: Int) = updateBackground(color)
         }

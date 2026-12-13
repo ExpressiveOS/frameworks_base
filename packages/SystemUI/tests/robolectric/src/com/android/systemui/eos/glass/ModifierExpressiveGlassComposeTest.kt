@@ -228,10 +228,16 @@ class ModifierExpressiveGlassComposeTest : SysuiTestCase() {
             val afterLiquid = liquidComposedCount
             assertThat(afterLiquid).isEqualTo(1)
 
-            // Tilt direction emission & touch press/release must cause ZERO recompositions.
+            // Tilt emission, click, and finger drag must cause ZERO recompositions.
             tracker.setLightDirectionForTest(Offset(0.707f, -0.707f))
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("glass_box").performTouchInput { click() }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("glass_box").performTouchInput {
+                down(Offset(20f, 20f))
+                moveBy(Offset(40f, 15f))
+                up()
+            }
             composeRule.waitForIdle()
             assertThat(liquidComposedCount).isEqualTo(afterLiquid)
         } finally {

@@ -37,6 +37,7 @@ import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
 import com.android.systemui.eos.glass.domain.GlassLightTiltTracker
 import com.android.systemui.eos.glass.model.ExpressiveGlassSpec
 import com.android.systemui.eos.glass.model.GlassMaterial
+import com.android.systemui.eos.glass.model.GlassSurface
 import com.android.systemui.eos.glass.ui.ExpressiveGlassShader
 import com.android.systemui.flags.EnableSceneContainer
 import com.android.systemui.keyguard.WakefulnessLifecycle
@@ -1292,8 +1293,8 @@ class ExpressivePieControllerTest : SysuiTestCase() {
         val view = ExpressivePieView(mContext)
         assertThat(view.hasOverlappingRendering()).isFalse()
         view.measure(
-            android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
-            android.view.View.MeasureSpec.makeMeasureSpec(2400, android.view.View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.EXACTLY),
         )
         view.layout(0, 0, 1080, 2400)
         val bitmap = Bitmap.createBitmap(1080, 2400, Bitmap.Config.ARGB_8888)
@@ -1412,7 +1413,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
         val liquidSpec = ExpressiveGlassSpec(
             material = GlassMaterial.LIQUID,
             blurStrength = 100,
-            enabledSurfaces = setOf(com.android.systemui.eos.glass.model.GlassSurface.PIE),
+            enabledSurfaces = setOf(GlassSurface.PIE),
         )
         whenever(glassRepository.spec).thenReturn(MutableStateFlow(liquidSpec))
         fakeSettings.putIntForUser(Settings.System.EOS_PIE_ENABLED, 1, 0)
@@ -1428,7 +1429,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             fakeExecutor.runAllReady()
 
             verify(glassLightTiltTracker).onSurfaceShown(any())
-            val viewCaptor = org.mockito.kotlin.argumentCaptor<android.view.View>()
+            val viewCaptor = argumentCaptor<View>()
             verify(uiWindowManager).addView(viewCaptor.capture(), any())
             val pieView = viewCaptor.firstValue as ExpressivePieView
             pieView.hardwareBlurAvailableOverrideForTest = true

@@ -67,6 +67,14 @@ constructor(
         val topSection: View = view.requireViewById(R.id.volume_dialog_top_section_container)
         val sliderGlassBinders = HashMap<View, ViewGlassBinder>()
         val modifiedBlurViews = HashSet<View>()
+        val glassRepo = ExpressiveGlassRepository.getOrNull()
+        val baseBlurRadiusPx = if (viewModel.showBlur) {
+            view.context.resources.getDimensionPixelSize(
+                R.dimen.volume_dialog_background_surface_blur_radius
+            )
+        } else {
+            0
+        }
 
         launchTraced("VDSVB#expressiveGlassCleanup") {
             try {
@@ -112,7 +120,12 @@ constructor(
                 floatingSliderViewBinders.fastForEachIndexed { index, sliderComponent ->
                     val sliderContainer = floatingSlidersContainer.getChildAt(index)
                     if (viewModel.showBlur) {
-                        sliderContainer.updateBackground(sliderGlassBinders)
+                        sliderContainer.updateBackground(
+                            sliderGlassBinders = sliderGlassBinders,
+                            baseBlurRadiusPx = baseBlurRadiusPx,
+                            glassRepo = glassRepo,
+                            modifiedBlurViews = modifiedBlurViews,
+                        )
                     }
                     bindSlider(sliderComponent, sliderContainer, arrayOf(sliderContainer))
                 }
@@ -120,11 +133,7 @@ constructor(
             .launchInTraced("VDSVB#sliders", this)
 
         if (viewModel.showBlur) {
-            val baseBlurRadiusPx = view.context.resources.getDimensionPixelSize(
-                R.dimen.volume_dialog_background_surface_blur_radius
-            )
-            val glassSpecFlow = ExpressiveGlassRepository.getOrNull()?.spec
-                ?: flowOf(ExpressiveGlassSpec())
+            val glassSpecFlow = glassRepo?.spec ?: flowOf(ExpressiveGlassSpec())
             launchTraced("VDSVB#isBlurCurrentlySupported") {
                 combine(
                     windowRootViewBlurInteractor.isBlurCurrentlySupported,
@@ -146,7 +155,12 @@ constructor(
         }
     }
 
-    private fun View.updateBackground(sliderGlassBinders: MutableMap<View, ViewGlassBinder>) {
+    private fun View.updateBackground(
+        sliderGlassBinders: MutableMap<View, ViewGlassBinder>,
+        baseBlurRadiusPx: Int,
+        glassRepo: ExpressiveGlassRepository?,
+        modifiedBlurViews: MutableSet<View>,
+    ) {
         if (background is LayerDrawable) {
             return
         }
@@ -175,7 +189,14 @@ constructor(
             surface = GlassSurface.VOLUME_PANEL,
             cornerRadiusPx = cornerRadiusPx,
         )
-        setIsBlurSupported(windowRootViewBlurInteractor.isBlurCurrentlySupported.value)
+        val blurSupported = windowRootViewBlurInteractor.isBlurCurrentlySupported.value
+        setIsBlurSupported(blurSupported)
+        applySliderGlassBlur(
+            supported = blurSupported,
+            spec = glassRepo?.spec?.value ?: ExpressiveGlassSpec(),
+            baseBlurRadiusPx = baseBlurRadiusPx,
+            modifiedViews = modifiedBlurViews,
+        )
     }
 
     private fun View.setIsBlurSupported(supported: Boolean) {

@@ -35,6 +35,7 @@ import com.android.systemui.util.concurrency.FakeExecutor
 import com.android.systemui.util.settings.FakeGlobalSettings
 import com.android.systemui.util.settings.FakeSettings
 import com.android.systemui.util.time.FakeSystemClock
+import com.google.common.collect.Range
 import com.google.common.truth.Truth.assertThat
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -628,7 +629,7 @@ class GlassLightTiltTrackerTest : SysuiTestCase() {
         listener.onSensorChanged(tiltedLeft)
         val afterFirstEmit = tracker.lightDirection.value
         assertThat(afterFirstEmit).isNotEqualTo(settled)
-        assertThat(afterFirstEmit.x).isIn(com.google.common.collect.Range.closed(-0.55f, -0.05f))
+        assertThat(afterFirstEmit.x).isIn(Range.closed(-0.55f, -0.05f))
 
         // Follow-up tilt within < 32ms of previous emission is throttled.
         val hardLeft = mockGravityEvent(-9.5f, 1.0f, 0f)

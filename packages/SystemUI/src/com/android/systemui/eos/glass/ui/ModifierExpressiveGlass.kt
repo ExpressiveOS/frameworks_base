@@ -16,8 +16,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -46,8 +48,8 @@ val LocalGlassLightTiltTracker = staticCompositionLocalOf<GlassLightTiltTracker?
 }
 
 private class GlassTouchState {
-    var x: Float = 0f
-    var y: Float = 0f
+    var x: Float by mutableFloatStateOf(0f)
+    var y: Float by mutableFloatStateOf(0f)
 }
 
 private fun launchTouchAlpha(
@@ -69,22 +71,36 @@ private fun launchTouchAlpha(
 
 /**
  * Adjusts a QS tile background fill color cleanly under active Liquid/Frosted Glass while
- * guaranteeing strict WCAG AA (`>= 4.5:1`) contrast against [labelColor] over light and dark
- * backdrops, leaving `SOLID` and near-transparent animating states untouched.
+ * guaranteeing strict WCAG AA (`>= 4.5:1`) for [labelColor] and [secondaryLabelColor] plus
+ * `>= 3.0:1` for [iconColor] (when drawn on the tile surface) over light and dark backdrops,
+ * leaving `SOLID` and near-transparent animating states untouched.
  */
 fun resolveQsTileGlassColor(
     baseColor: Color,
     labelColor: Color,
+    secondaryLabelColor: Color = labelColor,
+    iconColor: Color = labelColor,
     spec: ExpressiveGlassSpec,
+    includeIconContrast: Boolean = true,
 ): Color {
     if (!spec.isSurfaceActive(GlassSurface.QS_TILES) || baseColor.alpha < 0.05f) {
         return baseColor
     }
-    val safeArgb = ExpressiveGlassSpec.resolveContrastSafeFillForFixedInk(
+    val inks = if (includeIconContrast) {
+        intArrayOf(labelColor.toArgb(), secondaryLabelColor.toArgb(), iconColor.toArgb())
+    } else {
+        intArrayOf(labelColor.toArgb(), secondaryLabelColor.toArgb())
+    }
+    val ratios = if (includeIconContrast) {
+        doubleArrayOf(4.5, 4.5, 3.0)
+    } else {
+        doubleArrayOf(4.5, 4.5)
+    }
+    val safeArgb = ExpressiveGlassSpec.resolveContrastSafeFillForFixedInks(
         baseTintRgb = baseColor.toArgb(),
-        fixedInk = labelColor.toArgb(),
+        fixedInks = inks,
+        minRatios = ratios,
         tintPercent = spec.tint,
-        minRatio = 4.5,
         minAlpha = 0x8C,
     )
     val resolvedAlpha = (Color(safeArgb).alpha * baseColor.alpha).coerceIn(0f, 1f)

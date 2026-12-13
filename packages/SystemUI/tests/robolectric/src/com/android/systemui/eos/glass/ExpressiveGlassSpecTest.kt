@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RuntimeShader
 import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
@@ -255,6 +256,23 @@ class ExpressiveGlassSpecTest : SysuiTestCase() {
         bmp.recycle()
     }
 
+    private data class TilePaletteCase(
+        val bg: ComposeColor,
+        val label: ComposeColor,
+        val secondaryLabel: ComposeColor,
+        val icon: ComposeColor,
+        val includeIcon: Boolean = true,
+    )
+
+    private fun worstContrast(fillArgb: Int, inkArgb: Int): Double {
+        val overBlack = ColorUtils.compositeColors(fillArgb, Color.BLACK)
+        val overWhite = ColorUtils.compositeColors(fillArgb, Color.WHITE)
+        return minOf(
+            ColorUtils.calculateContrast(inkArgb, overBlack),
+            ColorUtils.calculateContrast(inkArgb, overWhite),
+        )
+    }
+
     @Test
     fun resolveQsTileGlassColor_preservesSolidAndTransparent_andGuaranteesWcagAA() {
         val solid = ExpressiveGlassSpec(material = GlassMaterial.SOLID)
@@ -263,42 +281,163 @@ class ExpressiveGlassSpecTest : SysuiTestCase() {
         val liquidHighTint = ExpressiveGlassSpec(material = GlassMaterial.LIQUID, tint = 100)
 
         val cases = listOf(
-            // Light theme active (#0B57D0 / white) & inactive (#DDE3EA / #1A1C1E)
-            ComposeColor(0xFF0B57D0) to ComposeColor(0xFFFFFFFF),
-            ComposeColor(0xFFDDE3EA) to ComposeColor(0xFF1A1C1E),
-            // Dark theme active (#A8C7FA / #062E6F) & inactive (#2B2D31 / #E3E3E3)
-            ComposeColor(0xFFA8C7FA) to ComposeColor(0xFF062E6F),
-            ComposeColor(0xFF2B2D31) to ComposeColor(0xFFE3E3E3),
+            // Light active (#0B57D0 / white) & inactive (#DDE3EA / #1A1C1E / secondary #444746)
+            TilePaletteCase(
+                bg = ComposeColor(0xFF0B57D0),
+                label = ComposeColor(0xFFFFFFFF),
+                secondaryLabel = ComposeColor(0xFFE3ECFA),
+                icon = ComposeColor(0xFFFFFFFF),
+            ),
+            TilePaletteCase(
+                bg = ComposeColor(0xFFDDE3EA),
+                label = ComposeColor(0xFF1A1C1E),
+                secondaryLabel = ComposeColor(0xFF444746),
+                icon = ComposeColor(0xFF1A1C1E),
+            ),
+            // Light active dual-target (icon sits on primary pill; labels sit on surfaceEffect1)
+            TilePaletteCase(
+                bg = ComposeColor(0xFFDDE3EA),
+                label = ComposeColor(0xFF1A1C1E),
+                secondaryLabel = ComposeColor(0xFF444746),
+                icon = ComposeColor(0xFFFFFFFF),
+                includeIcon = false,
+            ),
+            // Dark active (#A8C7FA / #062E6F) & inactive (#2B2D31 / #E3E3E3 / #C4C7C5)
+            TilePaletteCase(
+                bg = ComposeColor(0xFFA8C7FA),
+                label = ComposeColor(0xFF062E6F),
+                secondaryLabel = ComposeColor(0xFF0842A0),
+                icon = ComposeColor(0xFF062E6F),
+            ),
+            TilePaletteCase(
+                bg = ComposeColor(0xFF2B2D31),
+                label = ComposeColor(0xFFE3E3E3),
+                secondaryLabel = ComposeColor(0xFFC4C7C5),
+                icon = ComposeColor(0xFFE3E3E3),
+            ),
         )
 
-        for ((bg, label) in cases) {
-            // SOLID returns exact input Color untouched.
-            assertThat(resolveQsTileGlassColor(bg, label, solid)).isEqualTo(bg)
+        for (case in cases) {
+            val solidResolved = resolveQsTileGlassColor(
+                case.bg,
+                case.label,
+                case.secondaryLabel,
+                case.icon,
+                solid,
+                case.includeIcon,
+            )
+            assertThat(solidResolved).isEqualTo(case.bg)
 
-            // Active Frosted and Liquid must strictly achieve >= 4.5:1 over black & white.
             for (spec in listOf(frosted, liquid, liquidHighTint)) {
-                val resolved = resolveQsTileGlassColor(bg, label, spec)
-                val fillArgb = resolved.toArgb()
-                val labelArgb = label.toArgb()
-                val overBlack = ColorUtils.compositeColors(fillArgb, Color.BLACK)
-                val overWhite = ColorUtils.compositeColors(fillArgb, Color.WHITE)
-                val worst = minOf(
-                    ColorUtils.calculateContrast(labelArgb, overBlack),
-                    ColorUtils.calculateContrast(labelArgb, overWhite),
+                val resolved = resolveQsTileGlassColor(
+                    case.bg,
+                    case.label,
+                    case.secondaryLabel,
+                    case.icon,
+                    spec,
+                    case.includeIcon,
                 )
-                assertThat(worst).isAtLeast(4.5)
+                val fillArgb = resolved.toArgb()
+                assertThat(worstContrast(fillArgb, case.label.toArgb())).isAtLeast(4.5)
+                assertThat(worstContrast(fillArgb, case.secondaryLabel.toArgb())).isAtLeast(4.5)
+                if (case.includeIcon) {
+                    assertThat(worstContrast(fillArgb, case.icon.toArgb())).isAtLeast(3.0)
+                }
             }
         }
 
+        // Direct check on ExpressiveGlassSpec.resolveContrastSafeFillForFixedInks helper.
+        val multiSafe = ExpressiveGlassSpec.resolveContrastSafeFillForFixedInks(
+            baseTintRgb = 0xFF2B2D31.toInt(),
+            fixedInks = intArrayOf(0xFFE3E3E3.toInt(), 0xFFC4C7C5.toInt(), 0xFFE3E3E3.toInt()),
+            minRatios = doubleArrayOf(4.5, 4.5, 3.0),
+            tintPercent = 0,
+            minAlpha = 0x8C,
+        )
+        assertThat(worstContrast(multiSafe, 0xFFE3E3E3.toInt())).isAtLeast(4.5)
+        assertThat(worstContrast(multiSafe, 0xFFC4C7C5.toInt())).isAtLeast(4.5)
+        assertThat(worstContrast(multiSafe, 0xFFE3E3E3.toInt())).isAtLeast(3.0)
+
         // Transparent/animating tile states remain transparent (no opaque floor).
         val transparent = ComposeColor(0xFF0B57D0).copy(alpha = 0f)
-        assertThat(resolveQsTileGlassColor(transparent, ComposeColor.White, liquid))
-            .isEqualTo(transparent)
+        val resolvedZero = resolveQsTileGlassColor(
+            transparent,
+            ComposeColor.White,
+            ComposeColor.White,
+            ComposeColor.White,
+            liquid,
+        )
+        assertThat(resolvedZero).isEqualTo(transparent)
         val nearZero = ComposeColor(0xFF0B57D0).copy(alpha = 0.02f)
-        assertThat(resolveQsTileGlassColor(nearZero, ComposeColor.White, liquid))
-            .isEqualTo(nearZero)
+        val resolvedNear = resolveQsTileGlassColor(
+            nearZero,
+            ComposeColor.White,
+            ComposeColor.White,
+            ComposeColor.White,
+            liquid,
+        )
+        assertThat(resolvedNear).isEqualTo(nearZero)
 
         // AGSL shader suppresses interior/shadow tint when uSuppressInteriorTint is set.
         assertThat(ExpressiveGlassShader.AGSL_SOURCE).contains("uSuppressInteriorTint")
+    }
+
+    @Test
+    fun hardwareRuntimeShader_bindsAllThirteenUniforms_andDrawsWhenHardwareAccelerated() {
+        val shader = RuntimeShader(ExpressiveGlassShader.AGSL_SOURCE)
+        shader.setFloatUniform("uResolution", 160f, 80f)
+        shader.setFloatUniform("uRadii", 24f, 24f, 24f, 24f)
+        shader.setFloatUniform("uRimWidth", 14f)
+        shader.setFloatUniform("uLightDir", -0.44f, -0.89f)
+        shader.setFloatUniform("uRimLight", 1.0f)
+        shader.setFloatUniform("uRefraction", 0.7f)
+        shader.setFloatUniform("uDispersion", 0.5f)
+        shader.setFloatUniform("uTintAlpha", 0.16f)
+        shader.setFloatUniform("uTintColor", 0.96f, 0.98f, 1.0f, 1.0f)
+        shader.setFloatUniform("uTouchPos", 80f, 40f)
+        shader.setFloatUniform("uTouchAlpha", 0.5f)
+        shader.setFloatUniform("uIsLightTheme", 1.0f)
+        shader.setFloatUniform("uSuppressInteriorTint", 1.0f)
+
+        val bmp = Bitmap.createBitmap(160, 80, Bitmap.Config.ARGB_8888)
+        var drewShaderRect = false
+        var boundShader = false
+        val hwCanvas = object : Canvas(bmp) {
+            override fun isHardwareAccelerated(): Boolean = true
+
+            override fun drawRect(
+                left: Float,
+                top: Float,
+                right: Float,
+                bottom: Float,
+                paint: Paint,
+            ) {
+                drewShaderRect = true
+                boundShader = paint.shader != null
+                super.drawRect(left, top, right, bottom, paint)
+            }
+        }
+        val renderer = GlassShaderRenderer()
+        renderer.draw(
+            canvas = hwCanvas,
+            width = 160f,
+            height = 80f,
+            radiusTopLeft = 24f,
+            radiusTopRight = 24f,
+            radiusBottomRight = 24f,
+            radiusBottomLeft = 24f,
+            spec = ExpressiveGlassSpec(material = GlassMaterial.LIQUID),
+            density = 2f,
+            lightDirX = -0.44f,
+            lightDirY = -0.89f,
+            touchX = 80f,
+            touchY = 40f,
+            touchAlpha = 0.5f,
+            isLightTheme = false,
+            tintOverlayAlphaOverride = 0f,
+        )
+        assertThat(drewShaderRect).isTrue()
+        assertThat(boundShader).isTrue()
+        bmp.recycle()
     }
 }

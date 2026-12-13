@@ -193,7 +193,29 @@ data class ExpressiveGlassSpec(
             tintPercent: Int,
             minRatio: Double = 4.5,
             minAlpha: Int = 0x38,
+        ): Int = resolveContrastSafeFillForFixedInks(
+            baseTintRgb = baseTintRgb,
+            fixedInks = intArrayOf(fixedInk),
+            minRatios = doubleArrayOf(minRatio),
+            tintPercent = tintPercent,
+            minAlpha = minAlpha,
+        )
+
+        /**
+         * Resolves a contrast-safe fill color satisfying all [fixedInks]/[minRatios] thresholds
+         * simultaneously (e.g. primary label, secondary label, and icon) over `#000000` and
+         * `#FFFFFF` backdrops, taking the highest required opacity across all inks.
+         */
+        @JvmStatic
+        @JvmOverloads
+        fun resolveContrastSafeFillForFixedInks(
+            baseTintRgb: Int,
+            fixedInks: IntArray,
+            minRatios: DoubleArray,
+            tintPercent: Int,
+            minAlpha: Int = 0x38,
         ): Int {
+            val count = minOf(fixedInks.size, minRatios.size)
             val floorAlpha = minAlpha.coerceIn(0x38, 0xFF)
             val clampedPct = tintPercent.coerceIn(0, 100) / 100f
             var alpha = (floorAlpha + (clampedPct * (0xEA - floorAlpha)))
@@ -201,7 +223,14 @@ data class ExpressiveGlassSpec(
                 .coerceIn(floorAlpha, 0xFF)
             while (true) {
                 val fill = ColorUtils.setAlphaComponent(baseTintRgb, alpha)
-                if (worstCaseContrast(fill, fixedInk) >= minRatio) {
+                var allPass = true
+                for (i in 0 until count) {
+                    if (worstCaseContrast(fill, fixedInks[i]) < minRatios[i]) {
+                        allPass = false
+                        break
+                    }
+                }
+                if (allPass) {
                     return fill
                 }
                 if (alpha >= 0xFF) break
