@@ -1,0 +1,434 @@
+/*
+ * SPDX-FileCopyrightText: ExpressiveOS
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+package com.android.systemui.eos.glass
+
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Handler
+import android.os.Looper
+import android.os.UserHandle
+import android.provider.Settings
+import android.testing.TestableLooper
+import android.view.Display
+import android.view.Surface
+import android.view.WindowManager
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SmallTest
+import com.android.systemui.SysuiTestCase
+import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
+import com.android.systemui.eos.glass.domain.GlassLightTiltTracker
+import com.android.systemui.settings.DisplayTracker
+import com.android.systemui.settings.FakeUserTracker
+import com.android.systemui.statusbar.policy.BatteryController
+import com.android.systemui.statusbar.policy.FakeConfigurationController
+import com.android.systemui.util.concurrency.FakeExecutor
+import com.android.systemui.util.settings.FakeGlobalSettings
+import com.android.systemui.util.settings.FakeSettings
+import com.android.systemui.util.time.FakeSystemClock
+import com.google.common.truth.Truth.assertThat
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.hypot
+import kotlinx.coroutines.test.TestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TestRule
+import org.junit.runner.RunWith
+import org.junit.runners.model.Statement
+import org.mockito.kotlin.any
+import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
+
+@SmallTest
+@RunWith(AndroidJUnit4::class)
+@TestableLooper.RunWithLooper(setAsMainLooper = true)
+class GlassLightTiltTrackerTest : SysuiTestCase() {
+
+    @Rule(order = 1)
+    @JvmField
+    val perTestTimeout: TestRule = TestRule { base, desc ->
+        object : Statement() {
+            override fun evaluate() {
+                val testThread = Thread.currentThread()
+                val timedOut = AtomicBoolean(false)
+                val exec = Executors.newSingleThreadScheduledExecutor { r ->
+                    Thread(r, "test-watchdog-${desc.methodName}").apply { isDaemon = true }
+                }
+                val future = exec.schedule({
+                    timedOut.set(true)
+                    testThread.interrupt()
+                }, 10_000L, TimeUnit.MILLISECONDS)
+                try {
+                    base.evaluate()
+                    if (timedOut.get()) {
+                        throw AssertionError("Test ${desc.methodName} exceeded 10_000ms budget")
+                    }
+                } finally {
+                    future.cancel(true)
+                    exec.shutdownNow()
+                    Thread.interrupted()
+                }
+            }
+        }
+    }
+
+    private lateinit var testDispatcher: TestDispatcher
+    private lateinit var testScope: TestScope
+    private lateinit var fakeClock: FakeSystemClock
+    private lateinit var fakeExecutor: FakeExecutor
+    private lateinit var bgHandler: Handler
+    private lateinit var systemSettings: FakeSettings
+    private lateinit var secureSettings: FakeSettings
+    private lateinit var globalSettings: FakeGlobalSettings
+    private lateinit var windowManager: WindowManager
+    private lateinit var configurationController: FakeConfigurationController
+    private lateinit var userTracker: FakeUserTracker
+    private lateinit var batteryController: BatteryController
+    private lateinit var sensorManager: SensorManager
+    private lateinit var gravitySensor: Sensor
+    private lateinit var displayTracker: DisplayTracker
+    private lateinit var display: Display
+    private lateinit var repository: ExpressiveGlassRepository
+    private lateinit var tracker: GlassLightTiltTracker
+
+    private var displayState = Display.STATE_ON
+    private var displayRotation = Surface.ROTATION_0
+    private var powerSave = false
+
+    @Before
+    fun setUp() {
+        testDispatcher = UnconfinedTestDispatcher()
+        testScope = TestScope(testDispatcher)
+        fakeClock = FakeSystemClock()
+        fakeExecutor = FakeExecutor(fakeClock)
+        bgHandler = Handler(Looper.getMainLooper())
+        systemSettings = FakeSettings()
+        secureSettings = FakeSettings()
+        globalSettings = FakeGlobalSettings(testDispatcher)
+        windowManager = mock()
+        whenever(windowManager.isCrossWindowBlurEnabled).thenReturn(true)
+        configurationController = FakeConfigurationController()
+        userTracker = FakeUserTracker()
+        batteryController = mock()
+        powerSave = false
+        whenever(batteryController.isPowerSave).thenAnswer { powerSave }
+
+        sensorManager = mock()
+        gravitySensor = mock()
+        whenever(sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)).thenReturn(gravitySensor)
+        whenever(
+            sensorManager.registerListener(
+                any<SensorEventListener>(),
+                eq(gravitySensor),
+                any<Int>(),
+                any<Int>(),
+                any<Handler>(),
+            )
+        ).thenReturn(true)
+
+        display = mock()
+        displayState = Display.STATE_ON
+        displayRotation = Surface.ROTATION_0
+        whenever(display.state).thenAnswer { displayState }
+        whenever(display.rotation).thenAnswer { displayRotation }
+        displayTracker = mock()
+        whenever(displayTracker.defaultDisplayId).thenReturn(Display.DEFAULT_DISPLAY)
+        whenever(displayTracker.getDisplay(Display.DEFAULT_DISPLAY)).thenReturn(display)
+
+        repository = ExpressiveGlassRepository(
+            context = mContext,
+            mainExecutor = fakeExecutor,
+            systemSettings = systemSettings,
+            secureSettings = secureSettings,
+            globalSettings = globalSettings,
+            windowManager = windowManager,
+            configurationController = configurationController,
+            userTracker = userTracker,
+            batteryController = batteryController,
+        )
+        tracker = GlassLightTiltTracker(
+            context = mContext,
+            applicationScope = testScope,
+            mainExecutor = fakeExecutor,
+            bgHandler = bgHandler,
+            sensorManager = sensorManager,
+            displayTracker = displayTracker,
+            glassRepository = repository,
+            systemClock = fakeClock,
+        )
+    }
+
+    @After
+    fun tearDown() {
+        tracker.stop()
+        repository.stop()
+    }
+
+    @Test
+    fun sensorLifecycle_registersOnlyWhenSurfaceShownAndActive() {
+        systemSettings.putIntForUser(Settings.System.EOS_GLASS_MATERIAL, 2, UserHandle.USER_SYSTEM)
+        repository.start()
+        tracker.start()
+        fakeExecutor.runAllReady()
+
+        verify(sensorManager, never()).registerListener(
+            any<SensorEventListener>(),
+            any<Sensor>(),
+            any<Int>(),
+            any<Int>(),
+            any<Handler>(),
+        )
+
+        val tokenA = Any()
+        val tokenB = Any()
+        tracker.onSurfaceShown(tokenA)
+        fakeExecutor.runAllReady()
+        verify(sensorManager, times(1)).registerListener(
+            any<SensorEventListener>(),
+            eq(gravitySensor),
+            eq(50_000),
+            eq(100_000),
+            eq(bgHandler),
+        )
+
+        tracker.onSurfaceShown(tokenB)
+        fakeExecutor.runAllReady()
+        verify(sensorManager, times(1)).registerListener(
+            any<SensorEventListener>(),
+            eq(gravitySensor),
+            any<Int>(),
+            any<Int>(),
+            any<Handler>(),
+        )
+
+        tracker.onSurfaceHidden(tokenA)
+        fakeClock.advanceTime(1_500L)
+        fakeExecutor.runAllReady()
+        verify(sensorManager, never()).unregisterListener(any<SensorEventListener>())
+
+        tracker.onSurfaceHidden(tokenB)
+        fakeClock.advanceTime(500L)
+        fakeExecutor.runAllReady()
+        verify(sensorManager, never()).unregisterListener(any<SensorEventListener>())
+
+        val tokenC = Any()
+        tracker.onSurfaceShown(tokenC)
+        fakeClock.advanceTime(1_500L)
+        fakeExecutor.runAllReady()
+        verify(sensorManager, never()).unregisterListener(any<SensorEventListener>())
+    }
+
+    @Test
+    fun sensorLifecycle_unregistersImmediatelyOnScreenOffAndBatterySaverAndAfterIdleTimeout() {
+        val displayCaptor = argumentCaptor<DisplayTracker.Callback>()
+        val batteryCaptor = argumentCaptor<BatteryController.BatteryStateChangeCallback>()
+        val sensorCaptor = argumentCaptor<SensorEventListener>()
+
+        systemSettings.putIntForUser(Settings.System.EOS_GLASS_MATERIAL, 2, UserHandle.USER_SYSTEM)
+        repository.start()
+        verify(batteryController).addCallback(batteryCaptor.capture())
+        tracker.start()
+        verify(displayTracker).addDisplayChangeCallback(displayCaptor.capture(), any())
+
+        val token = Any()
+        tracker.onSurfaceShown(token)
+        fakeExecutor.runAllReady()
+        verify(sensorManager).registerListener(
+            sensorCaptor.capture(),
+            eq(gravitySensor),
+            eq(50_000),
+            eq(100_000),
+            eq(bgHandler),
+        )
+
+        displayState = Display.STATE_OFF
+        displayCaptor.firstValue.onDisplayChanged(Display.DEFAULT_DISPLAY)
+        fakeExecutor.runAllReady()
+        verify(sensorManager, times(1)).unregisterListener(sensorCaptor.firstValue)
+
+        displayState = Display.STATE_ON
+        displayCaptor.firstValue.onDisplayChanged(Display.DEFAULT_DISPLAY)
+        fakeExecutor.runAllReady()
+        verify(sensorManager, times(2)).registerListener(
+            any<SensorEventListener>(),
+            eq(gravitySensor),
+            eq(50_000),
+            eq(100_000),
+            eq(bgHandler),
+        )
+
+        powerSave = true
+        batteryCaptor.firstValue.onPowerSaveChanged(true)
+        fakeExecutor.runAllReady()
+        verify(sensorManager, times(2)).unregisterListener(any<SensorEventListener>())
+
+        powerSave = false
+        batteryCaptor.firstValue.onPowerSaveChanged(false)
+        fakeExecutor.runAllReady()
+        verify(sensorManager, times(3)).registerListener(
+            any<SensorEventListener>(),
+            eq(gravitySensor),
+            eq(50_000),
+            eq(100_000),
+            eq(bgHandler),
+        )
+
+        tracker.onSurfaceHidden(token)
+        fakeClock.advanceTime(999L)
+        fakeExecutor.runAllReady()
+        verify(sensorManager, times(2)).unregisterListener(any<SensorEventListener>())
+
+        fakeClock.advanceTime(1L)
+        fakeExecutor.runAllReady()
+        verify(sensorManager, times(3)).unregisterListener(any<SensorEventListener>())
+    }
+
+    @Test
+    fun tiltProjection_rotatesCorrectlyAcrossAllFourDisplayRotations() {
+        val displayCaptor = argumentCaptor<DisplayTracker.Callback>()
+        val sensorCaptor = argumentCaptor<SensorEventListener>()
+
+        systemSettings.putIntForUser(Settings.System.EOS_GLASS_MATERIAL, 2, UserHandle.USER_SYSTEM)
+        repository.start()
+        tracker.start()
+        verify(displayTracker).addDisplayChangeCallback(displayCaptor.capture(), any())
+
+        val token = Any()
+        tracker.onSurfaceShown(token)
+        fakeExecutor.runAllReady()
+        verify(sensorManager).registerListener(
+            sensorCaptor.capture(),
+            eq(gravitySensor),
+            eq(50_000),
+            eq(100_000),
+            eq(bgHandler),
+        )
+        val listener = sensorCaptor.firstValue
+
+        fun feedGravity(gx: Float, gy: Float, gz: Float) {
+            val event = mockGravityEvent(gx, gy, gz)
+            repeat(15) {
+                fakeClock.advanceTime(50L)
+                listener.onSensorChanged(event)
+            }
+        }
+
+        // ROTATION_0: upright + screen-left tilted up (-X, +Y) -> (-0.707, -0.707).
+        displayRotation = Surface.ROTATION_0
+        displayCaptor.firstValue.onDisplayChanged(Display.DEFAULT_DISPLAY)
+        fakeExecutor.runAllReady()
+        feedGravity(-6.0f, 6.0f, 0f)
+        val r0 = tracker.lightDirection.value
+        assertThat(hypot(r0.x, r0.y)).isWithin(1e-3f).of(1f)
+        assertThat(r0.x).isWithin(0.1f).of(-0.707f)
+        assertThat(r0.y).isWithin(0.1f).of(-0.707f)
+
+        // ROTATION_90: +Y is screen-left, +X is screen-top -> (+6, +6) gives (-0.707, -0.707).
+        displayRotation = Surface.ROTATION_90
+        displayCaptor.firstValue.onDisplayChanged(Display.DEFAULT_DISPLAY)
+        fakeExecutor.runAllReady()
+        feedGravity(6.0f, 6.0f, 0f)
+        val r90 = tracker.lightDirection.value
+        assertThat(r90.x).isWithin(0.1f).of(-0.707f)
+        assertThat(r90.y).isWithin(0.1f).of(-0.707f)
+
+        // ROTATION_180: +X is screen-left, -Y is screen-top -> (+6, -6) gives (-0.707, -0.707).
+        displayRotation = Surface.ROTATION_180
+        displayCaptor.firstValue.onDisplayChanged(Display.DEFAULT_DISPLAY)
+        fakeExecutor.runAllReady()
+        feedGravity(6.0f, -6.0f, 0f)
+        val r180 = tracker.lightDirection.value
+        assertThat(r180.x).isWithin(0.1f).of(-0.707f)
+        assertThat(r180.y).isWithin(0.1f).of(-0.707f)
+
+        // ROTATION_270: -Y is screen-left, -X is screen-top -> (-6, -6) gives (-0.707, -0.707).
+        displayRotation = Surface.ROTATION_270
+        displayCaptor.firstValue.onDisplayChanged(Display.DEFAULT_DISPLAY)
+        fakeExecutor.runAllReady()
+        feedGravity(-6.0f, -6.0f, 0f)
+        val r270 = tracker.lightDirection.value
+        assertThat(r270.x).isWithin(0.1f).of(-0.707f)
+        assertThat(r270.y).isWithin(0.1f).of(-0.707f)
+    }
+
+
+    @Test
+    fun tiltFilter_enforcesLowPassSmoothingAndDeadband() {
+        val sensorCaptor = argumentCaptor<SensorEventListener>()
+        systemSettings.putIntForUser(Settings.System.EOS_GLASS_MATERIAL, 2, UserHandle.USER_SYSTEM)
+        repository.start()
+        tracker.start()
+
+        val token = Any()
+        tracker.onSurfaceShown(token)
+        fakeExecutor.runAllReady()
+        verify(sensorManager).registerListener(
+            sensorCaptor.capture(),
+            eq(gravitySensor),
+            eq(50_000),
+            eq(100_000),
+            eq(bgHandler),
+        )
+        val listener = sensorCaptor.firstValue
+        val initial = tracker.lightDirection.value
+
+        // First sample < 32ms from previous emit? Wait: initial emit allows >= 32ms or first emit.
+        // Settle at (0, 9.81, 0) -> (0, -1).
+        val upright = mockGravityEvent(0f, 9.81f, 0f)
+        repeat(15) {
+            fakeClock.advanceTime(50L)
+            listener.onSensorChanged(upright)
+        }
+        val settled = tracker.lightDirection.value
+        assertThat(settled).isNotEqualTo(initial)
+
+        // Sub-threshold jitter (< 0.015 rad) should be ignored.
+        fakeClock.advanceTime(50L)
+        listener.onSensorChanged(mockGravityEvent(-0.04f, 9.81f, 0f))
+        assertThat(tracker.lightDirection.value).isEqualTo(settled)
+
+        // First large tilt emits immediately (>= 32ms since last emit), smoothed (tau = 80ms).
+        val tiltedLeft = mockGravityEvent(-7.0f, 7.0f, 0f)
+        fakeClock.advanceTime(50L)
+        listener.onSensorChanged(tiltedLeft)
+        val afterFirstEmit = tracker.lightDirection.value
+        assertThat(afterFirstEmit).isNotEqualTo(settled)
+        assertThat(afterFirstEmit.x).isGreaterThan(-0.65f)
+
+        // Subsequent tilt within < 32ms of that emission is throttled.
+        val hardLeft = mockGravityEvent(-9.5f, 1.0f, 0f)
+        fakeClock.advanceTime(10L)
+        listener.onSensorChanged(hardLeft)
+        assertThat(tracker.lightDirection.value).isEqualTo(afterFirstEmit)
+
+        // Once >= 32ms elapses since emission, next tilt emits cleanly.
+        fakeClock.advanceTime(32L)
+        listener.onSensorChanged(hardLeft)
+        assertThat(tracker.lightDirection.value).isNotEqualTo(afterFirstEmit)
+    }
+
+    private fun mockGravityEvent(gx: Float, gy: Float, gz: Float): SensorEvent {
+        val ctor = SensorEvent::class.java.getDeclaredConstructor(Int::class.javaPrimitiveType)
+        ctor.isAccessible = true
+        val event = ctor.newInstance(3)
+        event.values[0] = gx
+        event.values[1] = gy
+        event.values[2] = gz
+        return event
+    }
+}

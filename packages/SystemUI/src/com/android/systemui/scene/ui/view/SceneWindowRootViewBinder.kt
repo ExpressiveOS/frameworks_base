@@ -50,6 +50,10 @@ import com.android.systemui.common.ui.compose.windowinsets.ScreenDecorProvider
 import com.android.systemui.common.ui.compose.windowinsets.rememberDisplayCutout
 import com.android.systemui.common.ui.compose.windowinsets.rememberScreenCornerRadius
 import com.android.systemui.compose.modifiers.sysUiResTagContainer
+import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
+import com.android.systemui.eos.glass.domain.GlassLightTiltTracker
+import com.android.systemui.eos.glass.ui.LocalExpressiveGlassRepository
+import com.android.systemui.eos.glass.ui.LocalGlassLightTiltTracker
 import com.android.systemui.initOnBackPressedDispatcherOwner
 import com.android.systemui.keyboard.shortcut.ui.composable.InteractionsConfig
 import com.android.systemui.keyboard.shortcut.ui.composable.rememberShortcutHelperIndication
@@ -506,6 +510,8 @@ fun SceneContainerContainer(
             LocalDisplayCutout provides rememberDisplayCutout { windowInsets.value },
             LocalStatusIconContext provides rememberStatusIconContext(tintedIconManagerFactory),
             LocalTunableRegistry provides tunableRegistry,
+            LocalExpressiveGlassRepository provides ExpressiveGlassRepository.getOrNull(),
+            LocalGlassLightTiltTracker provides GlassLightTiltTracker.getOrNull(),
             LocalIndication provides
                 rememberShortcutHelperIndication(
                     InteractionsConfig(

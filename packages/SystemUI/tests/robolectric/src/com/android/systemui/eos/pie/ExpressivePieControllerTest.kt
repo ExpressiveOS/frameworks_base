@@ -31,6 +31,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SmallTest
 import com.android.systemui.SysuiTestCase
 import com.android.systemui.deviceentry.domain.interactor.DeviceEntryInteractor
+import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
+import com.android.systemui.eos.glass.domain.GlassLightTiltTracker
+import com.android.systemui.eos.glass.model.ExpressiveGlassSpec
+import com.android.systemui.eos.glass.model.GlassMaterial
+import com.android.systemui.eos.glass.ui.ExpressiveGlassShader
 import com.android.systemui.flags.EnableSceneContainer
 import com.android.systemui.keyguard.WakefulnessLifecycle
 import com.android.systemui.keyguard.domain.interactor.KeyguardInteractor
@@ -135,6 +140,8 @@ class ExpressivePieControllerTest : SysuiTestCase() {
     private lateinit var batteryController: BatteryController
     private lateinit var accessibilityManager: AccessibilityManager
     private lateinit var actionExecutor: PieActionExecutor
+    private lateinit var glassRepository: ExpressiveGlassRepository
+    private lateinit var glassLightTiltTracker: GlassLightTiltTracker
     private lateinit var inputMonitor: InputMonitorCompat
     private lateinit var inputReceiver: InputChannelCompat.InputEventReceiver
 
@@ -214,6 +221,11 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             WindowMetrics(Rect(currentBounds), insets)
         }
 
+        glassRepository = mock()
+        whenever(glassRepository.spec).thenReturn(MutableStateFlow(ExpressiveGlassSpec()))
+        glassLightTiltTracker = mock()
+        whenever(glassLightTiltTracker.lightDirection)
+            .thenReturn(MutableStateFlow(ExpressiveGlassShader.DEFAULT_LIGHT_DIR))
         controller = ExpressivePieController(
             context = mContext,
             mainExecutor = fakeExecutor,
@@ -234,6 +246,8 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             batteryController = batteryController,
             accessibilityManager = accessibilityManager,
             actionExecutor = actionExecutor,
+            glassRepository = glassRepository,
+            glassLightTiltTracker = glassLightTiltTracker,
         )
         controller.uiContextFactory = { ctx, _ ->
             uiContextCreationCount++
@@ -1414,6 +1428,42 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             assertWorstCaseContrast(view.activeIconTintForTest, view.activeFillColorForTest, 3.0)
         }
         view.dismissImmediate()
+    }
+
+
+    @Test
+    fun liquidGlassActive_upgradesPieBlurAndRegistersTiltTracker() {
+        val liquidSpec = ExpressiveGlassSpec(
+            material = GlassMaterial.LIQUID,
+            blurStrength = 100,
+            enabledSurfaces = setOf(com.android.systemui.eos.glass.model.GlassSurface.PIE),
+        )
+        whenever(glassRepository.spec).thenReturn(MutableStateFlow(liquidSpec))
+        fakeSettings.putIntForUser(Settings.System.EOS_PIE_ENABLED, 1, 0)
+        fakeSettings.putIntForUser(Settings.System.EOS_PIE_STYLE, PieVisualStyle.CLASSIC.id, 0)
+        controller.start()
+        fakeExecutor.runAllReady()
+
+        val down = motionEvent(MotionEvent.ACTION_DOWN, 12f, 1800f, 100L)
+        val up = motionEvent(MotionEvent.ACTION_UP, 12f, 1800f, 400L)
+        try {
+            controller.handleInputEvent(down)
+            fakeClock.advanceTime(250L)
+            fakeExecutor.runAllReady()
+
+            verify(glassLightTiltTracker).onSurfaceShown(any())
+            val viewCaptor = org.mockito.kotlin.argumentCaptor<android.view.View>()
+            verify(uiWindowManager).addView(viewCaptor.capture(), any())
+            val pieView = viewCaptor.firstValue as ExpressivePieView
+            pieView.hardwareBlurAvailableOverrideForTest = true
+            assertThat(pieView.isBlurActiveForTest).isTrue()
+
+            controller.handleInputEvent(up)
+            verify(glassLightTiltTracker).onSurfaceHidden(any())
+        } finally {
+            down.recycle()
+            up.recycle()
+        }
     }
 
     private fun assertHeaderNonOverlapping(

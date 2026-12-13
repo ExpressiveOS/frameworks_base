@@ -26,7 +26,12 @@ import android.view.ViewOutlineProvider
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import androidx.annotation.VisibleForTesting
+import androidx.compose.ui.geometry.Offset
 import androidx.core.graphics.ColorUtils
+import com.android.systemui.eos.glass.model.ExpressiveGlassSpec
+import com.android.systemui.eos.glass.model.GlassSurface
+import com.android.systemui.eos.glass.ui.ExpressiveGlassShader
+import com.android.systemui.eos.glass.ui.GlassShaderRenderer
 import com.android.internal.graphics.drawable.BackgroundBlurDrawable
 import com.android.systemui.res.R
 import java.text.NumberFormat
@@ -123,6 +128,9 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
     private var backgroundBlurDrawable: BackgroundBlurDrawable? = null
     private var crossWindowBlurEnabled: Boolean = false
     private var isBlurListenerRegistered: Boolean = false
+    private var glassSpec: ExpressiveGlassSpec = ExpressiveGlassSpec()
+    private var glassLightDir: Offset = ExpressiveGlassShader.DEFAULT_LIGHT_DIR
+    private val glassRenderer = GlassShaderRenderer()
 
     private val blurEnabledListener = Consumer<Boolean> { enabled ->
         crossWindowBlurEnabled = enabled
@@ -161,7 +169,8 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
 
     @VisibleForTesting
     internal val isBlurActiveForTest: Boolean
-        get() = config.style == PieVisualStyle.FROSTED_GLASS && isBackdropBlurAllowed()
+        get() = (config.style == PieVisualStyle.FROSTED_GLASS ||
+            glassSpec.isSurfaceActive(GlassSurface.PIE)) && isBackdropBlurAllowed()
 
     @VisibleForTesting
     internal val idleFillColorForTest: Int
@@ -215,6 +224,8 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
         pureBlackActive: Boolean = false,
         disableWindowBlurs: Boolean = false,
         userContext: Context = context,
+        glassSpec: ExpressiveGlassSpec = ExpressiveGlassSpec(),
+        glassLightDir: Offset = ExpressiveGlassShader.DEFAULT_LIGHT_DIR,
     ) {
         this.config = config
         this.currentRadii = PieConfig.computeRadii(density, config.scaleFactor)
@@ -227,6 +238,8 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
         this.pureBlackActive = pureBlackActive
         this.disableWindowBlurs = disableWindowBlurs
         this.userContext = if (userContext.resources != null) userContext else context
+        this.glassSpec = glassSpec
+        this.glassLightDir = glassLightDir
         this.selectedAction = null
         this.contentDescription = null
         refreshCrossWindowBlurEnabled()
@@ -236,6 +249,14 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
         updateBackdropBlur()
         startOpenAnimation()
         canvasView.invalidate()
+    }
+
+    fun updateGlassLightDirection(direction: Offset) {
+        if (glassLightDir == direction) return
+        glassLightDir = direction
+        if (glassSpec.isSurfaceActive(GlassSurface.PIE)) {
+            canvasView.invalidate()
+        }
     }
 
     fun updateSelection(action: PieActionId?, accessibleLabel: CharSequence? = null) {
@@ -690,13 +711,22 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
     }
 
     private fun updateBackdropBlur() {
-        if (config.style == PieVisualStyle.FROSTED_GLASS && isBackdropBlurAllowed()) {
+        val pieGlassActive = glassSpec.isSurfaceActive(GlassSurface.PIE)
+        if ((config.style == PieVisualStyle.FROSTED_GLASS || pieGlassActive) &&
+            isBackdropBlurAllowed()
+        ) {
             backdropView.visibility = VISIBLE
             val blurDrawable = backgroundBlurDrawable ?: runCatching {
                 viewRootImpl?.createBackgroundBlurDrawable()
             }.getOrNull()?.also { backgroundBlurDrawable = it }
             if (blurDrawable != null) {
-                blurDrawable.setBlurRadius(dp(BLUR_RADIUS_DP).roundToInt())
+                val baseRadius = dp(BLUR_RADIUS_DP).roundToInt()
+                val blurRadius = if (pieGlassActive) {
+                    glassSpec.scaledBlurRadiusPx(baseRadius).takeIf { it > 0 } ?: baseRadius
+                } else {
+                    baseRadius
+                }
+                blurDrawable.setBlurRadius(blurRadius)
                 blurDrawable.setCornerRadius(currentRadii.outerMaxPx)
                 blurDrawable.setColor(Color.TRANSPARENT)
                 blurDrawable.setAlpha(255)
@@ -757,6 +787,10 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
         }
     }
 
+    private fun isLightPieTheme(): Boolean =
+        (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) !=
+            Configuration.UI_MODE_NIGHT_YES
+
     private fun dp(value: Float): Float = value * density
 
     private inner class PieCanvasView(context: Context) : View(context) {
@@ -786,6 +820,31 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
                     canvas.drawPath(slot.path, strokePaint)
                 }
 
+                if (glassSpec.isSurfaceActive(GlassSurface.PIE)) {
+                    val outerR = currentRadii.outerMaxPx
+                    val saveGlass = canvas.save()
+                    canvas.clipPath(slot.path)
+                    canvas.translate(pivotX - outerR, pivotY - outerR)
+                    glassRenderer.draw(
+                        canvas = canvas,
+                        width = outerR * 2f,
+                        height = outerR * 2f,
+                        radiusTopLeft = outerR,
+                        radiusTopRight = outerR,
+                        radiusBottomRight = outerR,
+                        radiusBottomLeft = outerR,
+                        spec = glassSpec,
+                        density = density,
+                        lightDir = glassLightDir,
+                        touchX = outerR,
+                        touchY = outerR,
+                        touchAlpha = if (slot.active) 0.45f else 0f,
+                        isLightTheme = isLightPieTheme(),
+                        tintOverlayAlphaOverride = 0f,
+                    )
+                    canvas.restoreToCount(saveGlass)
+                }
+
                 iconCache[slot.action]?.draw(canvas)
             }
 
@@ -796,6 +855,28 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
                 if (Color.alpha(headerStrokeColor) > 0) {
                     pillStrokePaint.color = headerStrokeColor
                     canvas.drawRoundRect(headerPillRect, corner, corner, pillStrokePaint)
+                }
+                if (glassSpec.isSurfaceActive(GlassSurface.PIE)) {
+                    val savePill = canvas.save()
+                    canvas.translate(headerPillRect.left, headerPillRect.top)
+                    glassRenderer.draw(
+                        canvas = canvas,
+                        width = headerPillRect.width(),
+                        height = headerPillRect.height(),
+                        radiusTopLeft = corner,
+                        radiusTopRight = corner,
+                        radiusBottomRight = corner,
+                        radiusBottomLeft = corner,
+                        spec = glassSpec,
+                        density = density,
+                        lightDir = glassLightDir,
+                        touchX = headerPillRect.width() * 0.5f,
+                        touchY = headerPillRect.height() * 0.5f,
+                        touchAlpha = 0f,
+                        isLightTheme = isLightPieTheme(),
+                        tintOverlayAlphaOverride = 0f,
+                    )
+                    canvas.restoreToCount(savePill)
                 }
                 headerTextPaint.color = headerTextColor
                 val textY = headerCenterY - ((headerTextPaint.descent() + headerTextPaint.ascent()) * 0.5f)

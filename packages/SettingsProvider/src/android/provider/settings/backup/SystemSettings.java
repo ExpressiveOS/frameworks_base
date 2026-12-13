@@ -143,7 +143,17 @@ public class SystemSettings {
                 Settings.System.EOS_PIE_STYLE,
                 Settings.System.EOS_PIE_SHOW_STATUS,
                 Settings.System.EOS_PIE_SCALE,
-                Settings.System.EOS_PIE_ACTIONS
+                Settings.System.EOS_PIE_ACTIONS,
+                Settings.System.EOS_GLASS_MATERIAL,
+                Settings.System.EOS_GLASS_BLUR_STRENGTH,
+                Settings.System.EOS_GLASS_REFRACTION,
+                Settings.System.EOS_GLASS_RIM_LIGHT,
+                Settings.System.EOS_GLASS_RIM_WIDTH,
+                Settings.System.EOS_GLASS_DISPERSION,
+                Settings.System.EOS_GLASS_TINT,
+                Settings.System.EOS_GLASS_TILT_ENABLED,
+                Settings.System.EOS_GLASS_TOUCH_GLOW,
+                Settings.System.EOS_GLASS_SURFACES
         ));
         return settings.toArray(new String[0]);
     }

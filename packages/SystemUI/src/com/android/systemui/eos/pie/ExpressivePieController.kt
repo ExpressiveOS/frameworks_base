@@ -32,7 +32,11 @@ import com.android.systemui.CoreStartable
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.dagger.qualifiers.Main
+import androidx.compose.ui.geometry.Offset
 import com.android.systemui.deviceentry.domain.interactor.DeviceEntryInteractor
+import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
+import com.android.systemui.eos.glass.domain.GlassLightTiltTracker
+import com.android.systemui.eos.glass.model.GlassSurface
 import com.android.systemui.keyguard.WakefulnessLifecycle
 import com.android.systemui.keyguard.domain.interactor.KeyguardInteractor
 import com.android.systemui.res.R
@@ -91,6 +95,8 @@ class ExpressivePieController @Inject constructor(
     private val batteryController: BatteryController,
     private val accessibilityManager: AccessibilityManager,
     private val actionExecutor: PieActionExecutor,
+    private val glassRepository: ExpressiveGlassRepository,
+    private val glassLightTiltTracker: GlassLightTiltTracker,
 ) : CoreStartable,
     ConfigurationController.ConfigurationListener,
     CommandQueue.Callbacks,
@@ -143,6 +149,11 @@ class ExpressivePieController @Inject constructor(
     private var pivotY: Float = 0f
     private var activeOnRightEdge: Boolean = false
     private var cancelPendingHoldToken: Runnable? = null
+    private val glassTiltToken = Any()
+    private var glassTiltListenerRegistered = false
+    private val glassTiltListener = java.util.function.Consumer<Offset> { dir ->
+        pieView?.updateGlassLightDirection(dir)
+    }
 
     @VisibleForTesting
     internal val cachedDisplayBoundsForTest: Rect
@@ -596,11 +607,20 @@ class ExpressivePieController @Inject constructor(
                 pureBlackActive = pureBlackActive,
                 disableWindowBlurs = disableWindowBlurs,
                 userContext = userTracker.userContext,
+                glassSpec = glassRepository.spec.value,
+                glassLightDir = glassLightTiltTracker.lightDirection.value,
             )
-
             wm.addView(targetView, buildWindowLayoutParams())
             isViewAddedToWm = true
             isPieOpen = true
+            val glassActive = glassRepository.spec.value.isSurfaceActive(GlassSurface.PIE)
+            if (glassActive && glassRepository.spec.value.tiltEnabled) {
+                glassLightTiltTracker.onSurfaceShown(glassTiltToken)
+                if (!glassTiltListenerRegistered) {
+                    glassLightTiltTracker.addTiltListener(glassTiltListener)
+                    glassTiltListenerRegistered = true
+                }
+            }
             inputMonitor?.pilferPointers()
         } catch (t: Throwable) {
             Log.w(TAG, "Failed to attach ExpressivePieView", t)
@@ -659,6 +679,11 @@ class ExpressivePieController @Inject constructor(
     }
 
     private fun detachPieView() {
+        if (glassTiltListenerRegistered) {
+            glassLightTiltTracker.removeTiltListener(glassTiltListener)
+            glassTiltListenerRegistered = false
+        }
+        glassLightTiltTracker.onSurfaceHidden(glassTiltToken)
         isPieOpen = false
         selectionArmed = false
         val view = pieView ?: return

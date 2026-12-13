@@ -37,7 +37,15 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.VisibleForTesting;
 
+import android.content.res.Configuration;
 import com.android.internal.graphics.drawable.BackgroundBlurDrawable;
+import com.android.systemui.eos.glass.data.ExpressiveGlassRepository;
+import com.android.systemui.eos.glass.domain.GlassLightTiltTracker;
+import com.android.systemui.eos.glass.model.ExpressiveGlassSpec;
+import com.android.systemui.eos.glass.model.GlassSurface;
+import com.android.systemui.eos.glass.ui.ExpressiveGlassShader;
+import com.android.systemui.eos.glass.ui.GlassShaderRenderer;
+import java.util.function.Consumer;
 import com.android.internal.util.ContrastColorUtil;
 import com.android.systemui.Dumpable;
 import com.android.systemui.common.shared.colors.SurfaceEffectColors;
@@ -114,6 +122,24 @@ public class NotificationBackgroundView extends View implements Dumpable,
             });
 
     private boolean mIsBlurSupported = false;
+    @Nullable private GlassShaderRenderer mGlassRenderer;
+    @Nullable private ExpressiveGlassSpec mGlassSpec;
+    private float mGlassLightX = ExpressiveGlassShader.DEFAULT_LIGHT_DIR_X;
+    private float mGlassLightY = ExpressiveGlassShader.DEFAULT_LIGHT_DIR_Y;
+    private final Object mGlassTiltToken = new Object();
+    private boolean mGlassListenersRegistered = false;
+    private final Consumer<ExpressiveGlassSpec> mGlassSpecListener = spec -> {
+        mGlassSpec = spec;
+        syncGlassState();
+        invalidate();
+    };
+    private final GlassLightTiltTracker.TiltFloatListener mGlassTiltListener = (lx, ly) -> {
+        mGlassLightX = lx;
+        mGlassLightY = ly;
+        if (isNotifGlassActive()) {
+            invalidate();
+        }
+    };
 
     public NotificationBackgroundView(Context context, AttributeSet attrs) {
         super(context, attrs);
@@ -152,10 +178,12 @@ public class NotificationBackgroundView extends View implements Dumpable,
 
         createBlurDrawableIfNull();
         updateBlurDrawableVisibility();
+        registerGlassListeners();
     }
 
     @Override
     protected void onDetachedFromWindow() {
+        unregisterGlassListeners();
         if (mBlurDrawable != null) {
             // Setting the blur drawable to invisible so that BackgroundBlurDrawable.Aggregator
             // stops holding a reference to this drawable in order to be garbage collected.
@@ -164,6 +192,100 @@ public class NotificationBackgroundView extends View implements Dumpable,
         mBlurDrawable = null;
 
         super.onDetachedFromWindow();
+    }
+
+    private boolean isNotifGlassActive() {
+        return mGlassSpec != null
+                && mGlassSpec.isSurfaceActive(GlassSurface.SHADE_NOTIFICATIONS);
+    }
+
+    private void registerGlassListeners() {
+        if (mGlassListenersRegistered) {
+            return;
+        }
+        mGlassListenersRegistered = true;
+        ExpressiveGlassRepository repo = ExpressiveGlassRepository.getOrNull();
+        if (repo != null) {
+            repo.addSpecListener(mGlassSpecListener);
+        }
+        GlassLightTiltTracker tracker = GlassLightTiltTracker.getOrNull();
+        if (tracker != null) {
+            tracker.addTiltFloatListener(mGlassTiltListener);
+        }
+        syncGlassState();
+    }
+
+    private void unregisterGlassListeners() {
+        if (!mGlassListenersRegistered) {
+            return;
+        }
+        mGlassListenersRegistered = false;
+        ExpressiveGlassRepository repo = ExpressiveGlassRepository.getOrNull();
+        if (repo != null) {
+            repo.removeSpecListener(mGlassSpecListener);
+        }
+        GlassLightTiltTracker tracker = GlassLightTiltTracker.getOrNull();
+        if (tracker != null) {
+            tracker.removeTiltFloatListener(mGlassTiltListener);
+            tracker.onSurfaceHidden(mGlassTiltToken);
+        }
+    }
+
+    private void syncGlassState() {
+        boolean active = isNotifGlassActive();
+        GlassLightTiltTracker tracker = GlassLightTiltTracker.getOrNull();
+        if (tracker != null) {
+            if (active && mGlassSpec != null && mGlassSpec.getTiltEnabled()) {
+                tracker.onSurfaceShown(mGlassTiltToken);
+            } else {
+                tracker.onSurfaceHidden(mGlassTiltToken);
+            }
+        }
+        if (mBlurDrawable != null) {
+            int targetRadius = (active && mGlassSpec != null)
+                    ? mGlassSpec.scaledBlurRadiusPx(mBlurRadius)
+                    : mBlurRadius;
+            if (targetRadius > 0) {
+                mBlurDrawable.setBlurRadius(targetRadius);
+            }
+        }
+    }
+
+    private void drawGlassOverlayIfActive(Canvas canvas, @Nullable Rect bounds) {
+        if (!isNotifGlassActive() || mExpandAnimationRunning || bounds == null) {
+            return;
+        }
+        int w = bounds.width();
+        int h = bounds.height();
+        if (w <= 1 || h <= 1) {
+            return;
+        }
+        if (mGlassRenderer == null) {
+            mGlassRenderer = new GlassShaderRenderer();
+        }
+        float density = getResources().getDisplayMetrics().density;
+        boolean lightTheme = (getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES;
+        int save = canvas.save();
+        canvas.translate(bounds.left, bounds.top);
+        mGlassRenderer.draw(
+                canvas,
+                w,
+                h,
+                mCornerRadii[0],
+                mCornerRadii[2],
+                mCornerRadii[4],
+                mCornerRadii[6],
+                mGlassSpec,
+                density,
+                mGlassLightX,
+                mGlassLightY,
+                w * 0.5f,
+                h * 0.5f,
+                0f,
+                lightTheme,
+                null);
+        canvas.restoreToCount(save);
     }
 
     @Override
@@ -202,6 +324,7 @@ public class NotificationBackgroundView extends View implements Dumpable,
 
                     mBackground.setBounds(bounds);
                     mBackground.draw(canvas);
+                    drawGlassOverlayIfActive(canvas, bounds);
                 }
                 canvas.restore();
                 return;
@@ -224,6 +347,7 @@ public class NotificationBackgroundView extends View implements Dumpable,
             if (mBackground != null) {
                 mBackground.setBounds(backgroundBounds);
                 mBackground.draw(canvas);
+                drawGlassOverlayIfActive(canvas, backgroundBounds);
             }
 
             canvas.restore();
@@ -359,7 +483,10 @@ public class NotificationBackgroundView extends View implements Dumpable,
     private void createBlurDrawableIfNull() {
         if (mShouldBlurBehind && mBlurDrawable == null) {
             mBlurDrawable = getViewRootImpl().createBackgroundBlurDrawable();
-            mBlurDrawable.setBlurRadius(mBlurRadius);
+            int initialBlur = isNotifGlassActive()
+                    ? mGlassSpec.scaledBlurRadiusPx(mBlurRadius)
+                    : mBlurRadius;
+            mBlurDrawable.setBlurRadius(initialBlur > 0 ? initialBlur : mBlurRadius);
             mBlurDrawable.setXfermode(null);
             updateBackgroundRadii();
             mBlurDrawable.setVisible(false, false);

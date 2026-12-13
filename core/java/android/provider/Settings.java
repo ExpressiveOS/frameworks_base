@@ -7930,6 +7930,76 @@ public final class Settings {
         public static final String EOS_PIE_ACTIONS = "eos_pie_actions";
 
         /**
+         * Expressive Liquid Glass material mode (0 = Solid, 1 = Frosted, 2 = Liquid).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_GLASS_MATERIAL = "eos_glass_material";
+
+        /**
+         * Expressive Liquid Glass blur intensity percentage (0..100, default 50).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_GLASS_BLUR_STRENGTH = "eos_glass_blur_strength";
+
+        /**
+         * Expressive Liquid Glass edge refraction bevel percentage (0..100, default 50).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_GLASS_REFRACTION = "eos_glass_refraction";
+
+        /**
+         * Expressive Liquid Glass directional specular rim light strength (0..100, default 65).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_GLASS_RIM_LIGHT = "eos_glass_rim_light";
+
+        /**
+         * Expressive Liquid Glass specular bevel rim width in dp (4..32, default 14).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_GLASS_RIM_WIDTH = "eos_glass_rim_width";
+
+        /**
+         * Expressive Liquid Glass chromatic rim dispersion strength (0..100, default 40).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_GLASS_DISPERSION = "eos_glass_dispersion";
+
+        /**
+         * Expressive Liquid Glass adaptive surface tint opacity (0..100, default 22).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_GLASS_TINT = "eos_glass_tint";
+
+        /**
+         * Whether gravity-reactive specular tilt lighting is enabled (1 = on, 0 = off).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_GLASS_TILT_ENABLED = "eos_glass_tilt_enabled";
+
+        /**
+         * Whether pointer-reactive touch light pool glow is enabled (1 = on, 0 = off).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_GLASS_TOUCH_GLOW = "eos_glass_touch_glow";
+
+        /**
+         * Comma-separated SystemUI surfaces enabled for Expressive Liquid Glass.
+         */
+        @Hide
+        @Readable
+        public static final String EOS_GLASS_SURFACES = "eos_glass_surfaces";
+
+        /**
          * Keys we no longer back up under the current schema, but want to continue to
          * process when restoring historical backup datasets.
          *

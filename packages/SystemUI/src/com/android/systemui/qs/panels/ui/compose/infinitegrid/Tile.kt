@@ -39,6 +39,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Arrangement.spacedBy
 import androidx.compose.foundation.layout.Box
@@ -103,6 +104,11 @@ import com.android.systemui.animation.TransitionAnimator.Companion.dynamicTarget
 import com.android.systemui.common.shared.model.Icon
 import com.android.systemui.common.ui.compose.gestures.handleMouseClick
 import com.android.systemui.compose.modifiers.sysuiResTag
+import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
+import com.android.systemui.eos.glass.model.ExpressiveGlassSpec
+import com.android.systemui.eos.glass.model.GlassSurface
+import com.android.systemui.eos.glass.ui.LocalExpressiveGlassRepository
+import com.android.systemui.eos.glass.ui.expressiveGlass
 import com.android.systemui.gradient.diagonal
 import com.android.systemui.gradient.rememberGradientColors
 import com.android.systemui.gradient.rememberGradientEnabled
@@ -280,8 +286,28 @@ fun ContentScope.Tile(
             contentRevealModifier = Modifier
         }
 
+        val glassRepo =
+            LocalExpressiveGlassRepository.current ?: ExpressiveGlassRepository.getOrNull()
+        val glassSpec = if (glassRepo != null) {
+            glassRepo.spec.collectAsState().value
+        } else {
+            ExpressiveGlassSpec()
+        }
+        val glassTilesActive = glassSpec.isSurfaceActive(GlassSurface.QS_TILES)
+        val isLightTheme = !isSystemInDarkTheme()
+        val glassAdjustedColor = if (glassTilesActive) {
+            val factor = (0.72f + 0.28f * glassSpec.effectiveTintFraction).coerceIn(0.65f, 0.96f)
+            animatedColor.copy(alpha = (animatedColor.alpha * factor).coerceIn(0.48f, 0.96f))
+        } else {
+            animatedColor
+        }
         val outerShape = if (wantCircle && !classicStyle) RoundedCornerShape(0.dp) else tileShape
-        val outerColor: () -> Color = if (wantCircle || classicStyle) { { Color.Transparent } } else { { animatedColor } }
+        val outerColor: () -> Color =
+            if (wantCircle || classicStyle) {
+                { Color.Transparent }
+            } else {
+                { glassAdjustedColor }
+            }
         val focusBorderColor = MaterialTheme.colorScheme.secondary
 
         val expandable =
@@ -318,6 +344,17 @@ fun ContentScope.Tile(
                         .fillMaxWidth()
                         .thenIf(classicStyle && !labelHide) { Modifier.heightIn(min = tileHeight) }
                         .thenIf(!classicStyle || labelHide) { Modifier.height(tileHeight) }
+                        .then(
+                            if (glassTilesActive && !wantCircle && !classicStyle) {
+                                Modifier.expressiveGlass(
+                                    surface = GlassSurface.QS_TILES,
+                                    shape = tileShape,
+                                    isLightTheme = isLightTheme,
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
                         .tileToggleAnimation(animationStyle, uiState.visualState)
                         .bounceable(
                             currentBounceableInfo.bounceable,
@@ -399,6 +436,17 @@ fun ContentScope.Tile(
                                         .align(Alignment.TopCenter)
                                         .clip(RoundedCornerShape(16.dp))
                                 }
+                                .then(
+                                    if (classicStyle && glassTilesActive) {
+                                        Modifier.expressiveGlass(
+                                            surface = GlassSurface.QS_TILES,
+                                            shape = RoundedCornerShape(16.dp),
+                                            isLightTheme = isLightTheme,
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                                 .thenIf(!classicStyle) {
                                     Modifier
                                         .size(tileHeight)
@@ -407,9 +455,20 @@ fun ContentScope.Tile(
                                         .then(
                                             colors.backgroundGradient?.let {
                                                 Modifier.background(it)
-                                            } ?: Modifier.background(animatedColor)
+                                            } ?: Modifier.background(glassAdjustedColor)
                                         )
                                 }
+                                .then(
+                                    if (!classicStyle && glassTilesActive) {
+                                        Modifier.expressiveGlass(
+                                            surface = GlassSurface.QS_TILES,
+                                            shape = CircleShape,
+                                            isLightTheme = isLightTheme,
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                                 .tileCombinedClickable(
                                     onClick = { click?.invoke() ?: Unit },
                                     onLongClick = { longClick?.invoke() },

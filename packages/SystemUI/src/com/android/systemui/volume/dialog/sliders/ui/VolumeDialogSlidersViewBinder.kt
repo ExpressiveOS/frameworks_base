@@ -28,6 +28,8 @@ import com.android.app.tracing.coroutines.launchInTraced
 import com.android.app.tracing.coroutines.launchTraced
 import com.android.internal.graphics.drawable.BackgroundBlurDrawable
 import com.android.systemui.common.shared.colors.BlurPanelColors.panelWithSE0
+import com.android.systemui.eos.glass.model.GlassSurface
+import com.android.systemui.eos.glass.ui.ViewGlassBinder
 import com.android.systemui.res.R
 import com.android.systemui.util.children
 import com.android.systemui.volume.dialog.dagger.scope.VolumeDialogScope
@@ -123,6 +125,27 @@ constructor(
                 setVisible(false, false)
             }
         background = LayerDrawable(arrayOf<Drawable>(blurDrawable, surfaceEffect))
+        val cornerRadiusPx = context.resources.getDimension(
+            R.dimen.volume_dialog_floating_slider_background_corner_radius
+        )
+        val baseBlurRadiusPx = context.resources.getDimensionPixelSize(
+            R.dimen.volume_dialog_background_surface_blur_radius
+        )
+        ViewGlassBinder.attach(
+            targetView = this,
+            surface = GlassSurface.VOLUME_PANEL,
+            cornerRadiusPx = cornerRadiusPx,
+        ) { spec ->
+            val layers = background as? LayerDrawable ?: return@attach
+            val bd = layers.getDrawable(0) as? BackgroundBlurDrawable ?: return@attach
+            bd.setBlurRadius(
+                if (spec.isSurfaceActive(GlassSurface.VOLUME_PANEL)) {
+                    spec.scaledBlurRadiusPx(baseBlurRadiusPx)
+                } else {
+                    baseBlurRadiusPx
+                }
+            )
+        }
         setIsBlurSupported(windowRootViewBlurInteractor.isBlurCurrentlySupported.value)
     }
 

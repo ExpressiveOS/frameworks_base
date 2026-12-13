@@ -22,6 +22,7 @@ import static com.android.systemui.shared.system.BlurUtils.isVolumeAndPowerBlurE
 import android.content.Context;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.text.TextUtils;
 import android.util.AttributeSet;
 import android.view.View;
@@ -92,7 +93,14 @@ public abstract class GlobalActionsLayout extends MultiListLayout {
         Drawable drawable = getListView().getBackground();
         if (drawable instanceof GradientDrawable gradientDrawable) {
             gradientDrawable.setColor(color);
-        } else {
+        } else if (drawable instanceof LayerDrawable layers) {
+            for (int i = 0; i < layers.getNumberOfLayers(); i++) {
+                Drawable layer = layers.getDrawable(i);
+                if (layer instanceof GradientDrawable gradientDrawable) {
+                    gradientDrawable.setColor(color);
+                }
+            }
+        } else if (drawable != null) {
             drawable.setTint(color);
         }
     }
