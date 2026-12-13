@@ -104,12 +104,12 @@ class ExpressiveGlassRepositoryTest : SysuiTestCase() {
         val initial = repository.spec.value
         assertThat(initial.material).isEqualTo(GlassMaterial.SOLID)
         assertThat(initial.isEffectiveActive).isFalse()
-        assertThat(initial.blurStrength).isEqualTo(50)
-        assertThat(initial.refraction).isEqualTo(50)
-        assertThat(initial.rimLight).isEqualTo(65)
-        assertThat(initial.rimWidthDp).isEqualTo(14)
-        assertThat(initial.dispersion).isEqualTo(40)
-        assertThat(initial.tint).isEqualTo(22)
+        assertThat(initial.blurStrength).isEqualTo(65)
+        assertThat(initial.refraction).isEqualTo(45)
+        assertThat(initial.rimLight).isEqualTo(55)
+        assertThat(initial.rimWidthDp).isEqualTo(2)
+        assertThat(initial.dispersion).isEqualTo(25)
+        assertThat(initial.tint).isEqualTo(20)
         assertThat(initial.tiltEnabled).isTrue()
         assertThat(initial.touchGlowEnabled).isTrue()
         assertThat(initial.enabledSurfaces).containsExactlyElementsIn(GlassSurface.entries)
@@ -132,7 +132,7 @@ class ExpressiveGlassRepositoryTest : SysuiTestCase() {
         )
         systemSettings.putIntForUser(
             Settings.System.EOS_GLASS_RIM_WIDTH,
-            20,
+            5,
             UserHandle.USER_SYSTEM,
         )
         systemSettings.putIntForUser(
@@ -164,7 +164,7 @@ class ExpressiveGlassRepositoryTest : SysuiTestCase() {
         assertThat(updated.blurStrength).isEqualTo(80)
         assertThat(updated.refraction).isEqualTo(75)
         assertThat(updated.rimLight).isEqualTo(90)
-        assertThat(updated.rimWidthDp).isEqualTo(20)
+        assertThat(updated.rimWidthDp).isEqualTo(5)
         assertThat(updated.dispersion).isEqualTo(60)
         assertThat(updated.tint).isEqualTo(35)
         assertThat(updated.tiltEnabled).isFalse()
@@ -172,6 +172,15 @@ class ExpressiveGlassRepositoryTest : SysuiTestCase() {
         assertThat(updated.isSurfaceActive(GlassSurface.QS_TILES)).isTrue()
         assertThat(updated.isSurfaceActive(GlassSurface.PIE)).isTrue()
         assertThat(updated.isSurfaceActive(GlassSurface.DIALOGS)).isFalse()
+
+        // Legacy 14dp stored on upgraded devices clamps cleanly to 6dp max.
+        systemSettings.putIntForUser(
+            Settings.System.EOS_GLASS_RIM_WIDTH,
+            14,
+            UserHandle.USER_SYSTEM,
+        )
+        fakeExecutor.runAllReady()
+        assertThat(repository.spec.value.rimWidthDp).isEqualTo(6)
     }
 
     @Test

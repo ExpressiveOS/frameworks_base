@@ -57,6 +57,7 @@ object ExpressiveGlassShader {
         uniform float2 uResolution;
         uniform float4 uRadii;
         uniform float uRimWidth;
+        uniform float uDensity;
         uniform float2 uLightDir;
         uniform float uRimLight;
         uniform float uRefraction;
@@ -93,13 +94,20 @@ object ExpressiveGlassShader {
             }
 
             float depth = max(0.0, -dist);
-            float rimW = max(1.0, min(uRimWidth, 0.45 * min(uResolution.x, uResolution.y)));
+            float rimW = max(1.0, min(uRimWidth, 0.35 * min(uResolution.x, uResolution.y)));
             if (depth > rimW && uTouchAlpha <= 0.001) {
-                if (uTintAlpha <= 0.0001 || uSuppressInteriorTint > 0.5) {
+                if (uSuppressInteriorTint > 0.5) {
                     return half4(0.0);
                 }
-                float fastA = clamp(uTintAlpha, 0.0, 1.0) * insideMask;
-                return half4(half3(uTintColor.rgb * fastA), half(fastA));
+                float maxDim = max(uResolution.x, uResolution.y);
+                float planeSheen = 0.024 * clamp(dot(p / maxDim, uLightDir), -1.0, 1.0);
+                float sheetA = clamp(uTintAlpha + max(0.0, planeSheen), 0.0, 1.0) * insideMask;
+                if (sheetA <= 0.0001) {
+                    return half4(0.0);
+                }
+                float sheenLift = clamp(max(0.0, planeSheen) * 8.0, 0.0, 0.25);
+                float3 sheetRgb = mix(uTintColor.rgb, float3(1.0), sheenLift);
+                return half4(half3(sheetRgb * sheetA), half(sheetA));
             }
 
             float2 signP = float2(p.x >= 0.0 ? 1.0 : -1.0, p.y >= 0.0 ? 1.0 : -1.0);
@@ -113,48 +121,39 @@ object ExpressiveGlassShader {
                 normal = float2(0.0, signP.y);
             }
 
-            float rimPhase = clamp(depth / rimW, 0.0, 1.0);
-            float edgeProx = 1.0 - rimPhase;
-            float bevel = pow(edgeProx, 2.0);
-            float hairline = exp(-depth * 0.85);
-
+            float safeDensity = max(1.0, uDensity);
+            float hairline = exp(-depth / max(1.0, 1.15 * safeDensity));
             float nDotL = dot(normal, uLightDir);
-            float primaryLight = pow(max(0.0, nDotL), 1.35);
-            float bounceLight = pow(max(0.0, -nDotL), 2.2) * 0.28;
-            float glint = pow(max(0.0, nDotL), 7.0) * (0.45 + 0.55 * uRefraction);
-            float causticBand =
-                sin(rimPhase * 3.14159265) * (0.28 + 0.72 * abs(nDotL)) * uRefraction * 0.34;
-            float innerRefractShade =
-                smoothstep(0.32, 0.96, rimPhase) * (1.0 - max(0.0, nDotL)) * uRefraction * 0.14;
-            float bevelBoost = 1.0 + 0.50 * uRefraction;
+            float primaryFresnel = pow(max(0.0, nDotL), 1.55);
+            float grazingBounce = pow(max(0.0, -nDotL), 2.35) * 0.18;
+            float specularGlint = pow(max(0.0, nDotL), 6.0) * (0.30 + 0.45 * uRefraction);
 
-            float rimEnergy =
-                ((0.14 + 0.86 * (primaryLight + bounceLight)) * bevel * bevelBoost
-                    + glint * hairline
-                    + causticBand) * uRimLight;
+            float microEdge = exp(-depth / max(1.0, rimW * 0.55));
+            float rimEnergy = (
+                (0.22 + 0.78 * (primaryFresnel + grazingBounce)) * hairline
+                    + specularGlint * hairline
+                    + microEdge * uRefraction * 0.22 * (0.35 + 0.65 * primaryFresnel)
+            ) * uRimLight;
 
-            float dispShift = 2.4 * uDispersion;
-            float tR = pow(clamp(1.0 - max(0.0, depth - dispShift * 0.5) / rimW, 0.0, 1.0), 2.1);
-            float tB = pow(clamp(1.0 - (depth + dispShift * 0.5) / rimW, 0.0, 1.0), 1.9);
-            float dispMix = uDispersion * (0.35 + 0.65 * (primaryLight + bounceLight));
+            float dispShift = 0.85 * safeDensity * uDispersion;
+            float edgeR = exp(-max(0.0, depth - dispShift * 0.5) / max(1.0, rimW * 0.55));
+            float edgeB = exp(-(depth + dispShift * 0.5) / max(1.0, rimW * 0.55));
+            float dispMix = microEdge * uDispersion * (0.30 + 0.70 * (primaryFresnel + grazingBounce));
             float3 dispTint = float3(
-                mix(1.0, 1.0 + 0.34 * (tR - bevel + 0.12), dispMix),
-                mix(1.0, 1.0 + 0.06 * (bevel - tB), dispMix),
-                mix(1.0, 1.0 + 0.38 * (tB - tR + 0.14), dispMix)
+                mix(1.0, 1.0 + 0.24 * (edgeR - microEdge + 0.06), dispMix),
+                mix(1.0, 1.0 + 0.04 * (microEdge - edgeB), dispMix),
+                mix(1.0, 1.0 + 0.28 * (edgeB - edgeR + 0.08), dispMix)
             );
 
             float3 baseHighlight = mix(
                 float3(0.96, 0.98, 1.0), float3(1.0, 1.0, 1.0), uIsLightTheme);
-            float lightThemeAtten = mix(1.0, 0.82, uIsLightTheme);
+            float lightThemeAtten = mix(1.0, 0.84, uIsLightTheme);
             float suppressTint = step(0.5, uSuppressInteriorTint);
-            float shadowEdge = (1.0 - suppressTint) * (
-                (uIsLightTheme * (1.0 - primaryLight) * hairline * 0.16 * uRimLight)
-                + innerRefractShade);
 
             float touchRadius = max(36.0, 0.42 * min(uResolution.x, uResolution.y));
             float dTouch = length(fragCoord - uTouchPos);
             float gaussian = exp(-(dTouch * dTouch) / (2.0 * touchRadius * touchRadius * 0.25));
-            float touchEnergy = gaussian * (0.16 + 0.52 * bevel) * uTouchAlpha;
+            float touchEnergy = gaussian * (0.14 + 0.34 * microEdge) * uTouchAlpha;
 
             float3 glowRgb = clamp(
                 baseHighlight * dispTint * (rimEnergy * lightThemeAtten + touchEnergy),
@@ -163,10 +162,12 @@ object ExpressiveGlassShader {
             ) * insideMask;
             float glowA = clamp(max(glowRgb.r, max(glowRgb.g, glowRgb.b)), 0.0, 1.0);
 
+            float maxDim = max(uResolution.x, uResolution.y);
+            float planeSheen = 0.024 * clamp(dot(p / maxDim, uLightDir), -1.0, 1.0);
+            float sheenLift = clamp(max(0.0, planeSheen) * 8.0, 0.0, 0.25);
+            float3 tintRgb = mix(uTintColor.rgb, float3(1.0), sheenLift);
             float tintA = (1.0 - suppressTint)
-                * clamp(uTintAlpha + shadowEdge * 0.5, 0.0, 1.0) * insideMask;
-            float3 tintRgb = mix(
-                uTintColor.rgb, float3(0.10, 0.12, 0.16), clamp(shadowEdge, 0.0, 1.0));
+                * clamp(uTintAlpha + max(0.0, planeSheen), 0.0, 1.0) * insideMask;
 
             float3 outRgb = glowRgb + tintRgb * tintA * (1.0 - glowA);
             float outA = clamp(glowA + tintA * (1.0 - glowA), 0.0, 1.0);
@@ -446,6 +447,7 @@ class GlassShaderRenderer {
             clamped.height * 0.5f
         }
 
+        val safeDensity = if (density.isFinite()) density.coerceAtLeast(1f) else 1f
         val suppressInterior =
             if (tintOverlayAlphaOverride >= 0f && tintOverlayAlphaOverride <= 0.0001f) 1f else 0f
         val uniformsBound = runCatching {
@@ -458,6 +460,7 @@ class GlassShaderRenderer {
                 clamped.radiusBottomLeft,
             )
             rtShader.setFloatUniform("uRimWidth", clamped.rimWidthPx)
+            rtShader.setFloatUniform("uDensity", safeDensity)
             rtShader.setFloatUniform("uLightDir", clamped.lightDirX, clamped.lightDirY)
             rtShader.setFloatUniform("uRimLight", spec.effectiveRimLight)
             rtShader.setFloatUniform("uRefraction", spec.effectiveRefraction)

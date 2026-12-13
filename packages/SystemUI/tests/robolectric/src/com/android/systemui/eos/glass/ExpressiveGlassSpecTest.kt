@@ -55,7 +55,8 @@ class ExpressiveGlassSpecTest : SysuiTestCase() {
 
         val active = ExpressiveGlassSpec(material = GlassMaterial.LIQUID)
         assertThat(active.isEffectiveActive).isTrue()
-        assertThat(active.scaledBlurRadiusPx(24)).isEqualTo(24)
+        assertThat(active.scaledBlurRadiusPx(24)).isEqualTo(33)
+        assertThat(active.copy(blurStrength = 50).scaledBlurRadiusPx(24)).isEqualTo(24)
         for (surface in GlassSurface.entries) {
             assertThat(active.isSurfaceActive(surface)).isTrue()
         }
@@ -388,11 +389,12 @@ class ExpressiveGlassSpecTest : SysuiTestCase() {
     }
 
     @Test
-    fun hardwareRuntimeShader_bindsAllThirteenUniforms_andDrawsWhenHardwareAccelerated() {
+    fun hardwareRuntimeShader_bindsAllUniforms_andDrawsWhenHardwareAccelerated() {
         val shader = RuntimeShader(ExpressiveGlassShader.AGSL_SOURCE)
         shader.setFloatUniform("uResolution", 160f, 80f)
         shader.setFloatUniform("uRadii", 24f, 24f, 24f, 24f)
-        shader.setFloatUniform("uRimWidth", 14f)
+        shader.setFloatUniform("uRimWidth", 4f)
+        shader.setFloatUniform("uDensity", 2f)
         shader.setFloatUniform("uLightDir", -0.44f, -0.89f)
         shader.setFloatUniform("uRimLight", 1.0f)
         shader.setFloatUniform("uRefraction", 0.7f)
@@ -595,5 +597,60 @@ class ExpressiveGlassSpecTest : SysuiTestCase() {
             spec = ExpressiveGlassSpec(material = GlassMaterial.LIQUID),
         )
         assertThat(worstContrast(unavail.toArgb(), 0xFF1D1B20.toInt())).isAtLeast(4.5)
+    }
+
+    @Test
+    fun defaultSpecUsesIos27HairlineDefaults() {
+        assertThat(ExpressiveGlassSpec.MIN_RIM_WIDTH_DP).isEqualTo(1)
+        assertThat(ExpressiveGlassSpec.DEFAULT_RIM_WIDTH_DP).isEqualTo(2)
+        assertThat(ExpressiveGlassSpec.MAX_RIM_WIDTH_DP).isEqualTo(6)
+        assertThat(ExpressiveGlassSpec.DEFAULT_BLUR_STRENGTH).isEqualTo(65)
+        assertThat(ExpressiveGlassSpec.DEFAULT_RIM_LIGHT).isEqualTo(55)
+        assertThat(ExpressiveGlassSpec.DEFAULT_REFRACTION).isEqualTo(45)
+        assertThat(ExpressiveGlassSpec.DEFAULT_DISPERSION).isEqualTo(25)
+        assertThat(ExpressiveGlassSpec.DEFAULT_TINT).isEqualTo(20)
+
+        val defaultSpec = ExpressiveGlassSpec()
+        assertThat(defaultSpec.material).isEqualTo(GlassMaterial.SOLID)
+        assertThat(defaultSpec.isEffectiveActive).isFalse()
+        assertThat(defaultSpec.blurStrength).isEqualTo(65)
+        assertThat(defaultSpec.rimLight).isEqualTo(55)
+        assertThat(defaultSpec.refraction).isEqualTo(45)
+        assertThat(defaultSpec.dispersion).isEqualTo(25)
+        assertThat(defaultSpec.tint).isEqualTo(20)
+        assertThat(defaultSpec.rimWidthDp).isEqualTo(2)
+        assertThat(defaultSpec.effectiveRimWidthDp).isEqualTo(2f)
+    }
+
+    @Test
+    fun legacyRimWidthAbove6ClampsToIos27MaxAndBelow1ClampsTo1() {
+        val legacy14 = ExpressiveGlassSpec(material = GlassMaterial.LIQUID, rimWidthDp = 14)
+        assertThat(legacy14.effectiveRimWidthDp).isEqualTo(6f)
+        assertThat(legacy14.normalized().rimWidthDp).isEqualTo(6)
+
+        val legacy32 = ExpressiveGlassSpec(material = GlassMaterial.LIQUID, rimWidthDp = 32)
+        assertThat(legacy32.effectiveRimWidthDp).isEqualTo(6f)
+        assertThat(legacy32.normalized().rimWidthDp).isEqualTo(6)
+
+        val zeroRim = ExpressiveGlassSpec(material = GlassMaterial.LIQUID, rimWidthDp = 0)
+        assertThat(zeroRim.effectiveRimWidthDp).isEqualTo(1f)
+        assertThat(zeroRim.normalized().rimWidthDp).isEqualTo(1)
+
+        val negativeRim = ExpressiveGlassSpec(material = GlassMaterial.LIQUID, rimWidthDp = -5)
+        assertThat(negativeRim.effectiveRimWidthDp).isEqualTo(1f)
+        assertThat(negativeRim.normalized().rimWidthDp).isEqualTo(1)
+    }
+
+    @Test
+    fun agslShaderOmitsBubblySinCausticAndInnerShadowTrough() {
+        val agsl = ExpressiveGlassShader.AGSL_SOURCE
+        assertThat(agsl).doesNotContain("causticBand")
+        assertThat(agsl).doesNotContain("innerRefractShade")
+        assertThat(agsl).doesNotContain("sin(")
+        assertThat(agsl).doesNotContain("shadowEdge")
+        assertThat(agsl).contains("uniform float uDensity;")
+        assertThat(agsl).contains("planeSheen")
+        assertThat(agsl).contains("primaryFresnel")
+        assertThat(agsl).contains("microEdge")
     }
 }

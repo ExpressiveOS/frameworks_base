@@ -312,7 +312,7 @@ public class SystemSettingsValidators {
         VALIDATORS.put(System.EOS_GLASS_BLUR_STRENGTH, new InclusiveIntegerRangeValidator(0, 100));
         VALIDATORS.put(System.EOS_GLASS_REFRACTION, new InclusiveIntegerRangeValidator(0, 100));
         VALIDATORS.put(System.EOS_GLASS_RIM_LIGHT, new InclusiveIntegerRangeValidator(0, 100));
-        VALIDATORS.put(System.EOS_GLASS_RIM_WIDTH, new InclusiveIntegerRangeValidator(4, 32));
+        VALIDATORS.put(System.EOS_GLASS_RIM_WIDTH, new InclusiveIntegerRangeValidator(1, 32));
         VALIDATORS.put(System.EOS_GLASS_DISPERSION, new InclusiveIntegerRangeValidator(0, 100));
         VALIDATORS.put(System.EOS_GLASS_TINT, new InclusiveIntegerRangeValidator(0, 100));
         VALIDATORS.put(System.EOS_GLASS_TILT_ENABLED, BOOLEAN_VALIDATOR);

@@ -7958,7 +7958,7 @@ public final class Settings {
         public static final String EOS_GLASS_RIM_LIGHT = "eos_glass_rim_light";
 
         /**
-         * Expressive Liquid Glass specular bevel rim width in dp (4..32, default 14).
+         * Expressive Liquid Glass specular bevel rim width in dp (1..6, default 2).
          */
         @Hide
         @Readable
@@ -15905,6 +15905,27 @@ public final class Settings {
         @Hide
         @Readable
         public static final String EOS_BLACK_THEME = "eos_black_theme";
+
+        /**
+         * Highest ExpressiveOS What's New catalog revision completed or dismissed by this user.
+         */
+        @Hide
+        @Readable
+        public static final String EOS_WHATS_NEW_SEEN_REV = "eos_whats_new_seen_rev";
+
+        /**
+         * ExpressiveOS build version string corresponding to {@link #EOS_WHATS_NEW_SEEN_REV}.
+         */
+        @Hide
+        @Readable
+        public static final String EOS_WHATS_NEW_SEEN_BUILD = "eos_whats_new_seen_build";
+
+        /**
+         * Per-user ExpressiveOS What's New onboarding mode ("", "update", or "clean_install").
+         */
+        @Hide
+        @Readable
+        public static final String EOS_WHATS_NEW_INSTALL_MODE = "eos_whats_new_install_mode";
         @Hide
         @Readable
         public static final String QS_SHOW_BRIGHTNESS_SLIDER = "qs_show_brightness_slider";

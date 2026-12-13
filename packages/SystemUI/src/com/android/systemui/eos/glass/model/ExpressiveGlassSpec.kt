@@ -109,14 +109,14 @@ data class ExpressiveGlassSpec(
     )
 
     companion object {
-        const val DEFAULT_BLUR_STRENGTH = 50
-        const val DEFAULT_REFRACTION = 50
-        const val DEFAULT_RIM_LIGHT = 65
-        const val DEFAULT_RIM_WIDTH_DP = 14
-        const val MIN_RIM_WIDTH_DP = 4
-        const val MAX_RIM_WIDTH_DP = 32
-        const val DEFAULT_DISPERSION = 40
-        const val DEFAULT_TINT = 22
+        const val DEFAULT_BLUR_STRENGTH = 65
+        const val DEFAULT_REFRACTION = 45
+        const val DEFAULT_RIM_LIGHT = 55
+        const val DEFAULT_RIM_WIDTH_DP = 2
+        const val MIN_RIM_WIDTH_DP = 1
+        const val MAX_RIM_WIDTH_DP = 6
+        const val DEFAULT_DISPERSION = 25
+        const val DEFAULT_TINT = 20
         const val MAX_BLUR_RADIUS_PX = 160
         const val DEFAULT_SURFACES_RAW =
             "qs_tiles,shade_notifications,volume_panel,power_menu,dialogs,pie"

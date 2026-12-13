@@ -600,5 +600,10 @@ public class SecureSettingsValidators {
         VALIDATORS.put(Secure.DOZE_PICK_UP_GESTURE_VIBRATE, BOOLEAN_VALIDATOR);
         VALIDATORS.put(Secure.VPN_ENFORCE_DNS, BOOLEAN_VALIDATOR);
         VALIDATORS.put(Secure.VPN_ENFORCE_DNS_STORE, new DiscreteValueValidator(new String[] {"-1", "0", "1", "2"}));
+        VALIDATORS.put(Secure.EOS_WHATS_NEW_SEEN_REV, NON_NEGATIVE_INTEGER_VALIDATOR);
+        VALIDATORS.put(Secure.EOS_WHATS_NEW_SEEN_BUILD, ANY_STRING_VALIDATOR);
+        VALIDATORS.put(
+                Secure.EOS_WHATS_NEW_INSTALL_MODE,
+                new DiscreteValueValidator(new String[] {"", "update", "clean_install"}));
     }
 }
