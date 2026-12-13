@@ -146,8 +146,7 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
     var selectedAction: PieActionId? = null
         private set
 
-    private val isPowerSaveActive: Boolean
-        get() = powerSaveFromController || powerManager?.isPowerSaveMode == true
+    private var isPowerSaveActive: Boolean = false
 
     @VisibleForTesting
     internal var hardwareBlurAvailableOverrideForTest: Boolean? = null
@@ -204,11 +203,6 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
 
     override fun hasOverlappingRendering(): Boolean = false
 
-    fun innerMinPx(scale: Float): Float = PieConfig.computeRadii(density, scale).innerMinPx
-    fun innerMaxPx(scale: Float): Float = PieConfig.computeRadii(density, scale).innerMaxPx
-    fun outerMinPx(scale: Float): Float = PieConfig.computeRadii(density, scale).outerMinPx
-    fun outerMaxPx(scale: Float): Float = PieConfig.computeRadii(density, scale).outerMaxPx
-
     fun show(
         config: PieConfig,
         pivotX: Float,
@@ -229,6 +223,7 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
         this.onRightEdge = onRightEdge
         this.batteryLevel = batteryPercent.coerceIn(0, 100)
         this.powerSaveFromController = powerSaveMode
+        this.isPowerSaveActive = powerSaveMode || (powerManager?.isPowerSaveMode == true)
         this.pureBlackActive = pureBlackActive
         this.disableWindowBlurs = disableWindowBlurs
         this.userContext = if (userContext.resources != null) userContext else context

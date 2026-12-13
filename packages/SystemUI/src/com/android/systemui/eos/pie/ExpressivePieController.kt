@@ -203,8 +203,10 @@ class ExpressivePieController @Inject constructor(
             cancelPendingHold()
             detachPieView()
             pieView = null
-            refreshCachedMetrics()
             reloadConfig(newUser)
+            if (currentConfig.enabled) {
+                refreshCachedMetrics()
+            }
         }
     }
 
@@ -292,7 +294,6 @@ class ExpressivePieController @Inject constructor(
             )
         }
 
-        refreshCachedMetrics()
         reloadConfig(userTracker.userId)
     }
 
@@ -352,6 +353,7 @@ class ExpressivePieController @Inject constructor(
         imeVisibleFromCommandQueue = (vis and InputMethodService.IME_VISIBLE) != 0
         if (imeVisibleFromCommandQueue) {
             cancelPendingHold()
+            detachPieView()
         } else {
             imeBottomInsetPx = 0
         }
@@ -531,9 +533,10 @@ class ExpressivePieController @Inject constructor(
         selectionArmed = false
 
         var targetView: ExpressivePieView? = null
-        val wm = activeWindowManager()
+        var wm = activeWindowManager()
         try {
             val pieCtx = ensureUiContext()
+            wm = activeWindowManager()
             val radii = PieConfig.computeRadii(cachedDensity, currentConfig.scaleFactor)
             val marginPx = EDGE_VERTICAL_MARGIN_DP * cachedDensity
             val clampedPivotY = PieConfig.clampPivotY(
@@ -665,11 +668,12 @@ class ExpressivePieController @Inject constructor(
         cancelPendingHold()
         detachPieView()
         pieView = null
+        if (!currentConfig.enabled) return
         if (pendingConfigRefresh) return
         pendingConfigRefresh = true
         mainExecutor.execute {
             pendingConfigRefresh = false
-            if (!isStarted) return@execute
+            if (!isStarted || !currentConfig.enabled) return@execute
             refreshCachedMetrics()
             reloadAppearanceFlags(userTracker.userId)
         }
@@ -706,6 +710,9 @@ class ExpressivePieController @Inject constructor(
         reloadAppearanceFlags(userId)
 
         if (enabled) {
+            if (uiContext == null || cachedDisplayBounds.isEmpty) {
+                refreshCachedMetrics()
+            }
             ensureInputMonitor()
         } else {
             cancelPendingHold()

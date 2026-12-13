@@ -25,6 +25,7 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.WindowMetrics
 import android.view.accessibility.AccessibilityManager
+import android.window.WindowContext
 import androidx.core.graphics.ColorUtils
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SmallTest
@@ -120,6 +121,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
     private lateinit var fakeUserTracker: FakeUserTracker
     private lateinit var fakeConfigController: FakeConfigurationController
     private lateinit var windowManager: WindowManager
+    private lateinit var uiWindowManager: WindowManager
     private lateinit var commandQueue: CommandQueue
     private lateinit var displayTracker: DisplayTracker
     private lateinit var keyguardStateController: KeyguardStateController
@@ -156,6 +158,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
         fakeUserTracker = FakeUserTracker()
         fakeConfigController = FakeConfigurationController()
         windowManager = mock()
+        uiWindowManager = mock()
         commandQueue = mock()
         displayTracker = mock()
         keyguardStateController = mock()
@@ -204,7 +207,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             Unit
         }
         whenever(inputMonitor.getInputReceiver(any(), any(), any())).thenReturn(inputReceiver)
-        whenever(windowManager.currentWindowMetrics).thenAnswer {
+        whenever(uiWindowManager.currentWindowMetrics).thenAnswer {
             val insets = WindowInsets.Builder()
                 .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, currentImeBottomInset))
                 .build()
@@ -236,7 +239,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             uiContextCreationCount++
             ctx
         }
-        controller.windowManagerFactory = { windowManager }
+        controller.windowManagerFactory = { uiWindowManager }
         controller.inputMonitorFactory = { _, _, _ ->
             createdMonitors.add(inputMonitor)
             inputMonitor
@@ -358,7 +361,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
         controller.dump(PrintWriter(sw), emptyArray())
         assertThat(sw.toString()).contains("cachedDisplayBounds=Rect(0, 0 - 2076, 2152)")
 
-        clearInvocations(windowManager)
+        clearInvocations(uiWindowManager)
 
         val oldEdgeDown = motionEvent(MotionEvent.ACTION_DOWN, 1060f, 2000f, 0L)
         val newEdgeDown = motionEvent(MotionEvent.ACTION_DOWN, 2060f, 1800f, 400L)
@@ -372,7 +375,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             fakeClock.advanceTime(250L)
             fakeExecutor.runAllReady()
             verify(inputMonitor).pilferPointers()
-            verify(windowManager, never()).currentWindowMetrics
+            verify(uiWindowManager, never()).currentWindowMetrics
         } finally {
             oldEdgeDown.recycle()
             newEdgeDown.recycle()
@@ -384,7 +387,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
         fakeSettings.putIntForUser(Settings.System.EOS_PIE_ENABLED, 1, 0)
         controller.start()
         assertThat(uiContextCreationCount).isEqualTo(1)
-        clearInvocations(windowManager)
+        clearInvocations(uiWindowManager)
 
         fakeConfigController.notifyConfigurationChanged()
         controller.onMaxBoundsChanged()
@@ -392,14 +395,68 @@ class ExpressivePieControllerTest : SysuiTestCase() {
         fakeExecutor.runAllReady()
 
         assertThat(uiContextCreationCount).isEqualTo(1)
-        verify(windowManager, times(1)).currentWindowMetrics
+        verify(uiWindowManager, times(1)).currentWindowMetrics
+    }
+
+
+    @Test
+    fun disabledAtStart_defersWindowContextUntilEnabled_andStopReleasesIt() {
+        val mockWinCtx: WindowContext = mock()
+        whenever(mockWinCtx.resources).thenReturn(mContext.resources)
+        whenever(mockWinCtx.getSystemService(WindowManager::class.java)).thenReturn(uiWindowManager)
+        controller.uiContextFactory = { _, _ ->
+            uiContextCreationCount++
+            mockWinCtx
+        }
+
+        // Disabled at start -> zero WindowContext created even across config changes.
+        controller.start()
+        fakeConfigController.notifyConfigurationChanged()
+        fakeExecutor.runAllReady()
+        assertThat(uiContextCreationCount).isEqualTo(0)
+
+        // Enabling creates exactly one WindowContext; stop() releases it cleanly.
+        fakeSettings.putIntForUser(Settings.System.EOS_PIE_ENABLED, 1, 0)
+        fakeExecutor.runAllReady()
+        assertThat(uiContextCreationCount).isEqualTo(1)
+
+        controller.stop()
+        verify(mockWinCtx).release()
+    }
+
+    @Test
+    fun setImeWindowStatus_detachesAlreadyOpenPie() {
+        fakeSettings.putIntForUser(Settings.System.EOS_PIE_ENABLED, 1, 0)
+        controller.start()
+
+        val down = motionEvent(MotionEvent.ACTION_DOWN, 10f, 2000f, 100L)
+        val up = motionEvent(MotionEvent.ACTION_UP, 10f, 2000f, 400L)
+        try {
+            controller.handleInputEvent(down)
+            fakeClock.advanceTime(250L)
+            fakeExecutor.runAllReady()
+            verify(uiWindowManager).addView(any(), any())
+
+            controller.setImeWindowStatus(
+                Display.DEFAULT_DISPLAY,
+                InputMethodService.IME_VISIBLE,
+                0,
+                false,
+            )
+            verify(uiWindowManager).removeViewImmediate(any())
+            controller.handleInputEvent(up)
+            verify(actionExecutor, never()).execute(any())
+        } finally {
+            down.recycle()
+            up.recycle()
+        }
     }
 
     @Test
     fun nonEdgeTouches_makeZeroWindowManagerBinderCalls() {
         fakeSettings.putIntForUser(Settings.System.EOS_PIE_ENABLED, 1, 0)
         controller.start()
-        clearInvocations(windowManager)
+        clearInvocations(uiWindowManager)
 
         val down = motionEvent(MotionEvent.ACTION_DOWN, 540f, 1200f, 100L)
         val move = motionEvent(MotionEvent.ACTION_MOVE, 560f, 1200f, 116L)
@@ -414,7 +471,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             up.recycle()
         }
 
-        verify(windowManager, never()).currentWindowMetrics
+        verify(uiWindowManager, never()).currentWindowMetrics
     }
 
     @Test
@@ -450,7 +507,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             fakeExecutor.runAllReady()
 
             verify(inputMonitor, never()).pilferPointers()
-            verify(windowManager, never()).addView(any(), any())
+            verify(uiWindowManager, never()).addView(any(), any())
         } finally {
             mouseDown.recycle()
             stylusDown.recycle()
@@ -462,7 +519,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
         fakeSettings.putIntForUser(Settings.System.EOS_PIE_ENABLED, 1, 0)
         fakeSettings.putIntForUser(Settings.System.EOS_PIE_ZONE, PieZone.MIDDLE_THIRD.id, 0)
         controller.start()
-        clearInvocations(windowManager)
+        clearInvocations(uiWindowManager)
 
         controller.setImeWindowStatus(
             Display.DEFAULT_DISPLAY,
@@ -470,7 +527,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             0,
             false,
         )
-        verify(windowManager, never()).currentWindowMetrics
+        verify(uiWindowManager, never()).currentWindowMetrics
 
         val blockedDown = motionEvent(MotionEvent.ACTION_DOWN, 10f, 2400f * 0.6f, 100L)
         val restoredDown = motionEvent(MotionEvent.ACTION_DOWN, 10f, 2400f * 0.5f, 500L)
@@ -479,7 +536,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             fakeClock.advanceTime(300L)
             fakeExecutor.runAllReady()
             verify(inputMonitor, never()).pilferPointers()
-            verify(windowManager, never()).addView(any(), any())
+            verify(uiWindowManager, never()).addView(any(), any())
 
             controller.setImeWindowStatus(Display.DEFAULT_DISPLAY, 0, 0, false)
             controller.handleInputEvent(restoredDown)
@@ -569,7 +626,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             fakeExecutor.runAllReady()
 
             verify(inputMonitor, never()).pilferPointers()
-            verify(windowManager, never()).addView(any(), any())
+            verify(uiWindowManager, never()).addView(any(), any())
         } finally {
             down.recycle()
             move.recycle()
@@ -590,17 +647,20 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             fakeClock.advanceTime(200L)
             fakeExecutor.runAllReady()
             verify(inputMonitor, never()).pilferPointers()
-            verify(windowManager, never()).addView(any(), any())
+            verify(uiWindowManager, never()).addView(any(), any())
 
             fakeClock.advanceTime(50L)
             fakeExecutor.runAllReady()
             verify(inputMonitor).pilferPointers()
-            verify(windowManager).addView(any(), any())
+            verify(uiWindowManager).addView(any(), any())
 
             controller.handleInputEvent(move)
             controller.handleInputEvent(up)
 
-            verify(windowManager).removeViewImmediate(any())
+            verify(uiWindowManager).removeViewImmediate(any())
+            verify(windowManager, never()).addView(any(), any())
+            verify(windowManager, never()).removeViewImmediate(any())
+            verify(windowManager, never()).currentWindowMetrics
             verify(actionExecutor).execute(PieActionId.HOME)
         } finally {
             down.recycle()
@@ -793,7 +853,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             controller.handleInputEvent(move)
             controller.handleInputEvent(cancel)
 
-            verify(windowManager).removeViewImmediate(any())
+            verify(uiWindowManager).removeViewImmediate(any())
             verify(actionExecutor, never()).execute(any())
         } finally {
             down.recycle()
@@ -821,7 +881,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             fakeConfigController.notifyConfigurationChanged()
             fakeExecutor.runAllReady()
 
-            verify(windowManager).removeViewImmediate(any())
+            verify(uiWindowManager).removeViewImmediate(any())
             controller.handleInputEvent(up)
             verify(actionExecutor, never()).execute(any())
         } finally {
@@ -837,7 +897,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
         controller.start()
 
         doThrow(WindowManager.BadTokenException("test failure"))
-            .whenever(windowManager).addView(any(), any())
+            .whenever(uiWindowManager).addView(any(), any())
 
         val down1 = motionEvent(MotionEvent.ACTION_DOWN, 10f, 2000f, 100L)
         val up1 = motionEvent(MotionEvent.ACTION_UP, 10f, 2000f, 400L)
@@ -849,11 +909,11 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             verify(inputMonitor, never()).pilferPointers()
             controller.handleInputEvent(up1)
 
-            doNothing().whenever(windowManager).addView(any(), any())
+            doNothing().whenever(uiWindowManager).addView(any(), any())
             controller.handleInputEvent(down2)
             fakeClock.advanceTime(250L)
             fakeExecutor.runAllReady()
-            verify(windowManager, times(2)).addView(any(), any())
+            verify(uiWindowManager, times(2)).addView(any(), any())
             verify(inputMonitor).pilferPointers()
         } finally {
             down1.recycle()
@@ -888,7 +948,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             fakeClock.advanceTime(300L)
             fakeExecutor.runAllReady()
             verify(inputMonitor, never()).pilferPointers()
-            verify(windowManager, never()).addView(any(), any())
+            verify(uiWindowManager, never()).addView(any(), any())
         } finally {
             blockedDown.recycle()
         }
@@ -903,7 +963,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             fakeClock.advanceTime(200L)
             fakeExecutor.runAllReady()
             verify(inputMonitor, never()).pilferPointers()
-            verify(windowManager, never()).addView(any(), any())
+            verify(uiWindowManager, never()).addView(any(), any())
         } finally {
             midHoldDown.recycle()
         }
@@ -948,7 +1008,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             controller.handleInputEvent(blockedDown)
             fakeClock.advanceTime(300L)
             fakeExecutor.runAllReady()
-            verify(windowManager, never()).addView(any(), any())
+            verify(uiWindowManager, never()).addView(any(), any())
 
             // Unlock to GONE scene, open pie, then transition back to Bouncer/Lockscreen mid-open.
             deviceEnteredFlow.value = true
@@ -956,12 +1016,12 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             controller.handleInputEvent(openDown)
             fakeClock.advanceTime(250L)
             fakeExecutor.runAllReady()
-            verify(windowManager).addView(any(), any())
+            verify(uiWindowManager).addView(any(), any())
             controller.handleInputEvent(openMove)
 
             deviceEnteredFlow.value = false
             fakeExecutor.runAllReady()
-            verify(windowManager).removeViewImmediate(any())
+            verify(uiWindowManager).removeViewImmediate(any())
             controller.handleInputEvent(openUp)
             verify(actionExecutor, never()).execute(any())
         } finally {
@@ -987,18 +1047,18 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             controller.handleInputEvent(blockedDown)
             fakeClock.advanceTime(300L)
             fakeExecutor.runAllReady()
-            verify(windowManager, never()).addView(any(), any())
+            verify(uiWindowManager, never()).addView(any(), any())
 
             dreamingFlow.value = false
             fakeExecutor.runAllReady()
             controller.handleInputEvent(openDown)
             fakeClock.advanceTime(250L)
             fakeExecutor.runAllReady()
-            verify(windowManager).addView(any(), any())
+            verify(uiWindowManager).addView(any(), any())
 
             dreamingFlow.value = true
             fakeExecutor.runAllReady()
-            verify(windowManager).removeViewImmediate(any())
+            verify(uiWindowManager).removeViewImmediate(any())
             controller.handleInputEvent(openUp)
             verify(actionExecutor, never()).execute(any())
         } finally {
@@ -1026,7 +1086,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
 
             currentWakefulness = WakefulnessLifecycle.WAKEFULNESS_GOING_TO_SLEEP
             wakefulnessObservers.forEach { it.onStartedGoingToSleep() }
-            verify(windowManager).removeViewImmediate(any())
+            verify(uiWindowManager).removeViewImmediate(any())
 
             controller.handleInputEvent(up)
             verify(actionExecutor, never()).execute(any())
@@ -1035,7 +1095,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             controller.handleInputEvent(asleepDown)
             fakeClock.advanceTime(300L)
             fakeExecutor.runAllReady()
-            verify(windowManager, times(1)).addView(any(), any())
+            verify(uiWindowManager, times(1)).addView(any(), any())
         } finally {
             down.recycle()
             move.recycle()
@@ -1059,18 +1119,18 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             controller.handleInputEvent(blockedDown)
             fakeClock.advanceTime(300L)
             fakeExecutor.runAllReady()
-            verify(windowManager, never()).addView(any(), any())
+            verify(uiWindowManager, never()).addView(any(), any())
 
             shadeExpandedFlow.value = false
             fakeExecutor.runAllReady()
             controller.handleInputEvent(openDown)
             fakeClock.advanceTime(250L)
             fakeExecutor.runAllReady()
-            verify(windowManager).addView(any(), any())
+            verify(uiWindowManager).addView(any(), any())
 
             shadeExpandedFlow.value = true
             fakeExecutor.runAllReady()
-            verify(windowManager).removeViewImmediate(any())
+            verify(uiWindowManager).removeViewImmediate(any())
             controller.handleInputEvent(openUp)
             verify(actionExecutor, never()).execute(any())
         } finally {
@@ -1091,7 +1151,7 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             controller.handleInputEvent(down)
             fakeClock.advanceTime(300L)
             fakeExecutor.runAllReady()
-            verify(windowManager, never()).addView(any(), any())
+            verify(uiWindowManager, never()).addView(any(), any())
             verify(inputMonitor, never()).pilferPointers()
         } finally {
             down.recycle()
@@ -1111,14 +1171,14 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             controller.handleInputEvent(down)
             fakeClock.advanceTime(250L)
             fakeExecutor.runAllReady()
-            verify(windowManager).addView(any(), any())
+            verify(uiWindowManager).addView(any(), any())
 
             val user0 = UserInfo(0, "Owner", UserInfo.FLAG_PRIMARY)
             val user10 = UserInfo(10, "Work", 0)
             fakeUserTracker.set(listOf(user0, user10), 1)
             fakeExecutor.runAllReady()
 
-            verify(windowManager).removeViewImmediate(any())
+            verify(uiWindowManager).removeViewImmediate(any())
             controller.handleInputEvent(up)
             verify(actionExecutor, never()).execute(any())
 
