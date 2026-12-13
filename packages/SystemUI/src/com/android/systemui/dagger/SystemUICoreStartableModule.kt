@@ -43,6 +43,7 @@ import com.android.systemui.qs.panels.data.repository.EosQsThemeRepository
 import com.android.systemui.eos.glass.domain.GlassLightTiltTracker
 import com.android.systemui.eos.glass.domain.ShadeGlassTokenCoordinator
 import com.android.systemui.eos.pie.ExpressivePieController
+import com.android.systemui.eos.whatsnew.WhatsNewTourCoordinator
 import com.android.systemui.globalactions.GlobalActionsComponent
 import com.android.systemui.haptics.msdl.MSDLCoreStartable
 import com.android.systemui.keyboard.KeyboardUI
@@ -423,4 +424,9 @@ abstract class SystemUICoreStartableModule {
     @IntoMap
     @ClassKey(EosQsThemeRepository::class)
     abstract fun bindEosQsThemeRepository(impl: EosQsThemeRepository): CoreStartable
+
+    @Binds
+    @IntoMap
+    @ClassKey(WhatsNewTourCoordinator::class)
+    abstract fun bindWhatsNewTourCoordinator(impl: WhatsNewTourCoordinator): CoreStartable
 }
