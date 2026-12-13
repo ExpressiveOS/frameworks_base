@@ -96,9 +96,16 @@ constructor(
                 delegateGridLayout.viewModelFactory.create()
             }
 
+        val themeSpec = rememberEosQsThemeSpec()
         val rows = viewModel.rows
         val pages =
-            remember(tiles, rows, *delegateGridViewModel.pageKeys) {
+            remember(
+                tiles,
+                rows,
+                themeSpec.tileSpans,
+                themeSpec.columns,
+                *delegateGridViewModel.pageKeys,
+            ) {
                 delegateGridViewModel.splitIntoPages(tiles, rows)
             }
 

@@ -27,6 +27,7 @@ import com.android.systemui.Flags.groupedPrivacyChip
 import com.android.systemui.biometrics.AuthRippleView
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
+import com.android.systemui.qs.panels.data.repository.EosQsThemeRepository
 import com.android.systemui.eos.glass.domain.GlassLightTiltTracker
 import com.android.systemui.keyguard.ui.view.KeyguardRootView
 import com.android.systemui.keyguard.ui.viewmodel.AuthRippleScrimViewModel
@@ -99,6 +100,7 @@ abstract class ShadeViewProviderModule {
             tunableRegistry: TunableRegistry,
             expressiveGlassRepository: ExpressiveGlassRepository,
             glassLightTiltTracker: GlassLightTiltTracker,
+            eosQsThemeRepository: EosQsThemeRepository,
         ): WindowRootView {
             return if (SceneContainerFlag.isEnabled) {
                 checkNoSceneDuplicates(scenesProvider.get())
@@ -124,6 +126,7 @@ abstract class ShadeViewProviderModule {
                     tunableRegistry = tunableRegistry,
                     expressiveGlassRepository = expressiveGlassRepository,
                     glassLightTiltTracker = glassLightTiltTracker,
+                    eosQsThemeRepository = eosQsThemeRepository,
                 )
                 sceneWindowRootView
             } else {

@@ -1,0 +1,396 @@
+/*
+ * SPDX-FileCopyrightText: ExpressiveOS
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+package com.android.systemui.eos.qs
+
+import android.app.Application
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.ColorSpace
+import android.os.Build
+import android.util.DisplayMetrics
+import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.dp
+import androidx.core.graphics.ColorUtils
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SmallTest
+import com.android.compose.theme.PlatformTheme
+import com.android.systemui.SysuiTestCase
+import com.android.systemui.eos.EosSameThreadWatchdogRule
+import com.android.systemui.eos.glass.model.ExpressiveGlassSpec
+import com.android.systemui.eos.glass.model.GlassMaterial
+import com.android.systemui.eos.glass.model.GlassSurface
+import com.android.systemui.eos.glass.ui.resolveQsTileGlassColor
+import com.android.systemui.qs.panels.shared.model.EosQsColorTokens
+import com.android.systemui.qs.panels.shared.model.EosQsPaletteSpec
+import com.android.systemui.qs.panels.shared.model.EosQsPreset
+import com.android.systemui.qs.panels.shared.model.EosQsThemeSpec
+import com.android.systemui.qs.panels.ui.compose.EosQsVolumeSliderBar
+import com.android.systemui.util.concurrency.FakeExecutor
+import com.android.systemui.util.time.FakeSystemClock
+import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.rules.TestRule
+import org.junit.runner.RunWith
+import org.junit.runners.model.Statement
+import org.mockito.kotlin.any
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowLegacyBitmap
+import org.robolectric.shadows.ShadowWindowManagerGlobal
+import org.robolectric.util.ReflectionHelpers
+
+@SmallTest
+@Config(
+    shadows = [
+        EosQsVolumeAndPresetContrastTest.CompatShadowWindowManagerGlobal::class,
+        EosQsVolumeAndPresetContrastTest.CompatShadowBitmap::class,
+    ]
+)
+@RunWith(AndroidJUnit4::class)
+class EosQsVolumeAndPresetContrastTest : SysuiTestCase() {
+
+    @Implements(Bitmap::class)
+    class CompatShadowBitmap : ShadowLegacyBitmap() {
+        companion object {
+            @JvmStatic
+            @Implementation(minSdk = Build.VERSION_CODES.O)
+            fun createBitmap(
+                display: DisplayMetrics?,
+                width: Int,
+                height: Int,
+                config: Bitmap.Config,
+                hasAlpha: Boolean,
+                colorSpace: ColorSpace,
+            ): Bitmap = Bitmap.createBitmap(display, width, height, config, hasAlpha)
+        }
+    }
+
+    @Implements(
+        className = "android.view.WindowManagerGlobal",
+        isInAndroidSdk = false,
+    )
+    class CompatShadowWindowManagerGlobal : ShadowWindowManagerGlobal() {
+        override fun createWindowSessionDelegate(): WindowSessionDelegate =
+            object : WindowSessionDelegate() {
+                override fun addToDisplay(args: Array<Any>): Any {
+                    val relayoutCls = Class.forName("android.view.WindowRelayoutResult")
+                    val relayout = ReflectionHelpers.callConstructor(relayoutCls)
+                    val expandedArgs = arrayOf(*args, relayout)
+                    super.addToDisplay(expandedArgs)
+                    val resCls = Class.forName("android.view.AddWindowResult")
+                    val addResult = ReflectionHelpers.callConstructor(resCls)
+                    ReflectionHelpers.setField(addResult, "relayoutResult", relayout)
+                    ReflectionHelpers.setField(addResult, "returnCode", 0)
+                    ReflectionHelpers.setField(addResult, "appVisible", true)
+                    ReflectionHelpers.setField(addResult, "inTouchMode", inTouchMode)
+                    return addResult
+                }
+            }
+    }
+
+    private val testDispatcher = UnconfinedTestDispatcher()
+    private val composeRule = createComposeRule(effectContext = testDispatcher)
+
+    @Rule
+    @JvmField
+    val testChain: RuleChain = RuleChain
+        .outerRule(EosSameThreadWatchdogRule())
+        .around(
+            TestRule { base, _ ->
+                object : Statement() {
+                    override fun evaluate() {
+                        val app = ApplicationProvider.getApplicationContext<Application>()
+                        val cn = ComponentName(app, ComponentActivity::class.java)
+                        val info = app.packageManager.getActivityInfo(cn, 0).apply {
+                            theme = android.R.style.Theme_DeviceDefault_NoActionBar
+                        }
+                        shadowOf(app.packageManager).addOrUpdateActivity(info)
+                        base.evaluate()
+                    }
+                }
+            }
+        )
+        .around(composeRule)
+
+    private fun lightPalette() = EosQsPaletteSpec(
+        primary = 0xFF6750A4.toInt(),
+        onPrimary = 0xFFFFFFFF.toInt(),
+        primaryContainer = 0xFFEADDFF.toInt(),
+        onPrimaryContainer = 0xFF21005D.toInt(),
+        secondaryContainer = 0xFFE8DEF8.toInt(),
+        onSecondaryContainer = 0xFF1D192B.toInt(),
+        surfaceBackdrop = 0xFFFEF7FF.toInt(),
+        surfaceEffect1 = 0xFFE6E0E9.toInt(),
+        surfaceEffect2 = 0xFFDAD3DF.toInt(),
+        surfaceContainerLow = 0xFFF7F2FA.toInt(),
+        surfaceContainerHigh = 0xFFECE6F0.toInt(),
+        onSurface = 0xFF1D1B20.toInt(),
+        onSurfaceVariant = 0xFF49454F.toInt(),
+        outline = 0xFF79747E.toInt(),
+        outlineVariant = 0xFFCAC4D0.toInt(),
+        isLightTheme = true,
+        pureBlackDark = false,
+    )
+
+    private fun darkPalette(pureBlack: Boolean) = EosQsPaletteSpec(
+        primary = 0xFFD0BCFF.toInt(),
+        onPrimary = 0xFF381E72.toInt(),
+        primaryContainer = 0xFF4F378B.toInt(),
+        onPrimaryContainer = 0xFFEADDFF.toInt(),
+        secondaryContainer = 0xFF4A4458.toInt(),
+        onSecondaryContainer = 0xFFE8DEF8.toInt(),
+        surfaceBackdrop = if (pureBlack) 0xFF000000.toInt() else 0xFF141218.toInt(),
+        surfaceEffect1 = if (pureBlack) 0xFF121212.toInt() else 0xFF2B2930.toInt(),
+        surfaceEffect2 = if (pureBlack) 0xFF1D1D1D.toInt() else 0xFF36343B.toInt(),
+        surfaceContainerLow = if (pureBlack) 0xFF0A0A0A.toInt() else 0xFF1D1B20.toInt(),
+        surfaceContainerHigh = if (pureBlack) 0xFF181818.toInt() else 0xFF2B2930.toInt(),
+        onSurface = 0xFFE6E0E9.toInt(),
+        onSurfaceVariant = 0xFFCAC4D0.toInt(),
+        outline = 0xFF938F99.toInt(),
+        outlineVariant = 0xFF49454F.toInt(),
+        isLightTheme = false,
+        pureBlackDark = pureBlack,
+    )
+
+    @Test
+    fun allSixPresets_meetWcagAAAcrossLightDarkAndPureBlackModes() {
+        val palettes = listOf(lightPalette(), darkPalette(false), darkPalette(true))
+        for (palette in palettes) {
+            for (preset in EosQsPreset.entries) {
+                val spec = EosQsThemeSpec.defaultForPreset(preset)
+                for (isActive in listOf(true, false)) {
+                    for (isDual in listOf(false, true)) {
+                        val iconOnly = preset == EosQsPreset.CLASSIC
+                        val resolved = EosQsColorTokens.resolveArgb(
+                            palette = palette,
+                            spec = spec,
+                            isActive = isActive,
+                            isUnavailable = false,
+                            isDualTarget = isDual,
+                            iconOnly = iconOnly,
+                        )
+                        val effectiveBg = EosQsColorTokens.effectiveBackdropForContrast(
+                            bgArgb = resolved.background,
+                            panelBackdropArgb = palette.surfaceBackdrop,
+                        )
+                        val labelBg = if (iconOnly) palette.surfaceBackdrop else effectiveBg
+                        val labelColor = if (iconOnly) resolved.classicLabel else resolved.label
+                        val secColor = if (iconOnly) {
+                            resolved.classicSecondaryLabel
+                        } else {
+                            resolved.secondaryLabel
+                        }
+                        val iconBg = if (isDual && !iconOnly) {
+                            EosQsColorTokens.effectiveBackdropForContrast(
+                                resolved.iconBackground,
+                                palette.surfaceBackdrop,
+                            )
+                        } else {
+                            effectiveBg
+                        }
+
+                        assertThat(ColorUtils.calculateContrast(labelColor, labelBg))
+                            .isAtLeast(4.5)
+                        assertThat(ColorUtils.calculateContrast(secColor, labelBg))
+                            .isAtLeast(4.5)
+                        assertThat(ColorUtils.calculateContrast(resolved.icon, iconBg))
+                            .isAtLeast(3.0)
+
+                        if (preset == EosQsPreset.BLUEPRINT) {
+                            assertThat(resolved.border).isNotNull()
+                            assertThat(
+                                ColorUtils.calculateContrast(
+                                    resolved.border!!,
+                                    palette.surfaceBackdrop,
+                                )
+                            ).isAtLeast(3.0)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun liquidGlassPreset_respectsPowerAndA11yFloors_andGuaranteesGlassContrast() {
+        val solidRepoSpec = ExpressiveGlassSpec(
+            material = GlassMaterial.SOLID,
+            windowBlurAllowed = true,
+            batterySaverActive = false,
+            pureBlackDarkActive = false,
+            highContrastActive = false,
+        )
+        val enabledGlass = EosQsColorTokens.resolveEffectiveTileGlassSpec(
+            repoSpec = solidRepoSpec,
+            wantsTileGlass = true,
+        )
+        assertThat(enabledGlass.isSurfaceActive(GlassSurface.QS_TILES)).isTrue()
+
+        for (gated in listOf(
+            solidRepoSpec.copy(windowBlurAllowed = false),
+            solidRepoSpec.copy(batterySaverActive = true),
+            solidRepoSpec.copy(pureBlackDarkActive = true),
+            solidRepoSpec.copy(highContrastActive = true),
+        )) {
+            val blocked = EosQsColorTokens.resolveEffectiveTileGlassSpec(gated, true)
+            assertThat(blocked.isSurfaceActive(GlassSurface.QS_TILES)).isFalse()
+        }
+
+        val resolved = EosQsColorTokens.resolveArgb(
+            palette = darkPalette(pureBlack = false),
+            spec = EosQsThemeSpec.defaultForPreset(EosQsPreset.LIQUID_GLASS),
+            isActive = true,
+            isUnavailable = false,
+            isDualTarget = false,
+            iconOnly = false,
+        )
+        val glassColor = resolveQsTileGlassColor(
+            baseColor = androidx.compose.ui.graphics.Color(resolved.background),
+            labelColor = androidx.compose.ui.graphics.Color(resolved.label),
+            secondaryLabelColor = androidx.compose.ui.graphics.Color(resolved.secondaryLabel),
+            iconColor = androidx.compose.ui.graphics.Color(resolved.icon),
+            spec = enabledGlass,
+            includeIconContrast = true,
+        )
+        val argb = Color.argb(
+            (glassColor.alpha * 255f).toInt(),
+            (glassColor.red * 255f).toInt(),
+            (glassColor.green * 255f).toInt(),
+            (glassColor.blue * 255f).toInt(),
+        )
+        val overBlack = ColorUtils.compositeColors(argb, Color.BLACK)
+        val overWhite = ColorUtils.compositeColors(argb, Color.WHITE)
+        assertThat(ColorUtils.calculateContrast(resolved.label, overBlack)).isAtLeast(4.5)
+        assertThat(ColorUtils.calculateContrast(resolved.label, overWhite)).isAtLeast(4.5)
+    }
+
+    @Test
+    fun volumeSliderBar_dispatchesAudioWritesOffUiThread_andReceivesExternalBroadcast() {
+        val clock = FakeSystemClock()
+        val ioExecutor = FakeExecutor(clock)
+        val mainExecutor = FakeExecutor(clock)
+        val audioManager = mock<AudioManager>()
+        whenever(audioManager.getStreamMinVolume(AudioManager.STREAM_MUSIC)).thenReturn(0)
+        whenever(audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)).thenReturn(15)
+        whenever(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)).thenReturn(6)
+        whenever(audioManager.ringerModeInternal).thenReturn(AudioManager.RINGER_MODE_NORMAL)
+
+        var mounted by mutableStateOf(true)
+        composeRule.setContent {
+            PlatformTheme {
+                if (mounted) {
+                    EosQsVolumeSliderBar(
+                        audioManager = audioManager,
+                        ioExecutor = ioExecutor,
+                        mainExecutor = mainExecutor,
+                        bgHandler = Handler(Looper.getMainLooper()),
+                        hapticsEnabled = false,
+                        showRingerOverride = true,
+                        sliderTestTag = "eos_vol_slider",
+                        ringerButtonTestTag = "eos_ringer_btn",
+                    )
+                }
+            }
+        }
+        ioExecutor.runAllReady()
+        mainExecutor.runAllReady()
+        composeRule.waitForIdle()
+
+        val sliderNode = composeRule.onNodeWithTag("eos_vol_slider")
+        val ringerNode = composeRule.onNodeWithTag("eos_ringer_btn")
+
+        sliderNode.assertHeightIsAtLeast(48.dp)
+        ringerNode.assertHeightIsAtLeast(48.dp)
+        ringerNode.assertWidthIsAtLeast(48.dp)
+        sliderNode.assert(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.ProgressBarRangeInfo,
+                ProgressBarRangeInfo(6f, 0f..15f, 14),
+            )
+        )
+
+        // Accessibility setProgress updates local state without synchronous binder IPC.
+        sliderNode.performSemanticsAction(SemanticsActions.SetProgress) { it(12f) }
+        composeRule.waitForIdle()
+        verify(audioManager, never()).setStreamVolume(any(), any(), any())
+
+        ioExecutor.runAllReady()
+        verify(audioManager).setStreamVolume(eq(AudioManager.STREAM_MUSIC), eq(12), eq(0))
+
+        // Quick-tap ringer button also dispatches off the UI thread.
+        ringerNode.performClick()
+        composeRule.waitForIdle()
+        verify(audioManager, never()).setRingerModeInternal(any())
+
+        ioExecutor.runAllReady()
+        verify(audioManager).setRingerModeInternal(any())
+
+        // External VOLUME_CHANGED_ACTION broadcast updates slider state.
+        val app = RuntimeEnvironment.getApplication()
+        val registeredCountBeforeDispose = shadowOf(app).registeredReceivers.count {
+            it.intentFilter.hasAction(AudioManager.VOLUME_CHANGED_ACTION)
+        }
+        assertThat(registeredCountBeforeDispose).isGreaterThan(0)
+
+        val volIntent = Intent(AudioManager.VOLUME_CHANGED_ACTION).apply {
+            putExtra(AudioManager.EXTRA_VOLUME_STREAM_TYPE, AudioManager.STREAM_MUSIC)
+            putExtra(AudioManager.EXTRA_VOLUME_STREAM_VALUE, 3)
+        }
+        for (wrapper in shadowOf(app).registeredReceivers) {
+            if (wrapper.intentFilter.hasAction(AudioManager.VOLUME_CHANGED_ACTION)) {
+                wrapper.broadcastReceiver.onReceive(app, volIntent)
+            }
+        }
+        mainExecutor.runAllReady()
+        composeRule.waitForIdle()
+        sliderNode.assert(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.ProgressBarRangeInfo,
+                ProgressBarRangeInfo(3f, 0f..15f, 14),
+            )
+        )
+
+        // Disposing composable unregisters receiver deterministically.
+        mounted = false
+        composeRule.waitForIdle()
+        val registeredCountAfterDispose = shadowOf(app).registeredReceivers.count {
+            it.intentFilter.hasAction(AudioManager.VOLUME_CHANGED_ACTION)
+        }
+        assertThat(registeredCountAfterDispose).isLessThan(registeredCountBeforeDispose)
+    }
+}

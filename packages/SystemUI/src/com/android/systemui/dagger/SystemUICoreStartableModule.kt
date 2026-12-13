@@ -39,6 +39,7 @@ import com.android.systemui.dreams.DreamMonitor
 import com.android.systemui.dreams.DreamOverlayRegistrant
 import com.android.systemui.dreams.homecontrols.system.HomeControlsDreamStartable
 import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
+import com.android.systemui.qs.panels.data.repository.EosQsThemeRepository
 import com.android.systemui.eos.glass.domain.GlassLightTiltTracker
 import com.android.systemui.eos.glass.domain.ShadeGlassTokenCoordinator
 import com.android.systemui.eos.pie.ExpressivePieController
@@ -417,4 +418,9 @@ abstract class SystemUICoreStartableModule {
     @IntoMap
     @ClassKey(ShadeGlassTokenCoordinator::class)
     abstract fun bindShadeGlassTokenCoordinator(impl: ShadeGlassTokenCoordinator): CoreStartable
+
+    @Binds
+    @IntoMap
+    @ClassKey(EosQsThemeRepository::class)
+    abstract fun bindEosQsThemeRepository(impl: EosQsThemeRepository): CoreStartable
 }

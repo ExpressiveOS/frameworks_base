@@ -53,6 +53,8 @@ import com.android.systemui.compose.modifiers.sysUiResTagContainer
 import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
 import com.android.systemui.eos.glass.domain.GlassLightTiltTracker
 import com.android.systemui.eos.glass.ui.LocalExpressiveGlassRepository
+import com.android.systemui.qs.panels.data.repository.EosQsThemeRepository
+import com.android.systemui.qs.panels.ui.compose.LocalEosQsThemeRepository
 import com.android.systemui.eos.glass.ui.LocalGlassLightTiltTracker
 import com.android.systemui.initOnBackPressedDispatcherOwner
 import com.android.systemui.keyboard.shortcut.ui.composable.InteractionsConfig
@@ -113,6 +115,7 @@ object SceneWindowRootViewBinder {
         expressiveGlassRepository: ExpressiveGlassRepository? =
             ExpressiveGlassRepository.getOrNull(),
         glassLightTiltTracker: GlassLightTiltTracker? = GlassLightTiltTracker.getOrNull(),
+        eosQsThemeRepository: EosQsThemeRepository? = EosQsThemeRepository.getOrNull(),
     ) {
         val unsortedSceneByKey: Map<SceneKey, Scene> = scenes.associateBy { scene -> scene.key }
         val sortedSceneByKey: Map<SceneKey, Scene> =
@@ -185,6 +188,7 @@ object SceneWindowRootViewBinder {
                                 tunableRegistry = tunableRegistry,
                                 expressiveGlassRepository = expressiveGlassRepository,
                                 glassLightTiltTracker = glassLightTiltTracker,
+                                eosQsThemeRepository = eosQsThemeRepository,
                             )
                             .also { it.id = R.id.scene_container_root_composable }
                     view.addView(sceneContainerView)
@@ -258,6 +262,7 @@ object SceneWindowRootViewBinder {
                                 tunableRegistry = tunableRegistry,
                                 expressiveGlassRepository = expressiveGlassRepository,
                                 glassLightTiltTracker = glassLightTiltTracker,
+                                eosQsThemeRepository = eosQsThemeRepository,
                             )
                         )
                     }
@@ -334,6 +339,7 @@ object SceneWindowRootViewBinder {
         expressiveGlassRepository: ExpressiveGlassRepository? =
             ExpressiveGlassRepository.getOrNull(),
         glassLightTiltTracker: GlassLightTiltTracker? = GlassLightTiltTracker.getOrNull(),
+        eosQsThemeRepository: EosQsThemeRepository? = EosQsThemeRepository.getOrNull(),
     ): View {
         val composeView =
             ComposeView(context).apply {
@@ -356,6 +362,7 @@ object SceneWindowRootViewBinder {
                         tunableRegistry = tunableRegistry,
                         expressiveGlassRepository = expressiveGlassRepository,
                         glassLightTiltTracker = glassLightTiltTracker,
+                        eosQsThemeRepository = eosQsThemeRepository,
                         modifier =
                             Modifier
                                 // Gated because attaching a pointer modifier (even a passive one)
@@ -437,6 +444,7 @@ object SceneWindowRootViewBinder {
         expressiveGlassRepository: ExpressiveGlassRepository? =
             ExpressiveGlassRepository.getOrNull(),
         glassLightTiltTracker: GlassLightTiltTracker? = GlassLightTiltTracker.getOrNull(),
+        eosQsThemeRepository: EosQsThemeRepository? = EosQsThemeRepository.getOrNull(),
     ): View {
         val composeView =
             ComposeView(context).apply {
@@ -447,6 +455,7 @@ object SceneWindowRootViewBinder {
                         tunableRegistry = tunableRegistry,
                         expressiveGlassRepository = expressiveGlassRepository,
                         glassLightTiltTracker = glassLightTiltTracker,
+                        eosQsThemeRepository = eosQsThemeRepository,
                     ) { modifier ->
                         BouncerSceneContainer(
                             viewModel = viewModel,
@@ -518,6 +527,7 @@ fun SceneContainerContainer(
     modifier: Modifier = Modifier,
     expressiveGlassRepository: ExpressiveGlassRepository? = ExpressiveGlassRepository.getOrNull(),
     glassLightTiltTracker: GlassLightTiltTracker? = GlassLightTiltTracker.getOrNull(),
+    eosQsThemeRepository: EosQsThemeRepository? = EosQsThemeRepository.getOrNull(),
     content: @Composable (modifier: Modifier) -> Unit,
 ) {
     PlatformTheme {
@@ -531,6 +541,7 @@ fun SceneContainerContainer(
             LocalTunableRegistry provides tunableRegistry,
             LocalExpressiveGlassRepository provides expressiveGlassRepository,
             LocalGlassLightTiltTracker provides glassLightTiltTracker,
+            LocalEosQsThemeRepository provides eosQsThemeRepository,
             LocalIndication provides
                 rememberShortcutHelperIndication(
                     InteractionsConfig(

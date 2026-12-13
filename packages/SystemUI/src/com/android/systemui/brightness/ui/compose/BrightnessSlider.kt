@@ -17,6 +17,14 @@
 package com.android.systemui.brightness.ui.compose
 
 import com.android.systemui.qs.ui.compose.borderOnFocus
+import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
+import com.android.systemui.eos.glass.model.ExpressiveGlassSpec
+import com.android.systemui.eos.glass.ui.LocalExpressiveGlassRepository
+import com.android.systemui.qs.panels.shared.model.EosQsColorTokens
+import com.android.systemui.qs.panels.shared.model.QsFillStyle
+import com.android.systemui.qs.panels.data.repository.EosQsThemeRepository
+import com.android.systemui.qs.panels.ui.compose.EosQsVolumeSliderBar
+import com.android.systemui.qs.panels.ui.compose.rememberEosQsThemeSpec
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.draw.drawWithContent
 import android.animation.ValueAnimator
@@ -26,7 +34,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.database.ContentObserver
-import android.media.AudioManager
 import android.os.UserHandle
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -498,446 +505,6 @@ fun BrightnessSlider(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun VolumeSlider(
-    hapticsViewModelFactory: SliderHapticsViewModel.Factory,
-    modifier: Modifier = Modifier,
-    dimensions: BrightnessSliderDimensions = BrightnessSliderDimensions.Default,
-) {
-    val context = LocalContext.current
-    val view = LocalView.current
-    val cr = context.contentResolver
-
-    val audioManager = remember(context) { context.getSystemService(AudioManager::class.java) }
-    val streamType = AudioManager.STREAM_MUSIC
-
-    val maxVolume =
-        remember(audioManager) {
-            runCatching { audioManager?.getStreamMaxVolume(streamType) }.getOrNull() ?: 100
-        }
-    val minVolume =
-        remember(audioManager) {
-            runCatching { audioManager?.getStreamMinVolume(streamType) }.getOrNull() ?: 0
-        }
-    // Guard against a degenerate range on odd device configurations.
-    val safeMax = if (maxVolume > minVolume) maxVolume else minVolume + 1
-    val floatValueRange = minVolume.toFloat()..safeMax.toFloat()
-
-    val hapticsEnabled = rememberSliderHapticsEnabled()
-    val hasRichSliderPrimitives = rememberHasRichSliderPrimitives(context)
-    val showRinger = rememberShowRingerMode()
-
-    val shapeMode = rememberSliderShapeMode()
-    val trackCornerDp: Dp = trackCornerFor(shapeMode)
-
-    val isGradientEnabled = rememberGradientEnabled(Settings.System.QS_BRIGHTNESS_SLIDER_GRADIENT)
-    val gradientColors: GradientColors? = rememberGradientColors().takeIf { isGradientEnabled }
-
-    val baseColors = SystemUISliderColors.Defaults
-    val colors =
-        if (gradientColors != null) {
-            baseColors.copy(activeTrackColor = Color.Transparent)
-        } else {
-            baseColors
-        }
-    val thumbColors =
-        if (gradientColors != null) {
-            colors.copy(thumbColor = gradientColors.startColor)
-        } else {
-            colors
-        }
-    val activeIconColor = colors.activeTickColor
-    val inactiveIconColor = colors.inactiveTickColor
-    val iconSize = dimensions.iconSize
-
-    var dragging by remember { mutableStateOf(false) }
-    var systemVolume by
-        remember(audioManager) {
-            mutableIntStateOf(
-                runCatching { audioManager?.getStreamVolume(streamType) }.getOrNull() ?: minVolume
-            )
-        }
-    var value by remember(audioManager) { mutableIntStateOf(systemVolume) }
-
-    LaunchedEffect(systemVolume) {
-        if (!dragging) {
-            value = systemVolume
-        }
-    }
-    val animatedValue by
-        animateFloatAsState(
-            targetValue = value.toFloat(),
-            animationSpec = if (ValueAnimator.areAnimatorsEnabled()) spring() else snap(),
-            label = "VolumeSliderAnimatedValue",
-        )
-
-    DisposableEffect(context, audioManager) {
-        val receiver =
-            object : BroadcastReceiver() {
-                override fun onReceive(c: Context?, intent: Intent?) {
-                    if (intent?.action == AudioManager.VOLUME_CHANGED_ACTION) {
-                        val type = intent.getIntExtra(AudioManager.EXTRA_VOLUME_STREAM_TYPE, -1)
-                        if (type == streamType) {
-                            systemVolume =
-                                intent.getIntExtra(
-                                    AudioManager.EXTRA_VOLUME_STREAM_VALUE,
-                                    systemVolume,
-                                )
-                        }
-                    }
-                }
-            }
-        context.registerReceiver(
-            receiver,
-            IntentFilter(AudioManager.VOLUME_CHANGED_ACTION),
-            Context.RECEIVER_NOT_EXPORTED,
-        )
-
-        onDispose {
-            runCatching { context.unregisterReceiver(receiver) }
-        }
-    }
-
-    LaunchedEffect(audioManager) {
-        runCatching { audioManager?.getStreamVolume(streamType) }.getOrNull()?.let {
-            systemVolume = it
-        }
-    }
-
-    val interactionSource = remember { MutableInteractionSource() }
-    val hapticsViewModel: SliderHapticsViewModel? =
-        if (hapticsEnabled) {
-            rememberViewModel(traceName = "VolumeSliderHapticsViewModel") {
-                hapticsViewModelFactory.create(
-                    interactionSource,
-                    floatValueRange,
-                    Orientation.Horizontal,
-                    SliderHapticFeedbackConfig(
-                        lowerBookendScale = 0.25f,
-                        upperBookendScale = 1.0f,
-                        maxVelocityToScale = 1f /* slider progress(from 0 to 1) per sec */,
-                    ),
-                    SeekableSliderTrackerConfig(
-                        lowerBookendThreshold = 0.01f,
-                        upperBookendThreshold = 0.99f,
-                    ),
-                )
-            }
-        } else {
-            null
-        }
-
-    val iconRes =
-        if (value <= minVolume) R.drawable.ic_volume_media_mute else R.drawable.ic_volume_media
-    val painter = painterResource(iconRes)
-    val currentPainter by rememberUpdatedState(painter)
-    val trackIcon: DrawScope.(Offset, Color, Float) -> Unit = remember(iconSize) {
-        { offset, color, alpha ->
-            val rtl = layoutDirection == LayoutDirection.Rtl
-            scale(if (rtl) -1f else 1f, 1f) {
-                translate(offset.x - IconPadding.toPx() - iconSize.toSize().width, offset.y) {
-                    with(currentPainter) {
-                        draw(
-                            iconSize.toSize(),
-                            colorFilter = ColorFilter.tint(color),
-                            alpha = alpha,
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    val contentDescription = stringResource(R.string.stream_music)
-
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
-        Slider(
-            value = animatedValue,
-            valueRange = floatValueRange,
-            enabled = true,
-            colors = colors,
-            onValueChange = {
-                dragging = true
-                hapticsViewModel?.onValueChange(it)
-                val newValue = it.roundToInt().coerceIn(minVolume, safeMax)
-                if (newValue != value) {
-                    if (
-                        hapticsEnabled &&
-                            !hasRichSliderPrimitives &&
-                            (newValue <= minVolume || newValue >= safeMax)
-                    ) {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    }
-                    value = newValue
-                    setStreamVolume(audioManager, streamType, newValue)
-                }
-            },
-            onValueChangeFinished = {
-                hapticsViewModel?.onValueChangeEnded()
-                setStreamVolume(audioManager, streamType, value)
-                dragging = false
-            },
-            modifier =
-                Modifier.weight(1f)
-                    .sysuiResTag("volume_slider")
-                    .semantics(mergeDescendants = true) {
-                        this.text = AnnotatedString(contentDescription)
-                    }
-                    .sliderPercentage {
-                        (value - minVolume).toFloat() /
-                            (safeMax - minVolume).coerceAtLeast(1).toFloat()
-                    },
-            interactionSource = interactionSource,
-            thumb = {
-                SliderDefaults.Thumb(
-                    interactionSource = interactionSource,
-                    enabled = true,
-                    thumbSize = DpSize(dimensions.thumbWidth, dimensions.thumbHeight),
-                    colors = thumbColors,
-                )
-            },
-            track = { sliderState ->
-                var showIconActive by remember { mutableStateOf(true) }
-                val iconActiveAlphaAnimatable = remember {
-                    Animatable(
-                        initialValue = 1f,
-                        typeConverter = Float.VectorConverter,
-                        label = "volIconActiveAlpha",
-                    )
-                }
-                val iconInactiveAlphaAnimatable = remember {
-                    Animatable(
-                        initialValue = 0f,
-                        typeConverter = Float.VectorConverter,
-                        label = "volIconInactiveAlpha",
-                    )
-                }
-
-                LaunchedEffect(
-                    iconActiveAlphaAnimatable,
-                    iconInactiveAlphaAnimatable,
-                    showIconActive,
-                ) {
-                    if (showIconActive) {
-                        launch { iconActiveAlphaAnimatable.appear() }
-                        launch { iconInactiveAlphaAnimatable.disappear() }
-                    } else {
-                        launch { iconActiveAlphaAnimatable.disappear() }
-                        launch { iconInactiveAlphaAnimatable.appear() }
-                    }
-                }
-
-                SliderDefaults.Track(
-                    sliderState = sliderState,
-                    modifier =
-                        Modifier.height(dimensions.trackHeight).drawWithCache {
-                            val trackPath =
-                                RoundedCornerShape(trackCornerDp)
-                                    .createOutline(size, layoutDirection, this)
-                                    .toPath()
-                            val isRtl = layoutDirection == LayoutDirection.Rtl
-                            val gradientBrush: Brush? =
-                                gradientColors?.horizontal(reversed = isRtl)
-
-                            onDrawWithContent {
-                                drawContent()
-
-                                if (gradientBrush != null) {
-                                    val gapPx = ThumbTrackGapSize.toPx()
-                                    val activeWidth =
-                                        (size.width * sliderState.coercedValueAsFraction - gapPx)
-                                            .coerceIn(0f, size.width)
-                                    if (activeWidth > 0f) {
-                                        clipPath(trackPath) {
-                                            drawRect(
-                                                brush = gradientBrush,
-                                                topLeft =
-                                                    if (isRtl) {
-                                                        Offset(size.width - activeWidth, 0f)
-                                                    } else {
-                                                        Offset.Zero
-                                                    },
-                                                size = Size(activeWidth, size.height),
-                                            )
-                                        }
-                                    }
-                                }
-
-                                val yOffset = size.height / 2 - iconSize.toSize().height / 2
-                                val activeTrackStart = 0f
-                                val activeTrackEnd =
-                                    size.width * sliderState.coercedValueAsFraction -
-                                        ThumbTrackGapSize.toPx()
-                                val inactiveTrackStart =
-                                    activeTrackEnd + ThumbTrackGapSize.toPx() * 2
-                                val inactiveTrackEnd = size.width
-
-                                val activeTrackWidth = activeTrackEnd - activeTrackStart
-                                val inactiveTrackWidth = inactiveTrackEnd - inactiveTrackStart
-
-                                if (
-                                    iconSize.toSize().width <
-                                        inactiveTrackWidth - IconPadding.toPx() * 2
-                                ) {
-                                    showIconActive = false
-                                    trackIcon(
-                                        Offset(inactiveTrackEnd, yOffset),
-                                        inactiveIconColor,
-                                        iconInactiveAlphaAnimatable.value,
-                                    )
-                                } else if (
-                                    iconSize.toSize().width <
-                                        activeTrackWidth - IconPadding.toPx() * 2
-                                ) {
-                                    showIconActive = true
-                                    trackIcon(
-                                        Offset(activeTrackEnd, yOffset),
-                                        activeIconColor,
-                                        iconActiveAlphaAnimatable.value,
-                                    )
-                                }
-                            }
-                        },
-                    trackCornerSize = trackCornerDp,
-                    trackInsideCornerSize = 4.dp,
-                    drawStopIndicator = null,
-                    thumbTrackGapSize = ThumbTrackGapSize,
-                    colors = colors,
-                )
-            },
-        )
-
-        if (showRinger) {
-            Spacer(modifier = Modifier.width(dimensionResource(R.dimen.qs_tile_margin_horizontal)))
-            VolumeRingerButton(
-                hapticsEnabled = hapticsEnabled,
-                gradientColors = gradientColors,
-                buttonSize = dimensions.thumbHeight,
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun VolumeRingerButton(
-    hapticsEnabled: Boolean,
-    gradientColors: GradientColors? = null,
-    buttonSize: Dp = 52.dp,
-) {
-    val context = LocalContext.current
-    val view = LocalView.current
-    val audioManager = remember(context) { context.getSystemService(AudioManager::class.java) }
-    val hasVibrator =
-        remember(context) {
-            runCatching { context.getSystemService(Vibrator::class.java)?.hasVibrator() }
-                .getOrNull() == true
-        }
-
-    var ringerMode by
-        remember(audioManager) { mutableIntStateOf(readRingerMode(audioManager)) }
-
-    DisposableEffect(context, audioManager) {
-        val receiver =
-            object : BroadcastReceiver() {
-                override fun onReceive(c: Context?, intent: Intent?) {
-                    when (intent?.action) {
-                        AudioManager.RINGER_MODE_CHANGED_ACTION,
-                        AudioManager.INTERNAL_RINGER_MODE_CHANGED_ACTION ->
-                            ringerMode = readRingerMode(audioManager)
-                    }
-                }
-            }
-        val filter =
-            IntentFilter().apply {
-                addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
-                addAction(AudioManager.INTERNAL_RINGER_MODE_CHANGED_ACTION)
-            }
-        context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        onDispose { runCatching { context.unregisterReceiver(receiver) } }
-    }
-
-    val isOn = ringerMode != AudioManager.RINGER_MODE_SILENT
-    val ringerBrush: Brush? = if (isOn) gradientColors?.diagonal() else null
-    val motionScheme = MaterialTheme.motionScheme
-    val animatorsEnabled = ValueAnimator.areAnimatorsEnabled()
-
-    val backgroundColor by
-        animateColorAsState(
-            targetValue =
-                if (isOn) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    LocalAndroidColorScheme.current.surfaceEffect1
-                },
-            animationSpec = if (animatorsEnabled) motionScheme.defaultEffectsSpec() else snap(),
-            label = "VolumeRingerBackgroundColor",
-        )
-    val iconTint by
-        animateColorAsState(
-            targetValue =
-                if (isOn) {
-                    MaterialTheme.colorScheme.onPrimary
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-            animationSpec = if (animatorsEnabled) motionScheme.defaultEffectsSpec() else snap(),
-            label = "VolumeRingerIconTint",
-        )
-    val animatedCornerRadius by
-        animateDpAsState(
-            targetValue = if (isOn) SliderTrackRoundedCorner else buttonSize / 2,
-            animationSpec = if (animatorsEnabled) motionScheme.defaultSpatialSpec() else snap(),
-            label = "VolumeRingerCornerRadius",
-        )
-    val shapeMode = rememberSliderShapeMode()
-    val ringerShape =
-        when (shapeMode) {
-            1 -> CircleShape
-            2 -> RoundedCornerShape(12.dp)
-            3 -> RoundedCornerShape(0.dp)
-            else -> RoundedCornerShape(animatedCornerRadius)
-        }
-
-    val painterRes =
-        when (ringerMode) {
-            AudioManager.RINGER_MODE_VIBRATE -> R.drawable.ic_volume_ringer_vibrate
-            AudioManager.RINGER_MODE_SILENT -> R.drawable.ic_speaker_mute
-            else -> R.drawable.ic_speaker_on
-        }
-    val hapticConstant =
-        if (isOn) HapticFeedbackConstants.TOGGLE_ON else HapticFeedbackConstants.TOGGLE_OFF
-    val contentDescription =
-        when (ringerMode) {
-            AudioManager.RINGER_MODE_VIBRATE -> stringResource(R.string.accessibility_ringer_vibrate)
-            AudioManager.RINGER_MODE_SILENT -> stringResource(R.string.accessibility_ringer_silent)
-            else -> stringResource(R.string.stream_ring)
-        }
-
-    IconButton(
-        onClick = {
-            if (hapticsEnabled) {
-                view.performHapticFeedback(hapticConstant)
-            }
-            val next = nextRingerMode(ringerMode, hasVibrator)
-            // Can throw when DND policy access is not granted; fall back to the real state.
-            val applied = runCatching { audioManager?.ringerModeInternal = next }.isSuccess
-            ringerMode = if (applied) next else readRingerMode(audioManager)
-        },
-        modifier =
-            Modifier.size(buttonSize)
-                .clip(ringerShape)
-                .background(backgroundColor)
-                .thenIf(ringerBrush != null) { Modifier.background(ringerBrush!!) },
-    ) {
-        Icon(
-            painter = painterResource(painterRes),
-            contentDescription = contentDescription,
-            tint = iconTint,
-        )
-    }
-}
 
 private object BrightnessSliderSettingsStore {
     private val lock = Any()
@@ -1165,28 +732,6 @@ private fun readShowRingerMode(cr: ContentResolver): Boolean =
         true
     }
 
-private fun readRingerMode(audioManager: AudioManager?): Int =
-    runCatching { audioManager?.ringerModeInternal }.getOrNull()
-        ?: AudioManager.RINGER_MODE_NORMAL
-
-private fun nextRingerMode(current: Int, hasVibrator: Boolean): Int =
-    if (hasVibrator) {
-        when (current) {
-            AudioManager.RINGER_MODE_NORMAL -> AudioManager.RINGER_MODE_VIBRATE
-            AudioManager.RINGER_MODE_VIBRATE -> AudioManager.RINGER_MODE_SILENT
-            else -> AudioManager.RINGER_MODE_NORMAL
-        }
-    } else {
-        when (current) {
-            AudioManager.RINGER_MODE_NORMAL -> AudioManager.RINGER_MODE_SILENT
-            else -> AudioManager.RINGER_MODE_NORMAL
-        }
-    }
-
-/** Setting the stream volume can throw when a DND policy is active. */
-private fun setStreamVolume(audioManager: AudioManager?, streamType: Int, volume: Int) {
-    runCatching { audioManager?.setStreamVolume(streamType, volume, 0) }
-}
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -1278,10 +823,15 @@ fun BrightnessSliderContainer(
     containerColors: ContainerColors,
     dimensions: BrightnessSliderDimensions = BrightnessSliderDimensions.Default,
     drawSliderBackground: Boolean = true,
+    allowVolumeSlider: Boolean = true,
 ) {
+    val themeSpec = rememberEosQsThemeSpec()
     val volumeSliderMode = rememberVolumeSliderMode()
     val wantsBrightness = volumeSliderMode != VolumeSliderMode.VOLUME_ONLY
-    val wantsVolume = volumeSliderMode != VolumeSliderMode.OFF
+    val hasThemeRepo = EosQsThemeRepository.getOrNull() != null
+    val wantsVolume = allowVolumeSlider &&
+        themeSpec.showVolumeSlider &&
+        (hasThemeRepo || volumeSliderMode != VolumeSliderMode.OFF)
 
     val gamma = viewModel.currentBrightness.value
     // Ignore initial negative value, but keep rendering the volume slider if it is the only
@@ -1406,9 +956,35 @@ fun BrightnessSliderContainer(
         )
     }
 
+    val glassRepo =
+        LocalExpressiveGlassRepository.current ?: ExpressiveGlassRepository.getOrNull()
+    val repoGlassSpec = if (glassRepo != null) {
+        glassRepo.spec.collectAsState().value
+    } else {
+        ExpressiveGlassSpec()
+    }
+    val effectiveGlassSpec = EosQsColorTokens.resolveEffectiveTileGlassSpec(
+        repoSpec = repoGlassSpec,
+        wantsTileGlass = themeSpec.fillStyle == QsFillStyle.GLASS,
+    )
+    val volGradientEnabled = rememberGradientEnabled(Settings.System.QS_BRIGHTNESS_SLIDER_GRADIENT)
+    val volGradientColors = rememberGradientColors().takeIf { volGradientEnabled }
+    val outlineBorderColor = if (themeSpec.fillStyle == QsFillStyle.OUTLINE) {
+        MaterialTheme.colorScheme.outline
+    } else {
+        null
+    }
+
     val volumeSlider: @Composable () -> Unit = {
-        VolumeSlider(
+        EosQsVolumeSliderBar(
+            hapticsEnabled = rememberSliderHapticsEnabled(),
+            showRingerOverride = rememberShowRingerMode(),
+            trackCornerDp = trackCornerDp,
+            glassSpec = effectiveGlassSpec,
+            outlineBorderColor = outlineBorderColor,
+            dimensions = dimensions,
             hapticsViewModelFactory = viewModel.hapticsViewModelFactory,
+            gradientColors = volGradientColors,
             modifier =
                 Modifier.borderOnFocus(
                         color = MaterialTheme.colorScheme.secondary,
@@ -1423,7 +999,6 @@ fun BrightnessSliderContainer(
                         )
                     }
                     .fillMaxWidth(),
-            dimensions = dimensions,
         )
     }
 

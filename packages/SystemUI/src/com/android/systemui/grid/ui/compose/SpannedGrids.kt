@@ -111,11 +111,25 @@ fun VerticalSpannedGrid(
     rowSpacing: Dp,
     spans: List<Int>,
     modifier: Modifier = Modifier,
+    rowSpans: List<Int>? = null,
     keys: (spanIndex: Int) -> Any = { it },
     composables:
         @Composable
         BoxScope.(spanIndex: Int, column: Int, isFirstInRow: Boolean, isLastInRow: Boolean) -> Unit,
 ) {
+    if (rowSpans != null && rowSpans.size == spans.size && rowSpans.any { it > 1 }) {
+        VerticalTwoDimSpannedGrid(
+            columns = columns,
+            columnSpacing = columnSpacing,
+            rowSpacing = rowSpacing,
+            colSpans = spans,
+            rowSpans = rowSpans,
+            modifier = modifier,
+            keys = keys,
+            composables = composables,
+        )
+        return
+    }
     SpannedGrid(
         primarySpaces = columns,
         crossAxisSpacing = columnSpacing,
@@ -126,6 +140,178 @@ fun VerticalSpannedGrid(
         keys = keys,
         composables = composables,
     )
+}
+
+@Composable
+private fun VerticalTwoDimSpannedGrid(
+    columns: Int,
+    columnSpacing: Dp,
+    rowSpacing: Dp,
+    colSpans: List<Int>,
+    rowSpans: List<Int>,
+    modifier: Modifier = Modifier,
+    keys: (spanIndex: Int) -> Any = { it },
+    composables:
+        @Composable
+        BoxScope.(spanIndex: Int, column: Int, isFirstInRow: Boolean, isLastInRow: Boolean) -> Unit,
+) {
+    val crossAxisArrangement = Arrangement.spacedBy(columnSpacing)
+    colSpans.forEachIndexed { index, span ->
+        check(span in 1..columns) {
+            "Span out of bounds at $index: $span not in 1..$columns"
+        }
+    }
+    val placement = remember(columns, colSpans, rowSpans) {
+        val occupied = ArrayList<BooleanArray>()
+        val placedRows = IntArray(colSpans.size)
+        val placedCols = IntArray(colSpans.size)
+        val placedRowSpans = IntArray(colSpans.size)
+        var cursorRow = 0
+
+        fun ensureRows(needed: Int) {
+            while (occupied.size < needed) {
+                occupied.add(BooleanArray(columns))
+            }
+        }
+
+        fun canPlace(r: Int, c: Int, w: Int, h: Int): Boolean {
+            if (c + w > columns) return false
+            ensureRows(r + h)
+            for (dr in 0 until h) {
+                for (dc in 0 until w) {
+                    if (occupied[r + dr][c + dc]) return false
+                }
+            }
+            return true
+        }
+
+        for (i in colSpans.indices) {
+            val w = colSpans[i].coerceIn(1, columns)
+            val h = rowSpans[i].coerceIn(1, 2)
+            var foundR = cursorRow
+            var foundC = 0
+            var found = false
+            while (!found) {
+                for (c in 0..(columns - w)) {
+                    if (canPlace(foundR, c, w, h)) {
+                        foundC = c
+                        found = true
+                        break
+                    }
+                }
+                if (!found) foundR++
+            }
+            for (dr in 0 until h) {
+                for (dc in 0 until w) {
+                    occupied[foundR + dr][foundC + dc] = true
+                }
+            }
+            placedRows[i] = foundR
+            placedCols[i] = foundC
+            placedRowSpans[i] = h
+            cursorRow = foundR
+        }
+        val totalRows = colSpans.indices.maxOfOrNull { placedRows[it] + placedRowSpans[it] } ?: 0
+        Triple(placedRows, placedCols, totalRows)
+    }
+
+    val placedRows = placement.first
+    val placedCols = placement.second
+    val totalRows = placement.third
+    val slotPositionsAndSizesCache = remember {
+        object {
+            var sizes = IntArray(0)
+            var positions = IntArray(0)
+        }
+    }
+
+    Layout(
+        {
+            colSpans.indices.forEach { spanIndex ->
+                key(keys(spanIndex)) {
+                    val col = placedCols[spanIndex]
+                    val colSpan = colSpans[spanIndex].coerceIn(1, columns)
+                    Box(
+                        Modifier.semantics {
+                            collectionItemInfo = CollectionItemInfo(spanIndex, 1, 0, 1)
+                        }
+                    ) {
+                        composables(
+                            spanIndex,
+                            col,
+                            col == 0,
+                            col + colSpan >= columns,
+                        )
+                    }
+                }
+            }
+        },
+        modifier.semantics { collectionInfo = CollectionInfo(colSpans.size, 1) },
+    ) { measurables, constraints ->
+        val crossAxisSize = constraints.maxWidth
+        check(crossAxisSize != Constraints.Infinity) { "Width must be constrained" }
+        if (slotPositionsAndSizesCache.sizes.size != columns) {
+            slotPositionsAndSizesCache.sizes = IntArray(columns)
+            slotPositionsAndSizesCache.positions = IntArray(columns)
+        }
+        calculateCellsCrossAxisSize(
+            crossAxisSize,
+            columns,
+            columnSpacing.roundToPx(),
+            slotPositionsAndSizesCache.sizes,
+        )
+        val cellSizes = slotPositionsAndSizesCache.sizes
+        with(crossAxisArrangement) {
+            arrange(
+                crossAxisSize,
+                cellSizes,
+                LayoutDirection.Ltr,
+                slotPositionsAndSizesCache.positions,
+            )
+        }
+        val startPositions = slotPositionsAndSizesCache.positions
+        val rowSpacingPx = rowSpacing.roundToPx()
+
+        val placeables = measurables.fastMapIndexed { index, measurable ->
+            val w = colSpans[index].coerceIn(1, columns)
+            val widthPx = calculateWidth(cellSizes, startPositions, placedCols[index], w)
+            measurable.measure(
+                Constraints(
+                    minWidth = widthPx,
+                    maxWidth = widthPx,
+                    maxHeight = Constraints.Infinity,
+                )
+            )
+        }
+
+        var unitRowHeight = 0
+        for (i in placeables.indices) {
+            if (rowSpans[i].coerceIn(1, 2) == 1) {
+                unitRowHeight = max(unitRowHeight, placeables[i].height)
+            }
+        }
+        if (unitRowHeight == 0 && placeables.isNotEmpty()) {
+            for (i in placeables.indices) {
+                val h = rowSpans[i].coerceIn(1, 2)
+                val perRow = ((placeables[i].height - (h - 1) * rowSpacingPx) / h).coerceAtLeast(0)
+                unitRowHeight = max(unitRowHeight, perRow)
+            }
+        }
+
+        val totalHeight = if (totalRows == 0) {
+            0
+        } else {
+            totalRows * unitRowHeight + (totalRows - 1) * rowSpacingPx
+        }.coerceAtMost(constraints.maxHeight)
+
+        layout(crossAxisSize, totalHeight) {
+            placeables.forEachIndexed { index, placeable ->
+                val x = startPositions[placedCols[index]]
+                val y = placedRows[index] * (unitRowHeight + rowSpacingPx)
+                placeable.placeRelative(x, y)
+            }
+        }
+    }
 }
 
 @Composable

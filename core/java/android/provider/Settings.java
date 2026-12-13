@@ -8000,6 +8000,28 @@ public final class Settings {
         public static final String EOS_GLASS_SURFACES = "eos_glass_surfaces";
 
         /**
+         * Expressive QS Studio active preset (0=Expressive, 1=Classic, 2=Liquid Glass,
+         * 3=Bento, 4=Blueprint Outline, 5=Soft Tonal).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_QS_PRESET = "eos_qs_preset";
+
+        /**
+         * Compact JSON specification for Expressive QS Studio overrides and tile spans.
+         */
+        @Hide
+        @Readable
+        public static final String EOS_QS_THEME_SPEC = "eos_qs_theme_spec";
+
+        /**
+         * JSON array of user-saved named Expressive QS Studio themes.
+         */
+        @Hide
+        @Readable
+        public static final String EOS_QS_SAVED_THEMES = "eos_qs_saved_themes";
+
+        /**
          * Keys we no longer back up under the current schema, but want to continue to
          * process when restoring historical backup datasets.
          *

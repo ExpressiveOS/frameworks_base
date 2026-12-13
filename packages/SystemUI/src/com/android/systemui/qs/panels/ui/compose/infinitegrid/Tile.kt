@@ -76,6 +76,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.semantics.Role
@@ -110,6 +111,17 @@ import com.android.systemui.eos.glass.model.GlassSurface
 import com.android.systemui.eos.glass.ui.LocalExpressiveGlassRepository
 import com.android.systemui.eos.glass.ui.expressiveGlass
 import com.android.systemui.eos.glass.ui.resolveQsTileGlassColor
+import android.graphics.Color as AndroidColor
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toArgb
+import com.android.systemui.qs.panels.shared.model.EosQsColorTokens
+import com.android.systemui.qs.panels.shared.model.EosQsPaletteSpec
+import com.android.systemui.qs.panels.shared.model.EosQsPreset
+import com.android.systemui.qs.panels.shared.model.QsFillStyle
+import com.android.systemui.qs.panels.shared.model.QsLabelMode
+import com.android.systemui.qs.panels.ui.compose.rememberEosQsThemeSpec
 import com.android.systemui.gradient.diagonal
 import com.android.systemui.gradient.rememberGradientColors
 import com.android.systemui.gradient.rememberGradientEnabled
@@ -189,6 +201,7 @@ fun ContentScope.Tile(
     requestToggleTextFeedback: (TileSpec) -> Unit = {},
     detailsViewModel: DetailsViewModel?,
     enableRevealEffect: Boolean = false,
+    heightSpan: Int = 1,
 ) {
     trace(tile.traceName) {
         val currentBounceableInfo by rememberUpdatedState(bounceableInfo)
@@ -210,8 +223,105 @@ fun ContentScope.Tile(
                 tile.state.collect { value = it.toIconProvider() }
             }
 
+        val themeSpec = rememberEosQsThemeSpec()
+        val legacyClassicStyle = rememberQSPanelStyle()
+        val legacyLabelHide = rememberQSTileLabelHide()
+        val legacyIconShapeKey = rememberQSTileIconShapeKey()
+        val shapeMode = rememberTileShapeMode()
+        val isStockMode = themeSpec.isStockTileAppearance() && !legacyClassicStyle
+
+        val classicStyle = legacyClassicStyle ||
+            themeSpec.preset == EosQsPreset.CLASSIC ||
+            themeSpec.labelMode == QsLabelMode.BELOW
+        val labelHide = (classicStyle && legacyLabelHide) ||
+            themeSpec.labelMode == QsLabelMode.HIDDEN
+        val iconShapeKey = if (!isStockMode ||
+            themeSpec.iconShapeKey != QSTileIconShapes.DEFAULT_KEY
+        ) {
+            themeSpec.iconShapeKey
+        } else {
+            legacyIconShapeKey
+        }
+
+        val glassRepo =
+            LocalExpressiveGlassRepository.current ?: ExpressiveGlassRepository.getOrNull()
+        val repoGlassSpec = if (glassRepo != null) {
+            glassRepo.spec.collectAsState().value
+        } else {
+            ExpressiveGlassSpec()
+        }
+        val effectiveGlassSpec = EosQsColorTokens.resolveEffectiveTileGlassSpec(
+            repoSpec = repoGlassSpec,
+            wantsTileGlass = themeSpec.fillStyle == QsFillStyle.GLASS,
+        )
+        val glassTilesActive = effectiveGlassSpec.isSurfaceActive(GlassSurface.QS_TILES)
+        val isLightTheme = !isSystemInDarkTheme()
+
         val tileGradient = rememberQSTileGradient()
-        val colors = TileDefaults.getColorForState(uiState, iconOnly, tileGradient)
+        val isDualTarget = uiState.handlesToggleClick
+        val isTallCard = heightSpan > 1 && !iconOnly && !classicStyle
+        val stockColors = TileDefaults.getColorForState(uiState, iconOnly, tileGradient)
+
+        val colors: TileColors
+        val borderColor: Color?
+        val borderWidth: Dp
+        if (isStockMode) {
+            colors = stockColors
+            borderColor = null
+            borderWidth = 0.dp
+        } else {
+            val cs = MaterialTheme.colorScheme
+            val acs = LocalAndroidColorScheme.current
+            val palette = EosQsPaletteSpec(
+                primary = cs.primary.toArgb(),
+                onPrimary = cs.onPrimary.toArgb(),
+                primaryContainer = cs.primaryContainer.toArgb(),
+                onPrimaryContainer = cs.onPrimaryContainer.toArgb(),
+                secondaryContainer = cs.secondaryContainer.toArgb(),
+                onSecondaryContainer = cs.onSecondaryContainer.toArgb(),
+                surfaceBackdrop = if (repoGlassSpec.pureBlackDarkActive) {
+                    AndroidColor.BLACK
+                } else {
+                    cs.surface.toArgb()
+                },
+                surfaceEffect1 = acs.surfaceEffect1.toArgb(),
+                surfaceEffect2 = acs.surfaceEffect2.toArgb(),
+                surfaceContainerLow = cs.surfaceContainerLow.toArgb(),
+                surfaceContainerHigh = cs.surfaceContainerHigh.toArgb(),
+                onSurface = cs.onSurface.toArgb(),
+                onSurfaceVariant = cs.onSurfaceVariant.toArgb(),
+                outline = cs.outline.toArgb(),
+                outlineVariant = cs.outlineVariant.toArgb(),
+                isLightTheme = isLightTheme,
+                pureBlackDark = repoGlassSpec.pureBlackDarkActive,
+            )
+            val resolved = EosQsColorTokens.resolveArgb(
+                palette = palette,
+                spec = themeSpec,
+                isActive = uiState.visualState == STATE_ACTIVE,
+                isUnavailable = uiState.visualState != STATE_ACTIVE &&
+                    uiState.visualState != STATE_INACTIVE,
+                isDualTarget = isDualTarget,
+                iconOnly = iconOnly,
+            )
+            val useGrad = tileGradient != null &&
+                themeSpec.fillStyle == QsFillStyle.SOLID_ACCENT &&
+                uiState.visualState == STATE_ACTIVE
+            colors = TileColors(
+                background = Color(resolved.background),
+                iconBackground = Color(resolved.iconBackground),
+                label = Color(resolved.label),
+                secondaryLabel = Color(resolved.secondaryLabel),
+                icon = Color(resolved.icon),
+                outline = Color(resolved.outline),
+                classicLabel = Color(resolved.classicLabel),
+                classicSecondaryLabel = Color(resolved.classicSecondaryLabel),
+                backgroundGradient = if (useGrad) tileGradient else null,
+            )
+            borderColor = resolved.border?.let { Color(it) }
+            borderWidth = resolved.borderWidthDp.dp
+        }
+
         val hapticsViewModel: TileHapticsViewModel? =
             if (rememberTileHaptic()) {
                 rememberViewModel(traceName = "TileHapticsViewModel") {
@@ -221,31 +331,54 @@ fun ContentScope.Tile(
                 null
             }
 
-        val classicStyle = rememberQSPanelStyle()
-        val iconShapeKey = rememberQSTileIconShapeKey()
-        val labelHide = classicStyle && rememberQSTileLabelHide()
-        val tileHeight = if (!classicStyle || labelHide) {
+        val rowSpacing = dimensionResource(R.dimen.qs_tile_margin_vertical)
+        val baseTileHeight = if (isStockMode) {
             CommonTileDefaults.TileHeight
         } else {
-            CommonTileDefaults.TileHeight + 32.dp
+            themeSpec.tileHeightDp.dp
+        }
+        val tileHeight = when {
+            classicStyle && !labelHide -> baseTileHeight + 32.dp
+            classicStyle -> baseTileHeight
+            heightSpan > 1 -> (baseTileHeight * heightSpan) + (rowSpacing * (heightSpan - 1))
+            else -> baseTileHeight
         }
 
-        val shapeMode = rememberTileShapeMode()
         val animationStyle = rememberQSTileAnimationStyle()
-        val wantCircle = shapeMode == 4 && iconOnly
+        val wantCircle = isStockMode && shapeMode == 4 && iconOnly
         val motionScheme = MaterialTheme.motionScheme
         val animatorsEnabled = ValueAnimator.areAnimatorsEnabled()
-        val tileShape =
+        val tileShape = if (isStockMode) {
             if (wantCircle && !classicStyle) CircleShape
             else TileDefaults.animateTileShapeAsState(uiState, shapeMode).value
-        val animatedColor by
+        } else {
+            val pct = if (uiState.visualState == STATE_ACTIVE) {
+                themeSpec.activeCornerPercent
+            } else {
+                themeSpec.inactiveCornerPercent
+            }
+            val targetCorner = (baseTileHeight * (pct / 100f)).coerceIn(0.dp, baseTileHeight / 2f)
+            val animatedCorner by animateDpAsState(
+                targetValue = targetCorner,
+                animationSpec = if (animatorsEnabled) motionScheme.defaultSpatialSpec() else snap(),
+                label = "EosQsTileCorner",
+            )
+            RoundedCornerShape(animatedCorner)
+        }
+        val animatedColorState =
             animateColorAsState(
                 targetValue = colors.background,
                 animationSpec =
                     if (animatorsEnabled) motionScheme.defaultEffectsSpec() else snap(),
                 label = "QSTileBackgroundColor",
             )
-        val isDualTarget = uiState.handlesToggleClick
+        val animatedBorderState =
+            animateColorAsState(
+                targetValue = borderColor ?: Color.Transparent,
+                animationSpec =
+                    if (animatorsEnabled) motionScheme.defaultEffectsSpec() else snap(),
+                label = "EosQsTileBorderColor",
+            )
         val interactionSource = remember { MutableInteractionSource() }
 
         // Bounce the tile's container if it is toggleable and is not a large
@@ -287,35 +420,43 @@ fun ContentScope.Tile(
             contentRevealModifier = Modifier
         }
 
-        val glassRepo =
-            LocalExpressiveGlassRepository.current ?: ExpressiveGlassRepository.getOrNull()
-        val glassSpec = if (glassRepo != null) {
-            glassRepo.spec.collectAsState().value
-        } else {
-            ExpressiveGlassSpec()
-        }
-        val glassTilesActive = glassSpec.isSurfaceActive(GlassSurface.QS_TILES)
-        val isLightTheme = !isSystemInDarkTheme()
         val outerShape = if (wantCircle && !classicStyle) RoundedCornerShape(0.dp) else tileShape
         val outerColor: () -> Color =
             if (wantCircle || classicStyle) {
                 { Color.Transparent }
             } else {
                 {
+                    val curColor = animatedColorState.value
                     if (glassTilesActive) {
                         resolveQsTileGlassColor(
-                            baseColor = animatedColor,
+                            baseColor = curColor,
                             labelColor = colors.label,
                             secondaryLabelColor = colors.secondaryLabel,
                             iconColor = colors.icon,
-                            spec = glassSpec,
+                            spec = effectiveGlassSpec,
                             includeIconContrast = !(isDualTarget && !iconOnly),
                         )
                     } else {
-                        animatedColor
+                        curColor
                     }
                 }
             }
+        val outlineStrokeModifier = if (borderColor != null && borderWidth > 0.dp) {
+            Modifier.drawWithCache {
+                val stroke = Stroke(width = borderWidth.toPx())
+                val outline = tileShape.createOutline(size, layoutDirection, this)
+                onDrawWithContent {
+                    drawContent()
+                    drawOutline(
+                        outline = outline,
+                        color = animatedBorderState.value,
+                        style = stroke,
+                    )
+                }
+            }
+        } else {
+            Modifier
+        }
         val focusBorderColor = MaterialTheme.colorScheme.secondary
 
         val expandable =
@@ -423,6 +564,23 @@ fun ContentScope.Tile(
                             }
                     }
                 if (wantCircle || classicStyle) {
+                    val classicIconShape = remember(iconShapeKey) {
+                        QSTileIconShapes.shapeForKey(iconShapeKey)
+                    }
+                    val classicGlassMod = if (classicStyle && glassTilesActive) {
+                        Modifier.expressiveGlass(
+                            surface = GlassSurface.QS_TILES,
+                            shape = classicIconShape,
+                            repository = glassRepo,
+                            isLightTheme = isLightTheme,
+                            cornerRadiusFallbackPx = with(LocalDensity.current) {
+                                (baseTileHeight * 0.35f).toPx()
+                            },
+                            specOverride = effectiveGlassSpec,
+                        )
+                    } else {
+                        Modifier
+                    }
                     Box(if (classicStyle) Modifier.fillMaxWidth() else Modifier.fillMaxSize()) {
                         Box(
                             modifier = Modifier
@@ -433,17 +591,6 @@ fun ContentScope.Tile(
                                         .align(Alignment.TopCenter)
                                         .clip(RoundedCornerShape(16.dp))
                                 }
-                                .then(
-                                    if (classicStyle && glassTilesActive) {
-                                        Modifier.expressiveGlass(
-                                            surface = GlassSurface.QS_TILES,
-                                            shape = RoundedCornerShape(16.dp),
-                                            isLightTheme = isLightTheme,
-                                        )
-                                    } else {
-                                        Modifier
-                                    }
-                                )
                                 .thenIf(!classicStyle) {
                                     Modifier
                                         .size(tileHeight)
@@ -453,18 +600,19 @@ fun ContentScope.Tile(
                                             colors.backgroundGradient?.let {
                                                 Modifier.background(it)
                                             } ?: Modifier.drawBehind {
+                                                val cur = animatedColorState.value
                                                 val fill = if (glassTilesActive) {
                                                     resolveQsTileGlassColor(
-                                                        baseColor = animatedColor,
+                                                        baseColor = cur,
                                                         labelColor = colors.label,
                                                         secondaryLabelColor =
                                                             colors.secondaryLabel,
                                                         iconColor = colors.icon,
-                                                        spec = glassSpec,
+                                                        spec = effectiveGlassSpec,
                                                         includeIconContrast = true,
                                                     )
                                                 } else {
-                                                    animatedColor
+                                                    cur
                                                 }
                                                 drawRect(color = fill)
                                             }
@@ -475,7 +623,9 @@ fun ContentScope.Tile(
                                         Modifier.expressiveGlass(
                                             surface = GlassSurface.QS_TILES,
                                             shape = CircleShape,
+                                            repository = glassRepo,
                                             isLightTheme = isLightTheme,
+                                            specOverride = effectiveGlassSpec,
                                         )
                                     } else {
                                         Modifier
@@ -493,7 +643,7 @@ fun ContentScope.Tile(
                         ) {
                             val iconProvider: Context.() -> Icon = { getTileIcon(icon = icon) }
                             if (!classicStyle) {
-                                 SmallTileContent(
+                                SmallTileContent(
                                     iconProvider = iconProvider,
                                     color = colors.icon,
                                     modifier =
@@ -509,6 +659,24 @@ fun ContentScope.Tile(
                                     iconShapeKey = iconShapeKey,
                                     colors = colors,
                                     labelHide = labelHide,
+                                    iconBoxSize = baseTileHeight,
+                                    fillColorProvider = if (glassTilesActive) {
+                                        { c ->
+                                            resolveQsTileGlassColor(
+                                                baseColor = c,
+                                                labelColor = colors.label,
+                                                secondaryLabelColor = colors.secondaryLabel,
+                                                iconColor = colors.icon,
+                                                spec = effectiveGlassSpec,
+                                                includeIconContrast = true,
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    borderColor = borderColor,
+                                    borderWidth = borderWidth,
+                                    glassOverlayModifier = classicGlassMod,
                                     modifier =
                                         Modifier.align(Alignment.TopCenter).bounceScale {
                                             currentBounceableInfo.bounceable.iconBounceScale
@@ -524,6 +692,7 @@ fun ContentScope.Tile(
                             shape = tileShape,
                             repository = glassRepo,
                             isLightTheme = isLightTheme,
+                            specOverride = effectiveGlassSpec,
                         )
                     } else {
                         Modifier
@@ -535,10 +704,11 @@ fun ContentScope.Tile(
                         accessibilityUiState = uiState.accessibilityUiState,
                         iconOnly = iconOnly,
                         isDualTarget = isDualTarget,
-                        modifier = contentRevealModifier,
+                        modifier = contentRevealModifier.then(outlineStrokeModifier),
                         enabled = isTileEnabled,
                         gradient = colors.backgroundGradient,
                         glassOverlayModifier = tileGlassModifier,
+                        tileHeight = tileHeight,
                     ) {
                         val iconProvider: Context.() -> Icon = { getTileIcon(icon = icon) }
                         if (iconOnly) {
@@ -552,6 +722,17 @@ fun ContentScope.Tile(
                             )
                         } else {
                             val iconShape by TileDefaults.animateIconShapeAsState(uiState, shapeMode)
+                            val customIconShape = if (
+                                !isStockMode &&
+                                iconShapeKey != QSTileIconShapes.DEFAULT_KEY &&
+                                iconShapeKey !in QSTileIconShapes.NO_BACKGROUND_KEYS
+                            ) {
+                                remember(iconShapeKey) {
+                                    QSTileIconShapes.shapeForKey(iconShapeKey)
+                                }
+                            } else {
+                                iconShape
+                            }
                             val secondaryClick: (() -> Unit)? =
                                 {
                                         hapticsViewModel?.setTileInteractionState(
@@ -567,6 +748,9 @@ fun ContentScope.Tile(
                                 sideDrawable = uiState.sideDrawable,
                                 colors = colors,
                                 iconShape = iconShape,
+                                iconBackingShape = customIconShape,
+                                hideLabels = labelHide,
+                                isTallCard = isTallCard,
                                 toggleClick = secondaryClick,
                                 onLongClick = longClick,
                                 accessibilityUiState = uiState.accessibilityUiState,
@@ -627,12 +811,13 @@ fun TileContainer(
     enabled: Boolean = true,
     gradient: Brush? = null,
     glassOverlayModifier: Modifier = Modifier,
+    tileHeight: Dp = TileHeight,
     content: @Composable BoxScope.() -> Unit,
 ) {
     Box(
         modifier =
             modifier
-                .height(TileHeight)
+                .height(tileHeight)
                 .fillMaxWidth()
                 .thenIf(gradient != null && (!isDualTarget || iconOnly)) {
                     Modifier.drawBehind { drawRect(brush = gradient!!) }

@@ -318,5 +318,10 @@ public class SystemSettingsValidators {
         VALIDATORS.put(System.EOS_GLASS_TILT_ENABLED, BOOLEAN_VALIDATOR);
         VALIDATORS.put(System.EOS_GLASS_TOUCH_GLOW, BOOLEAN_VALIDATOR);
         VALIDATORS.put(System.EOS_GLASS_SURFACES, ANY_STRING_VALIDATOR);
+        VALIDATORS.put(
+                System.EOS_QS_PRESET,
+                new DiscreteValueValidator(new String[] {"0", "1", "2", "3", "4", "5"}));
+        VALIDATORS.put(System.EOS_QS_THEME_SPEC, ANY_STRING_VALIDATOR);
+        VALIDATORS.put(System.EOS_QS_SAVED_THEMES, ANY_STRING_VALIDATOR);
     }
 }

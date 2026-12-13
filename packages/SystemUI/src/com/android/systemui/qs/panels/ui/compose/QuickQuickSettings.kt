@@ -49,7 +49,10 @@ fun ContentScope.QuickQuickSettings(
     val tiles = sizedTiles.fastMap { it.tile }
     val squishiness by viewModel.squishinessViewModel.squishiness.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    val classicStyle = rememberQSPanelStyle()
+    val themeSpec = rememberEosQsThemeSpec()
+    val classicStyle = rememberQSPanelStyle() ||
+        themeSpec.preset == com.android.systemui.qs.panels.shared.model.EosQsPreset.CLASSIC ||
+        themeSpec.labelMode == com.android.systemui.qs.panels.shared.model.QsLabelMode.BELOW
 
     Box(modifier = modifier) {
         GridAnchor()

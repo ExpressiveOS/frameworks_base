@@ -20,6 +20,9 @@ import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import com.android.systemui.haptics.msdl.qs.TileHapticsViewModel
+import com.android.systemui.qs.panels.data.repository.EosQsThemeRepository
+import com.android.systemui.qs.panels.shared.model.EosQsThemeSpec
+import kotlinx.coroutines.flow.flowOf
 import com.android.systemui.lifecycle.HydratedActivatable
 import com.android.systemui.media.controls.ui.controller.MediaHierarchyManager.Companion.LOCATION_QQS
 import com.android.systemui.media.remedia.ui.compose.MediaUiBehavior
@@ -54,6 +57,9 @@ constructor(
         get() = qsColumnsViewModel.columns
 
     private val largeTiles by iconTilesViewModel.largeTiles.hydratedStateOf()
+    private val themeSpec by (
+        EosQsThemeRepository.getOrNull()?.themeSpec ?: flowOf(EosQsThemeSpec())
+    ).hydratedStateOf(initialValue = EosQsThemeSpec())
 
     private val rows: Int
         get() =
@@ -91,7 +97,11 @@ constructor(
         fun create(): QuickQuickSettingsViewModel
     }
 
-    private fun TileSpec.width(): Int = if (largeTiles.contains(this)) largeTilesSpan else 1
+    private fun TileSpec.width(): Int {
+        val custom = themeSpec.spanFor(this.spec)?.width
+        if (custom != null) return custom.coerceIn(1, columns.coerceAtLeast(1))
+        return if (largeTiles.contains(this)) largeTilesSpan else 1
+    }
 
     companion object {
         /** Behavior of the media carousel in quick quick settings */

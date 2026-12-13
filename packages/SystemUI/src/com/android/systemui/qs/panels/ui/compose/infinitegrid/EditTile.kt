@@ -213,8 +213,19 @@ import com.android.systemui.qs.panels.ui.compose.infinitegrid.EditModeTileDefaul
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.EditModeTileDefaults.CurrentTilesGridPadding
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.EditModeTileDefaults.GridBackgroundCornerRadius
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.EditModeTileDefaults.TilePlacementSpec
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.testTag
+import com.android.systemui.qs.panels.shared.model.EosQsPreset
+import com.android.systemui.qs.panels.shared.model.QsFillStyle
+import com.android.systemui.qs.panels.shared.model.QsLabelMode
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.rememberTileShapeMode
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.rememberQSPanelStyle
+import com.android.systemui.qs.panels.ui.compose.rememberEosQsThemeSpec
 import com.android.systemui.qs.panels.ui.compose.selection.InteractiveTileContainer
 import com.android.systemui.qs.panels.ui.compose.selection.MutableSelectionState
 import com.android.systemui.qs.panels.ui.compose.selection.QSDragAnchorsData
@@ -295,6 +306,11 @@ fun DefaultEditTileGrid(
             null
         }
     val selectionState = rememberSelectionState()
+    var showCustomizer by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = showCustomizer) {
+        showCustomizer = false
+    }
 
     AutoSelectTiles(listState, selectionState)
 
@@ -382,6 +398,11 @@ fun DefaultEditTileGrid(
                     scrollBehavior = scrollBehavior,
                     collapsibleActions = topBarActions,
                     actions = {
+                        CustomizePillButton(
+                            expanded = showCustomizer,
+                            onClick = { showCustomizer = !showCustomizer },
+                        )
+
                         undoAction()
 
                         AnimatedVisibility(
@@ -412,7 +433,8 @@ fun DefaultEditTileGrid(
             CompositionLocalProvider(
                 LocalOverscrollFactory provides rememberOffsetOverscrollEffectFactory()
             ) {
-                NavBarInsetScrollZone {
+                Box(Modifier.fillMaxSize()) {
+                    NavBarInsetScrollZone {
                     val editTab: @Composable ColumnScope.(innerPadding: PaddingValues) -> Unit =
                         { innerPadding ->
                             EditTab(
@@ -477,6 +499,22 @@ fun DefaultEditTileGrid(
                         ) {
                             editTab(innerPadding)
                         }
+                    }
+                    }
+
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showCustomizer,
+                        enter = slideInVertically { it } + fadeIn(),
+                        exit = slideOutVertically { it } + fadeOut(),
+                        modifier = Modifier.align(Alignment.BottomCenter).zIndex(3f),
+                    ) {
+                        EosQsCustomizerSheet(
+                            selectedTileSpec = selectionState.selection,
+                            onResizeTile = { spec, toIcon ->
+                                onEditAction(EditAction.ResizeTile(spec, toIcon))
+                            },
+                            onClose = { showCustomizer = false },
+                        )
                     }
                 }
             }
@@ -827,6 +865,56 @@ private fun TopBarSubtitle(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
+private fun CustomizePillButton(
+    expanded: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val view = LocalView.current
+    val bgColor = if (expanded) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        LocalAndroidColorScheme.current.surfaceEffect1
+    }
+    val fgColor = if (expanded) {
+        MaterialTheme.colorScheme.onPrimary
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = spacedBy(4.dp),
+        modifier = modifier
+            .testTag("eos_qs_customize_pill")
+            .heightIn(min = 40.dp)
+            .clip(RoundedCornerShape(percent = 50))
+            .background(bgColor)
+            .clickable {
+                view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                onClick()
+            }
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .semantics {
+                role = Role.Button
+                selected = expanded
+            },
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Tune,
+            contentDescription = null,
+            tint = fgColor,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text = stringResource(R.string.eos_qs_customize_pill),
+            color = fgColor,
+            style = MaterialTheme.typography.labelLarge,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
 private fun RemoveButton(
     enabled: Boolean,
     modifier: Modifier = Modifier,
@@ -898,10 +986,19 @@ private fun CurrentTilesGrid(
     onEditAction: (EditAction) -> Unit,
 ) {
     val currentListState by rememberUpdatedState(listState)
+    val themeSpec = rememberEosQsThemeSpec()
+    val legacyClassic = rememberQSPanelStyle()
+    val isStockMode = themeSpec.isStockTileAppearance() && !legacyClassic
+    val effectiveTileHeight = if (isStockMode) TileHeight else themeSpec.tileHeightDp.dp
     val totalRows = listState.tiles.lastOrNull()?.row ?: 0
     val totalHeight by
         animateDpAsState(
-            gridHeight(totalRows + 1, TileHeight, TileArrangementPadding, CurrentTilesGridPadding),
+            gridHeight(
+                totalRows + 1,
+                effectiveTileHeight,
+                TileArrangementPadding,
+                CurrentTilesGridPadding,
+            ),
             animationSpec =
                 if (ValueAnimator.areAnimatorsEnabled()) {
                     MaterialTheme.motionScheme.defaultSpatialSpec<Dp>()
@@ -1261,8 +1358,36 @@ private fun LazyGridItemScope.TileGridCell(
     val tileState by rememberTileState(cell.tile, selectionState)
     val resizingState = rememberResizingState(cell.tile.tileSpec, cell.isIcon)
     val panelStyle = rememberQSPanelStyle()
+    val themeSpec = rememberEosQsThemeSpec()
+    val isStockMode = themeSpec.isStockTileAppearance() && !panelStyle
+    val effectiveClassic = panelStyle ||
+        themeSpec.preset == EosQsPreset.CLASSIC ||
+        themeSpec.labelMode == QsLabelMode.BELOW
+    val effectiveTileHeight = if (isStockMode) TileHeight else themeSpec.tileHeightDp.dp
+    val cellCornerRadius = if (isStockMode) {
+        InactiveTileCornerRadius
+    } else {
+        val pct = if (cell.isIcon) {
+            themeSpec.inactiveCornerPercent
+        } else {
+            themeSpec.activeCornerPercent
+        }
+        (effectiveTileHeight * (pct / 100f)).coerceIn(0.dp, effectiveTileHeight / 2f)
+    }
+    val customIconShape: Shape? = if (
+        !isStockMode &&
+        themeSpec.iconShapeKey != QSTileIconShapes.DEFAULT_KEY &&
+        themeSpec.iconShapeKey !in QSTileIconShapes.NO_BACKGROUND_KEYS
+    ) {
+        remember(themeSpec.iconShapeKey) {
+            QSTileIconShapes.shapeForKey(themeSpec.iconShapeKey)
+        }
+    } else {
+        null
+    }
+    val cellSpanHeight = themeSpec.spanFor(cell.tile.tileSpec.spec)?.height ?: 1
     val progress: () -> Float = {
-        if (panelStyle) {
+        if (effectiveClassic) {
             0f
         } else if (tileState == TileState.Selected) {
             resizingState.progress()
@@ -1352,7 +1477,7 @@ private fun LazyGridItemScope.TileGridCell(
         resizingState = resizingState,
         modifier =
             modifier
-                .height(TileHeight)
+                .height(effectiveTileHeight)
                 .fillMaxWidth()
                 .animateItem(placementSpec = placementSpec)
                 .tileTestTag(cell.isIcon),
@@ -1494,18 +1619,60 @@ private fun LazyGridItemScope.TileGridCell(
                 .indication(
                     interactionSource = interactionSource,
                     indication =
-                        ripple(focusRingShape = RoundedCornerShape(InactiveTileCornerRadius)),
+                        ripple(focusRingShape = RoundedCornerShape(cellCornerRadius)),
                 )
                 .thenIf(isSelectable) { draggableModifier }
                 .tileBackground(
-                    cornerRadius = InactiveTileCornerRadius,
+                    cornerRadius = cellCornerRadius,
                     alpha = { containerAlpha },
-                    color = { colors.background },
+                    color = {
+                        when {
+                            isStockMode -> colors.background
+                            themeSpec.fillStyle == QsFillStyle.OUTLINE -> Color.Transparent
+                            themeSpec.fillStyle == QsFillStyle.GLASS ->
+                                colors.background.copy(alpha = 0.65f)
+                            else -> colors.background
+                        }
+                    },
                     iconOnly = cell.isIcon,
+                    useCustomCorner = !isStockMode,
+                )
+                .then(
+                    if (!isStockMode && themeSpec.fillStyle == QsFillStyle.OUTLINE) {
+                        Modifier.border(
+                            width = 1.5.dp,
+                            color = MaterialTheme.colorScheme.outline,
+                            shape = RoundedCornerShape(cellCornerRadius),
+                        )
+                    } else if (!isStockMode && themeSpec.fillStyle == QsFillStyle.GLASS) {
+                        Modifier.border(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
+                            shape = RoundedCornerShape(cellCornerRadius),
+                        )
+                    } else {
+                        Modifier
+                    }
                 )
                 .thenIf(isSelectable) { selectableModifier }
         ) {
-            EditTile(tile = cell.tile, state = resizingState, progress = progress)
+            EditTile(
+                tile = cell.tile,
+                state = resizingState,
+                progress = progress,
+                hideLabels = !isStockMode && themeSpec.labelMode == QsLabelMode.HIDDEN,
+                iconBackingShape = customIconShape,
+            )
+            if (!isStockMode && !effectiveClassic && cellSpanHeight > 1) {
+                Text(
+                    text = stringResource(R.string.eos_qs_span_2x2),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 4.dp, end = 6.dp),
+                )
+            }
         }
     }
 }
@@ -1725,8 +1892,15 @@ private fun BoxScope.AppIconText(
 
 @Composable
 private fun SpacerGridCell(modifier: Modifier = Modifier) {
+    val themeSpec = rememberEosQsThemeSpec()
+    val panelStyle = rememberQSPanelStyle()
+    val h = if (themeSpec.isStockTileAppearance() && !panelStyle) {
+        TileHeight
+    } else {
+        themeSpec.tileHeightDp.dp
+    }
     // By default, spacers are invisible and exist purely to catch drag movements
-    Box(modifier.height(TileHeight).fillMaxWidth())
+    Box(modifier.height(h).fillMaxWidth())
 }
 
 @Composable
@@ -1735,6 +1909,8 @@ fun EditTile(
     state: ResizingState,
     progress: () -> Float,
     colors: TileColors = EditModeTileDefaults.editTileColors(),
+    hideLabels: Boolean = false,
+    iconBackingShape: Shape? = null,
 ) {
     val defaultStartPadding = CommonTileDefaults.StartPadding
     val iconSizeDiff = CommonTileDefaults.SmallTileIconSize - CommonTileDefaults.LargeTileIconSize
@@ -1800,6 +1976,7 @@ fun EditTile(
                             alpha = { progress() },
                             color = { colors.iconBackground },
                             iconOnly = true,
+                            shapeOverride = iconBackingShape,
                         )
                     } else {
                         it
@@ -1816,13 +1993,15 @@ fun EditTile(
         }
 
         // Labels, positioned after the icon
-        LargeTileLabels(
-            label = tile.label.text,
-            secondaryLabel = tile.appName?.text,
-            colors = colors,
-            useEllipsis = true,
-            modifier = Modifier.weight(1f).graphicsLayer { this.alpha = progress() },
-        )
+        if (!hideLabels) {
+            LargeTileLabels(
+                label = tile.label.text,
+                secondaryLabel = tile.appName?.text,
+                colors = colors,
+                useEllipsis = true,
+                modifier = Modifier.weight(1f).graphicsLayer { this.alpha = progress() },
+            )
+        }
     }
 }
 
@@ -1865,10 +2044,16 @@ private fun Modifier.tileBackground(
     alpha: () -> Float = { 1f },
     color: () -> Color,
     iconOnly: Boolean,
+    useCustomCorner: Boolean = false,
+    shapeOverride: Shape? = null,
 ): Modifier {
     val panelStyle = rememberQSPanelStyle()
     val shapeMode = rememberTileShapeMode()
-    return if (panelStyle || (shapeMode == 4 && iconOnly)) {
+    return if (shapeOverride != null) {
+        clip(shapeOverride).drawBehind { drawRect(color(), alpha = alpha()) }
+    } else if (useCustomCorner) {
+        clip(RoundedCornerShape(cornerRadius)).drawBehind { drawRect(color(), alpha = alpha()) }
+    } else if (panelStyle || (shapeMode == 4 && iconOnly)) {
         // Draw a centered circle that fits the tile's min dimension
         drawBehind {
             val border = 0f
@@ -1878,7 +2063,7 @@ private fun Modifier.tileBackground(
                 color = color(),
                 alpha = alpha(),
                 radius = radius,
-                center = Offset(size.width / 2f, size.height / 2f)
+                center = Offset(size.width / 2f, size.height / 2f),
             )
         }
     } else {

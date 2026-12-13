@@ -21,6 +21,7 @@ import com.android.systemui.lifecycle.ExclusiveActivatable
 import com.android.systemui.lifecycle.Hydrator
 import com.android.systemui.media.controls.ui.controller.MediaHierarchyManager.Companion.LOCATION_QS
 import com.android.systemui.qs.panels.domain.interactor.QsShadeComponentsInteractor
+import com.android.systemui.qs.panels.data.repository.EosQsThemeRepository
 import com.android.systemui.qs.panels.shared.model.SizedTileImpl
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.EditModeLayoutTab
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.EditModeTabs
@@ -75,9 +76,15 @@ constructor(
         val largeTilesSpan = columnsWithMediaViewModel.largeSpan
         val largeTiles by iconTilesViewModel.largeTilesState
 
+        val themeSpec = EosQsThemeRepository.getOrNull()?.themeSpec?.value
+        val cols = columnsWithMediaViewModel.columns
         return splitInRows(
-                tiles.map { SizedTileImpl(it, if (largeTiles.contains(it.spec)) largeTilesSpan else 1) },
-                columnsWithMediaViewModel.columns,
+                tiles.map {
+                    val customW = themeSpec?.spanFor(it.spec.spec)?.width?.coerceIn(1, cols)
+                    val w = customW ?: if (largeTiles.contains(it.spec)) largeTilesSpan else 1
+                    SizedTileImpl(it, w)
+                },
+                cols,
             )
             .chunked(rows)
             .map { it.flatten().map { it.tile } }

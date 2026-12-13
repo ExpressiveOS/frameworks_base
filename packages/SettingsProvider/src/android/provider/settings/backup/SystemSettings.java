@@ -153,7 +153,10 @@ public class SystemSettings {
                 Settings.System.EOS_GLASS_TINT,
                 Settings.System.EOS_GLASS_TILT_ENABLED,
                 Settings.System.EOS_GLASS_TOUCH_GLOW,
-                Settings.System.EOS_GLASS_SURFACES
+                Settings.System.EOS_GLASS_SURFACES,
+                Settings.System.EOS_QS_PRESET,
+                Settings.System.EOS_QS_THEME_SPEC,
+                Settings.System.EOS_QS_SAVED_THEMES
         ));
         return settings.toArray(new String[0]);
     }

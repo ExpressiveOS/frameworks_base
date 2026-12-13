@@ -48,6 +48,7 @@ import com.android.systemui.qs.panels.ui.compose.EditTileListState
 import com.android.systemui.qs.panels.ui.compose.PaginatableGridLayout
 import com.android.systemui.qs.panels.ui.compose.TileListener
 import com.android.systemui.qs.panels.ui.compose.bounceableInfo
+import com.android.systemui.qs.panels.ui.compose.rememberEosQsThemeSpec
 import com.android.systemui.qs.panels.ui.viewmodel.BounceableTileViewModel
 import com.android.systemui.qs.panels.ui.viewmodel.DetailsViewModel
 import com.android.systemui.qs.panels.ui.viewmodel.EditModeHapticsViewModel
@@ -96,38 +97,58 @@ constructor(
                 textFeedbackContentViewModelFactory.create(context)
             }
 
+        val themeSpec = rememberEosQsThemeSpec()
         val columns = viewModel.columnsWithMediaViewModel.columns
         val largeTilesSpan = viewModel.columnsWithMediaViewModel.largeSpan
         val largeTiles by viewModel.iconTilesViewModel.largeTilesState
-        // Tiles or largeTiles may be updated while this is composed, so listen to any changes
         val sizedTiles =
-            remember(tiles, largeTiles, largeTilesSpan) {
+            remember(tiles, largeTiles, largeTilesSpan, themeSpec.tileSpans, columns) {
                 tiles.map {
-                    SizedTileImpl(it, if (largeTiles.contains(it.spec)) largeTilesSpan else 1)
+                    val customWidth = themeSpec.spanFor(it.spec.spec)?.width?.coerceIn(1, columns)
+                    val w = customWidth ?: if (largeTiles.contains(it.spec)) largeTilesSpan else 1
+                    SizedTileImpl(it, w)
                 }
             }
         val squishiness by viewModel.squishinessViewModel.squishiness.collectAsStateWithLifecycle()
         val scope = rememberCoroutineScope()
 
-        val classicStyle = rememberQSPanelStyle()
+        val classicStyle = rememberQSPanelStyle() ||
+            themeSpec.preset == com.android.systemui.qs.panels.shared.model.EosQsPreset.CLASSIC ||
+            themeSpec.labelMode == com.android.systemui.qs.panels.shared.model.QsLabelMode.BELOW
 
         val bounceables =
             remember(sizedTiles) { List(sizedTiles.size) { BounceableTileViewModel() } }
         val spans by remember(sizedTiles) { derivedStateOf { sizedTiles.fastMap { it.width } } }
+        val rowSpans = remember(sizedTiles, themeSpec.tileSpans, classicStyle) {
+            if (classicStyle) {
+                null
+            } else {
+                val list = sizedTiles.fastMap {
+                    themeSpec.spanFor(it.tile.spec.spec)?.height ?: 1
+                }
+                list.takeIf { heights -> heights.any { h -> h > 1 } }
+            }
+        }
         VerticalSpannedGrid(
             columns = columns,
             columnSpacing = dimensionResource(R.dimen.qs_tile_margin_horizontal),
             rowSpacing = dimensionResource(R.dimen.qs_tile_margin_vertical),
             spans = spans,
+            rowSpans = rowSpans,
             keys = { sizedTiles[it].tile.spec },
             modifier = modifier,
         ) { spanIndex, column, isFirstInColumn, isLastInColumn ->
             val it = sizedTiles[spanIndex]
 
+            val customSpan = themeSpec.spanFor(it.tile.spec.spec)
+            val heightSpan = if (classicStyle) 1 else (customSpan?.height ?: 1)
+            val effectiveIconOnly = classicStyle ||
+                (it.width == 1 && heightSpan == 1 &&
+                    iconTilesViewModel.isIconTile(it.tile.spec))
             Element(it.tile.spec.toElementKey(enableRevealEffect), Modifier) {
                 Tile(
                     tile = it.tile,
-                    iconOnly = classicStyle || iconTilesViewModel.isIconTile(it.tile.spec),
+                    iconOnly = effectiveIconOnly,
                     squishiness = { squishiness },
                     tileHapticsViewModelFactory = tileHapticsViewModelFactory,
                     coroutineScope = scope,
@@ -144,6 +165,7 @@ constructor(
                     isVisible = listening,
                     requestToggleTextFeedback = textFeedbackViewModel::requestShowFeedback,
                     enableRevealEffect = enableRevealEffect,
+                    heightSpan = heightSpan,
                 )
             }
         }
