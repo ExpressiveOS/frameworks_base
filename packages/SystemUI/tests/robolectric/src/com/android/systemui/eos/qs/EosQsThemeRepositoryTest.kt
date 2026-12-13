@@ -22,6 +22,7 @@ import com.android.systemui.qs.panels.shared.model.EosQsThemeCodec
 import com.android.systemui.qs.panels.shared.model.EosQsThemeSpec
 import com.android.systemui.qs.panels.shared.model.QsFillStyle
 import com.android.systemui.qs.panels.shared.model.QsLabelMode
+import com.android.systemui.settings.FakeUserFileManager
 import com.android.systemui.settings.FakeUserTracker
 import com.android.systemui.util.concurrency.FakeExecutor
 import com.android.systemui.util.settings.FakeSettings
@@ -58,6 +59,7 @@ class EosQsThemeRepositoryTest : SysuiTestCase() {
     private lateinit var systemSettings: FakeSettings
     private lateinit var secureSettings: FakeSettings
     private lateinit var userTracker: FakeUserTracker
+    private lateinit var userFileManager: FakeUserFileManager
     private lateinit var repository: EosQsThemeRepository
 
     @Before
@@ -68,6 +70,7 @@ class EosQsThemeRepositoryTest : SysuiTestCase() {
         systemSettings = FakeSettings()
         secureSettings = FakeSettings()
         userTracker = FakeUserTracker()
+        userFileManager = FakeUserFileManager()
         repository = EosQsThemeRepository(
             context = mContext,
             mainExecutor = mainExecutor,
@@ -75,6 +78,7 @@ class EosQsThemeRepositoryTest : SysuiTestCase() {
             systemSettings = systemSettings,
             secureSettings = secureSettings,
             userTracker = userTracker,
+            userFileManager = userFileManager,
         )
     }
 
@@ -292,6 +296,22 @@ class EosQsThemeRepositoryTest : SysuiTestCase() {
         assertThat(repository.applySavedTheme(repository.savedThemes.value[0])).isTrue()
         assertThat(repository.themeSpec.value.preset).isEqualTo(EosQsPreset.BLUEPRINT)
 
+        // Saved looks persist in UserFileManager storage, not quota-limited Settings.System.
+        assertThat(
+            systemSettings.getStringForUser(
+                Settings.System.EOS_QS_SAVED_THEMES,
+                UserHandle.USER_SYSTEM,
+            )
+        ).isNull()
+        val storedPrefs = userFileManager
+            .getSharedPreferences(
+                "eos_qs_saved_looks",
+                Context.MODE_PRIVATE,
+                UserHandle.USER_SYSTEM,
+            )
+            .getString("saved_looks_json", null)
+        assertThat(storedPrefs).contains("My Blueprint")
+
         assertThat(repository.deleteSavedTheme("My Blueprint")).isTrue()
         bgExecutor.runAllReady()
         assertThat(repository.savedThemes.value).isEmpty()
@@ -319,6 +339,7 @@ class EosQsThemeRepositoryTest : SysuiTestCase() {
             systemSettings = recordingSettings,
             secureSettings = secureSettings,
             userTracker = userTracker,
+            userFileManager = userFileManager,
         )
         repo.start()
         bgExecutor.runAllReady()
@@ -413,6 +434,7 @@ class EosQsThemeRepositoryTest : SysuiTestCase() {
             systemSettings = systemSettings,
             secureSettings = secureSettings,
             userTracker = secondaryTracker,
+            userFileManager = userFileManager,
         )
         repo.start()
         bgExecutor.runAllReady()
@@ -512,5 +534,150 @@ class EosQsThemeRepositoryTest : SysuiTestCase() {
         assertThat(repository.themeSpec.value.tileSpans).isEmpty()
         assertThat(repository.themeSpec.value.preset).isEqualTo(EosQsPreset.BENTO)
         assertThat(repository.themeSpec.value.showVolumeSlider).isFalse()
+    }
+
+
+    @Test
+    fun settingsQuotaException_doesNotCrashAndPersistsSavedLooksInUserFileManager() {
+        val baseFake = FakeSettings()
+        val throwingSettings = object : SystemSettings by baseFake {
+            override fun putStringForUser(name: String, value: String?, userHandle: Int): Boolean {
+                throw IllegalStateException("You are adding too many system settings. ")
+            }
+
+            override fun putIntForUser(name: String, value: Int, userHandle: Int): Boolean {
+                throw IllegalStateException("You are adding too many system settings. ")
+            }
+        }
+        val quotaRepo = EosQsThemeRepository(
+            context = mContext,
+            mainExecutor = mainExecutor,
+            backgroundExecutor = bgExecutor,
+            systemSettings = throwingSettings,
+            secureSettings = secureSettings,
+            userTracker = userTracker,
+            userFileManager = userFileManager,
+        )
+        quotaRepo.start()
+        bgExecutor.runAllReady()
+        mainExecutor.runAllReady()
+
+        quotaRepo.selectPreset(EosQsPreset.BENTO)
+        quotaRepo.updateSpec { it.copy(tileHeightDp = 82) }
+        fakeClock.advanceTime(150L)
+        bgExecutor.runAllReady()
+
+        assertThat(quotaRepo.themeSpec.value.preset).isEqualTo(EosQsPreset.BENTO)
+        assertThat(quotaRepo.themeSpec.value.tileHeightDp).isEqualTo(82)
+        assertThat(quotaRepo.saveCurrentTheme("Quota Safe Look")).isTrue()
+        bgExecutor.runAllReady()
+        quotaRepo.stop()
+
+        val restarted = EosQsThemeRepository(
+            context = mContext,
+            mainExecutor = mainExecutor,
+            backgroundExecutor = bgExecutor,
+            systemSettings = throwingSettings,
+            secureSettings = secureSettings,
+            userTracker = userTracker,
+            userFileManager = userFileManager,
+        )
+        restarted.start()
+        bgExecutor.runAllReady()
+        mainExecutor.runAllReady()
+        assertThat(restarted.savedThemes.value).hasSize(1)
+        assertThat(restarted.savedThemes.value[0].name).isEqualTo("Quota Safe Look")
+        restarted.stop()
+    }
+
+    @Test
+    fun legacyLabelHideZeroEcho_preservesBelowModeAfterHiddenToBelow() {
+        repository.start()
+        bgExecutor.runAllReady()
+        mainExecutor.runAllReady()
+
+        repository.updateSpecNow {
+            EosQsThemeSpec.defaultForPreset(EosQsPreset.BENTO).copy(labelMode = QsLabelMode.HIDDEN)
+        }
+        bgExecutor.runAllReady()
+        assertThat(
+            systemSettings.getIntForUser(
+                Settings.System.QS_TILE_LABEL_HIDE,
+                -1,
+                UserHandle.USER_SYSTEM,
+            )
+        ).isEqualTo(1)
+
+        repository.updateSpecNow { it.copy(labelMode = QsLabelMode.BELOW) }
+        bgExecutor.runAllReady()
+        assertThat(repository.themeSpec.value.labelMode).isEqualTo(QsLabelMode.BELOW)
+        assertThat(
+            systemSettings.getIntForUser(
+                Settings.System.QS_TILE_LABEL_HIDE,
+                -1,
+                UserHandle.USER_SYSTEM,
+            )
+        ).isEqualTo(0)
+
+        // Delayed Settings observer callback for QS_TILE_LABEL_HIDE = 0 must not revert BELOW.
+        repository.onSettingsChangedForTesting(setOf(Settings.System.QS_TILE_LABEL_HIDE))
+        bgExecutor.runAllReady()
+        mainExecutor.runAllReady()
+        assertThat(repository.themeSpec.value.labelMode).isEqualTo(QsLabelMode.BELOW)
+    }
+
+    @Test
+    fun legacyIconShapeLabelHideAndTabletColumns_preserveStockTileAppearance() {
+        systemSettings.putIntForUser(Settings.System.QS_PANEL_STYLE, 0, UserHandle.USER_SYSTEM)
+        systemSettings.putStringForUser(
+            Settings.System.QS_TILE_ICON_SHAPE,
+            "squircle",
+            UserHandle.USER_SYSTEM,
+        )
+        systemSettings.putIntForUser(Settings.System.QS_TILE_LABEL_HIDE, 1, UserHandle.USER_SYSTEM)
+        systemSettings.putIntForUser(Settings.System.QS_TILES_COLUMNS, 6, UserHandle.USER_SYSTEM)
+
+        repository.start()
+        bgExecutor.runAllReady()
+        mainExecutor.runAllReady()
+
+        val spec = repository.themeSpec.value
+        assertThat(spec.isStockTileAppearance()).isTrue()
+        assertThat(spec.iconShapeKey).isEqualTo("squircle")
+        assertThat(spec.labelMode).isEqualTo(QsLabelMode.INSIDE)
+        assertThat(spec.columnsOverride).isNull()
+
+        repository.updateSpecNow(markCustomChrome = false) { it.copy(showVolumeSlider = false) }
+        bgExecutor.runAllReady()
+        assertThat(repository.themeSpec.value.isStockTileAppearance()).isTrue()
+        assertThat(
+            systemSettings.getIntForUser(
+                Settings.System.QS_TILES_COLUMNS,
+                -1,
+                UserHandle.USER_SYSTEM,
+            )
+        ).isEqualTo(6)
+    }
+
+    @Test
+    fun selectPreset_preservesColumnsOverrideAcrossPresetSwitches() {
+        repository.start()
+        bgExecutor.runAllReady()
+        mainExecutor.runAllReady()
+
+        repository.updateSpecNow(markCustomChrome = false) { it.copy(columnsOverride = 5) }
+        bgExecutor.runAllReady()
+
+        repository.selectPreset(EosQsPreset.BENTO)
+        bgExecutor.runAllReady()
+        assertThat(repository.themeSpec.value.preset).isEqualTo(EosQsPreset.BENTO)
+        assertThat(repository.themeSpec.value.columnsOverride).isEqualTo(5)
+        assertThat(
+            systemSettings.getIntForUser(
+                Settings.System.QS_TILES_COLUMNS,
+                -1,
+                UserHandle.USER_SYSTEM,
+            )
+        ).isEqualTo(5)
     }
 }

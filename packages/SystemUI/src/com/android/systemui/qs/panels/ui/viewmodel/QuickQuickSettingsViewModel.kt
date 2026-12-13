@@ -22,7 +22,6 @@ import androidx.compose.runtime.getValue
 import com.android.systemui.haptics.msdl.qs.TileHapticsViewModel
 import com.android.systemui.qs.panels.data.repository.EosQsThemeRepository
 import com.android.systemui.qs.panels.shared.model.EosQsPreset
-import com.android.systemui.qs.panels.shared.model.EosQsThemeSpec
 import com.android.systemui.qs.panels.shared.model.QsLabelMode
 import com.android.systemui.lifecycle.HydratedActivatable
 import com.android.systemui.media.controls.ui.controller.MediaHierarchyManager.Companion.LOCATION_QQS
@@ -60,7 +59,9 @@ constructor(
 
     private val largeTiles by iconTilesViewModel.largeTiles.hydratedStateOf()
     private val themeSpec by
-        eosQsThemeRepository.themeSpec.hydratedStateOf(initialValue = EosQsThemeSpec())
+        eosQsThemeRepository.themeSpec.hydratedStateOf(
+            initialValue = eosQsThemeRepository.themeSpec.value
+        )
 
     private val rows: Int
         get() =

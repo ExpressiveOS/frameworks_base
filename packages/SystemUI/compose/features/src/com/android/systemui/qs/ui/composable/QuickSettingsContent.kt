@@ -119,7 +119,10 @@ fun ContentScope.QuickSettingsContent(
                                 modifier = sliderMod,
                             )
                         } else {
-                            EosQsVolumeSliderBar(modifier = sliderMod.fillMaxWidth())
+                            EosQsVolumeSliderBar(
+                                showRingerOverride = brightnessSettings.showRinger,
+                                modifier = sliderMod.fillMaxWidth(),
+                            )
                         }
                     }
                 }

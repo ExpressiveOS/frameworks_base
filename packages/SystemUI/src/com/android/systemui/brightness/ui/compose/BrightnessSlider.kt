@@ -956,15 +956,13 @@ fun BrightnessSliderContainer(
 
     val glassRepo =
         LocalExpressiveGlassRepository.current ?: ExpressiveGlassRepository.getOrNull()
-    val repoGlassSpec = if (glassRepo != null) {
-        glassRepo.spec.collectAsState().value
-    } else {
-        ExpressiveGlassSpec()
+    val repoGlassSpec = glassRepo?.spec?.collectAsState()?.value
+    val effectiveGlassSpec = repoGlassSpec?.let { spec ->
+        EosQsColorTokens.resolveEffectiveTileGlassSpec(
+            repoSpec = spec,
+            wantsTileGlass = themeSpec.fillStyle == QsFillStyle.GLASS,
+        )
     }
-    val effectiveGlassSpec = EosQsColorTokens.resolveEffectiveTileGlassSpec(
-        repoSpec = repoGlassSpec,
-        wantsTileGlass = themeSpec.fillStyle == QsFillStyle.GLASS,
-    )
     val volGradientEnabled = rememberGradientEnabled(Settings.System.QS_BRIGHTNESS_SLIDER_GRADIENT)
     val volGradientColors = rememberGradientColors().takeIf { volGradientEnabled }
     val outlineBorderColor = if (themeSpec.fillStyle == QsFillStyle.OUTLINE) {

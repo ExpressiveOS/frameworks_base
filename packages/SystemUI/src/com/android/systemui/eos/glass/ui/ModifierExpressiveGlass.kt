@@ -198,6 +198,7 @@ fun Modifier.expressiveGlass(
     applyBackdropTint: Boolean = surface != GlassSurface.QS_TILES,
     specOverride: ExpressiveGlassSpec? = null,
 ): Modifier {
+    if (repository == null && specOverride == null) return this
     val repoSpec = repository?.spec?.collectAsState()?.value
     val spec = specOverride ?: repoSpec ?: return this
     val active = spec.isSurfaceActive(surface)

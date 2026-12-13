@@ -9,6 +9,7 @@ import android.content.applicationContext
 import com.android.systemui.concurrency.fakeExecutor
 import com.android.systemui.kosmos.Kosmos
 import com.android.systemui.kosmos.Kosmos.Fixture
+import com.android.systemui.settings.userFileManager
 import com.android.systemui.settings.userTracker
 import com.android.systemui.util.settings.fakeSettings
 
@@ -20,5 +21,6 @@ val Kosmos.eosQsThemeRepository: EosQsThemeRepository by Fixture {
         systemSettings = fakeSettings,
         secureSettings = fakeSettings,
         userTracker = userTracker,
+        userFileManager = userFileManager,
     )
 }

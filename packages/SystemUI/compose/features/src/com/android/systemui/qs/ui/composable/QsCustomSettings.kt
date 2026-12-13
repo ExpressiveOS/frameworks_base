@@ -49,6 +49,7 @@ data class QsBrightnessSettings(
     val sliderAtTop: Boolean,
     val showSlider: Int,
     val volumeMode: Int = 3,
+    val showRinger: Boolean = true,
 )
 
 @Composable
@@ -90,10 +91,22 @@ fun rememberQsBrightnessSettings(): QsBrightnessSettings {
                 }
                 .getOrDefault(3)
 
+        val showRinger =
+            runCatching {
+                    Settings.System.getIntForUser(
+                        cr,
+                        Settings.System.QS_SHOW_RINGER_MODE,
+                        1,
+                        UserHandle.USER_CURRENT,
+                    )
+                }
+                .getOrDefault(1) != 0
+
         return QsBrightnessSettings(
             sliderAtTop = position == 0,
             showSlider = showSliderValue,
             volumeMode = volumeMode,
+            showRinger = showRinger,
         )
     }
 
@@ -121,6 +134,12 @@ fun rememberQsBrightnessSettings(): QsBrightnessSettings {
         )
         cr.registerContentObserver(
             Settings.System.getUriFor(Settings.System.QS_SHOW_VOLUME_SLIDER),
+            false,
+            observer,
+            UserHandle.USER_ALL,
+        )
+        cr.registerContentObserver(
+            Settings.System.getUriFor(Settings.System.QS_SHOW_RINGER_MODE),
             false,
             observer,
             UserHandle.USER_ALL,

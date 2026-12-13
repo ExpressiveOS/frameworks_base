@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -158,12 +159,14 @@ private fun VerticalTwoDimSpannedGrid(
 ) {
     val safeColumns = columns.coerceAtLeast(1)
     val crossAxisArrangement = Arrangement.spacedBy(columnSpacing)
-    colSpans.forEachIndexed { index, span ->
-        if (span !in 1..safeColumns) {
-            Log.w(
-                "SpannedGrids",
-                "Clamping out-of-bounds colSpan=$span at index=$index to 1..$safeColumns",
-            )
+    LaunchedEffect(safeColumns, colSpans) {
+        colSpans.forEachIndexed { index, span ->
+            if (span !in 1..safeColumns) {
+                Log.w(
+                    "SpannedGrids",
+                    "Clamping out-of-bounds colSpan=$span at index=$index to 1..$safeColumns",
+                )
+            }
         }
     }
     val placement = remember(safeColumns, colSpans, rowSpans) {

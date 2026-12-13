@@ -9,7 +9,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SmallTest
 import com.android.systemui.SysuiTestCase
 import com.android.systemui.eos.EosSameThreadWatchdogRule
+import com.android.systemui.qs.panels.shared.model.EosQsIconShapeCatalog
 import com.android.systemui.qs.panels.shared.model.EosQsPreset
+import com.android.systemui.qs.panels.ui.compose.infinitegrid.QSTileIconShapes
 import com.android.systemui.qs.panels.shared.model.EosQsThemeCodec
 import com.android.systemui.qs.panels.shared.model.EosQsThemeSpec
 import com.android.systemui.qs.panels.shared.model.QsFillStyle
@@ -49,7 +51,7 @@ class EosQsThemeCodecTest : SysuiTestCase() {
                     "bt" to TileSpan(width = 2, height = 1),
                     "flashlight" to TileSpan(width = 1, height = 1),
                 ),
-            )
+            ).normalized()
             val json = EosQsThemeCodec.encode(custom)
             val decoded = EosQsThemeCodec.decode(json, fallbackPresetId = 0)
             assertThat(decoded).isEqualTo(custom)
@@ -249,5 +251,48 @@ class EosQsThemeCodecTest : SysuiTestCase() {
         assertThat(imported).isNotNull()
         assertThat(imported!!.first).isEqualTo(spec)
         assertThat(imported.second).isEqualTo("Ocean Outline")
+    }
+
+
+    @Test
+    fun iconShapeCatalog_matchesSystemUiShapeCatalogExactly() {
+        assertThat(EosQsIconShapeCatalog.ALL_KEYS)
+            .containsExactlyElementsIn(QSTileIconShapes.PATH_BY_KEY.keys)
+            .inOrder()
+    }
+
+    @Test
+    fun bareVersionObject_isRejectedAsShareCodeAndFallsBackOnDecode() {
+        assertThat(EosQsThemeCodec.importShareCode("{\"v\":1}")).isNull()
+        val bareB64 = android.util.Base64.encodeToString(
+            "{\"v\":1}".toByteArray(),
+            android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP,
+        )
+        assertThat(EosQsThemeCodec.importShareCode("eosqs1:$bareB64")).isNull()
+        val decoded = EosQsThemeCodec.decode("{\"v\":1}", fallbackPresetId = 3)
+        assertThat(decoded.preset).isEqualTo(EosQsPreset.BENTO)
+    }
+
+    @Test
+    fun encode_capsTileSpansUnderSettingsLimit_andCompactSavedLooksRoundTrip() {
+        val hugeSpans = (1..64).associate { i ->
+            ("custom.tile.pkg.very.long.spec.name.$i." + "x".repeat(40)) to TileSpan(2, 2)
+        }
+        val spec = EosQsThemeSpec.defaultForPreset(EosQsPreset.BENTO).copy(tileSpans = hugeSpans)
+        val encoded = EosQsThemeCodec.encode(spec)
+        assertThat(encoded.length).isAtMost(EosQsThemeCodec.MAX_SETTINGS_SPEC_CHARS)
+        assertThat(EosQsThemeCodec.decode(encoded).preset).isEqualTo(EosQsPreset.BENTO)
+
+        val entries = (1..24).map { idx ->
+            SavedQsTheme(
+                name = "Look $idx",
+                shareCode = EosQsThemeCodec.exportShareCode(spec),
+                presetId = spec.preset.id,
+            )
+        }
+        val compactJson = EosQsThemeCodec.encodeSavedThemesCompact(entries)
+        val decodedEntries = EosQsThemeCodec.decodeSavedThemes(compactJson)
+        assertThat(decodedEntries).hasSize(24)
+        assertThat(decodedEntries.first().name).isEqualTo("Look 1")
     }
 }

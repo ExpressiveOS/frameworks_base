@@ -52,6 +52,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -93,6 +94,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -212,7 +214,6 @@ fun EosQsVolumeSliderBar(
     val currentMinVolume by rememberUpdatedState(minVolume)
     val currentSafeMax by rememberUpdatedState(safeMax)
     val floatValueRange = minVolume.toFloat()..safeMax.toFloat()
-    val discreteSteps = (safeMax - minVolume - 1).coerceAtLeast(0)
 
     val writer = remember(ioExecutor, resolvedAudioManager) {
         EosQsAudioDispatch.CoalescedVolumeWriter(ioExecutor, resolvedAudioManager, streamType)
@@ -405,7 +406,7 @@ fun EosQsVolumeSliderBar(
         Slider(
             value = animatedValue,
             valueRange = floatValueRange,
-            steps = discreteSteps,
+            steps = 0,
             enabled = true,
             colors = colors,
             onValueChange = { rawVal ->
@@ -615,12 +616,19 @@ private fun EosQsRingerButton(
         animationSpec = if (animatorsEnabled) motionScheme.defaultEffectsSpec() else snap(),
         label = "EosQsRingerTint",
     )
-    val animatedCorner by animateDpAsState(
+    val animatedCornerState = animateDpAsState(
         targetValue = if (isOn) trackCornerDp else buttonSize / 2f,
         animationSpec = if (animatorsEnabled) motionScheme.defaultSpatialSpec() else snap(),
         label = "EosQsRingerCorner",
     )
-    val ringerShape = RoundedCornerShape(animatedCorner)
+    val ringerShape = remember(animatedCornerState) {
+        RoundedCornerShape(
+            object : CornerSize {
+                override fun toPx(shapeSize: Size, density: Density): Float =
+                    with(density) { animatedCornerState.value.toPx() }
+            }
+        )
+    }
 
     val painterRes = when (ringerMode) {
         AudioManager.RINGER_MODE_VIBRATE -> R.drawable.ic_volume_ringer_vibrate

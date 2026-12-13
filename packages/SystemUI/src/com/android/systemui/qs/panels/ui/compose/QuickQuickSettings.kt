@@ -18,6 +18,7 @@ package com.android.systemui.qs.panels.ui.compose
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -29,6 +30,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.compose.animation.scene.ContentScope
 import com.android.systemui.compose.modifiers.sysuiResTag
 import com.android.systemui.grid.ui.compose.VerticalSpannedGrid
+import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
+import com.android.systemui.eos.glass.ui.LocalExpressiveGlassRepository
 import com.android.systemui.qs.composefragment.ui.GridAnchor
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.Tile
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.rememberQSPanelStyle
@@ -50,6 +53,13 @@ fun ContentScope.QuickQuickSettings(
     val squishiness by viewModel.squishinessViewModel.squishiness.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val themeSpec = rememberEosQsThemeSpec()
+    val glassRepo = LocalExpressiveGlassRepository.current
+        ?: ExpressiveGlassRepository.getOrNull()
+    val repoGlassSpec = if (glassRepo != null) {
+        glassRepo.spec.collectAsState().value
+    } else {
+        null
+    }
     val classicStyle = rememberQSPanelStyle() ||
         themeSpec.preset == com.android.systemui.qs.panels.shared.model.EosQsPreset.CLASSIC ||
         themeSpec.labelMode == com.android.systemui.qs.panels.shared.model.QsLabelMode.BELOW
@@ -89,6 +99,9 @@ fun ContentScope.QuickQuickSettings(
                     detailsViewModel = null,
                     isVisible = listening,
                     enableRevealEffect = enableRevealEffect,
+                    themeSpecOverride = themeSpec,
+                    glassSpecOverride = repoGlassSpec,
+                    glassRepoOverride = glassRepo,
                 )
             }
         }

@@ -12,6 +12,7 @@ import android.database.ContentObserver
 import android.net.Uri
 import android.os.UserHandle
 import android.provider.Settings
+import android.util.Log
 import android.util.SparseIntArray
 import androidx.annotation.VisibleForTesting
 import com.android.systemui.CoreStartable
@@ -25,11 +26,13 @@ import com.android.systemui.qs.panels.shared.model.EosQsThemeCodec
 import com.android.systemui.qs.panels.shared.model.EosQsThemeSpec
 import com.android.systemui.qs.panels.shared.model.QsLabelMode
 import com.android.systemui.qs.panels.shared.model.SavedQsTheme
+import com.android.systemui.settings.UserFileManager
 import com.android.systemui.settings.UserTracker
 import com.android.systemui.util.concurrency.DelayableExecutor
 import com.android.systemui.util.settings.SecureSettings
 import com.android.systemui.util.settings.SystemSettings
 import java.io.PrintWriter
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -37,10 +40,12 @@ import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /**
- * Reactive repository owning Expressive QS Studio theme presets, geometry overrides, saved themes,
- * per-tile spans, clipboard import/export, and bidirectional sync with legacy EOS QS settings.
+ * Reactive repository owning Expressive QS Studio theme presets, geometry overrides, per-user
+ * saved looks (via [UserFileManager]), user-scoped clipboard import/export, and safe bidirectional
+ * sync with legacy EOS QS settings.
  */
 @SysUISingleton
 class EosQsThemeRepository
@@ -52,6 +57,7 @@ constructor(
     private val systemSettings: SystemSettings,
     private val secureSettings: SecureSettings,
     private val userTracker: UserTracker,
+    private val userFileManager: UserFileManager,
 ) : CoreStartable {
 
     enum class PasteResult {
@@ -59,8 +65,19 @@ constructor(
         INVALID,
     }
 
+    private class UserWriteState {
+        val lock = Any()
+        val writeSeq = AtomicLong(0L)
+        val inFlightWrites = AtomicInteger(0)
+        var pendingWriteCancel: Runnable? = null
+        val pendingExternalKeys = LinkedHashSet<String>()
+    }
+
     companion object {
+        private const val TAG = "EosQsThemeRepository"
         const val WRITE_DEBOUNCE_MS = 120L
+        const val PREFS_SAVED_LOOKS = "eos_qs_saved_looks"
+        const val KEY_SAVED_LOOKS_JSON = "saved_looks_json"
         private const val VOLUME_MODE_OFF = 0
         private const val VOLUME_MODE_DEFAULT_BELOW = 3
 
@@ -73,7 +90,6 @@ constructor(
         private val OBSERVED_SYSTEM_KEYS = listOf(
             Settings.System.EOS_QS_PRESET,
             Settings.System.EOS_QS_THEME_SPEC,
-            Settings.System.EOS_QS_SAVED_THEMES,
             Settings.System.QS_PANEL_STYLE,
             Settings.System.QS_TILES_COLUMNS,
             Settings.System.QS_TILE_ICON_SHAPE,
@@ -92,15 +108,12 @@ constructor(
     private val _savedThemes = MutableStateFlow<List<SavedQsTheme>>(emptyList())
     val savedThemes: StateFlow<List<SavedQsTheme>> = _savedThemes.asStateFlow()
 
-    private val writeLock = Any()
-    private val writeSeq = AtomicLong(0L)
-    private val inFlightWrites = AtomicInteger(0)
+    private val userStates = ConcurrentHashMap<Int, UserWriteState>()
     // Accessed exclusively on backgroundExecutor.
     private val lastNonZeroVolumeModeByUser = SparseIntArray()
 
     @Volatile
     private var isStarted: Boolean = false
-    private var pendingWriteCancel: Runnable? = null
 
     private val settingsObserver = object : ContentObserver(null) {
         override fun onChange(
@@ -109,11 +122,12 @@ constructor(
             flags: Int,
             userId: Int,
         ) {
-            if (userId != UserHandle.USER_ALL && userId != userTracker.userId) return
+            val activeUser = userTracker.userId
+            if (userId != UserHandle.USER_ALL && userId != activeUser) return
             val changedKeys = uris.mapNotNull { it.lastPathSegment }.toSet()
             backgroundExecutor.execute {
-                if (isStarted) {
-                    handleSettingsChange(userTracker.userId, changedKeys)
+                if (isStarted && userTracker.userId == activeUser) {
+                    handleSettingsChange(activeUser, changedKeys)
                 }
             }
         }
@@ -122,8 +136,7 @@ constructor(
     private val userTrackerCallback = object : UserTracker.Callback {
         override fun onUserChanged(newUser: Int, userContext: Context) {
             if (!isStarted) return
-            cancelPendingWrite()
-            writeSeq.incrementAndGet()
+            cancelPendingDebouncedWrite(newUser)
             backgroundExecutor.execute {
                 if (isStarted) {
                     reloadAll(newUser)
@@ -131,6 +144,9 @@ constructor(
             }
         }
     }
+
+    private fun stateForUser(userId: Int): UserWriteState =
+        userStates.computeIfAbsent(userId) { UserWriteState() }
 
     override fun start() {
         if (isStarted) return
@@ -165,8 +181,14 @@ constructor(
     fun stop() {
         if (!isStarted) return
         isStarted = false
-        cancelPendingWrite()
-        writeSeq.incrementAndGet()
+        for (uState in userStates.values) {
+            synchronized(uState.lock) {
+                uState.pendingWriteCancel?.run()
+                uState.pendingWriteCancel = null
+                uState.pendingExternalKeys.clear()
+            }
+            uState.writeSeq.incrementAndGet()
+        }
         if (INSTANCE === this) {
             INSTANCE = null
         }
@@ -177,64 +199,145 @@ constructor(
 
     @VisibleForTesting
     fun onSettingsChangedForTesting(changedKeys: Set<String>) {
+        val activeUser = userTracker.userId
         backgroundExecutor.execute {
             if (isStarted) {
-                handleSettingsChange(userTracker.userId, changedKeys)
+                handleSettingsChange(activeUser, changedKeys)
             }
         }
     }
 
     fun selectPreset(preset: EosQsPreset) {
-        val current = _themeSpec.value
-        val next = EosQsThemeSpec.defaultForPreset(preset).copy(
-            showVolumeSlider = current.showVolumeSlider,
-            brightnessSliderAtTop = current.brightnessSliderAtTop,
-        ).normalized()
-        applySpecImmediate(next, clearColumnsIfNull = true)
+        lateinit var next: EosQsThemeSpec
+        _themeSpec.update { current ->
+            next = EosQsThemeSpec.defaultForPreset(preset).copy(
+                columnsOverride = current.columnsOverride,
+                showVolumeSlider = current.showVolumeSlider,
+                brightnessSliderAtTop = current.brightnessSliderAtTop,
+                customChrome = preset != EosQsPreset.EXPRESSIVE,
+            ).normalized()
+            next
+        }
+        applySpecImmediate(next, clearColumnsIfNull = false)
     }
 
-    fun updateSpecNow(transform: (EosQsThemeSpec) -> EosQsThemeSpec) {
-        val next = transform(_themeSpec.value).normalized()
+    /**
+     * Applies an interactive Studio chrome/style edit immediately, marking [customChrome] true
+     * when any visual chrome property is edited.
+     */
+    fun updateSpecNow(
+        markCustomChrome: Boolean = true,
+        transform: (EosQsThemeSpec) -> EosQsThemeSpec,
+    ) {
+        lateinit var next: EosQsThemeSpec
+        _themeSpec.update { current ->
+            val transformed = transform(current)
+            val withChrome = if (markCustomChrome) {
+                transformed.copy(customChrome = true)
+            } else {
+                transformed
+            }
+            next = withChrome.normalized()
+            next
+        }
         applySpecImmediate(next, clearColumnsIfNull = false)
     }
 
     fun updateSpec(transform: (EosQsThemeSpec) -> EosQsThemeSpec) {
-        val next = transform(_themeSpec.value).normalized()
-        _themeSpec.value = next
+        lateinit var next: EosQsThemeSpec
+        _themeSpec.update { current ->
+            next = transform(current).copy(customChrome = true).normalized()
+            next
+        }
         scheduleDebouncedPersist(next, userTracker.userId)
     }
 
     fun clearColumnsOverride() {
-        val next = _themeSpec.value.copy(columnsOverride = null).normalized()
+        lateinit var next: EosQsThemeSpec
+        _themeSpec.update { current ->
+            next = current.copy(columnsOverride = null).normalized()
+            next
+        }
         applySpecImmediate(next, clearColumnsIfNull = true)
     }
 
     fun clearTileSpan(tileSpec: String) {
-        val current = _themeSpec.value
-        if (!current.tileSpans.containsKey(tileSpec)) return
-        val updated = LinkedHashMap(current.tileSpans).apply { remove(tileSpec) }
-        applySpecImmediate(current.copy(tileSpans = updated), clearColumnsIfNull = false)
+        var modified = false
+        lateinit var next: EosQsThemeSpec
+        _themeSpec.update { current ->
+            if (!current.tileSpans.containsKey(tileSpec)) {
+                next = current
+                current
+            } else {
+                modified = true
+                val updated = LinkedHashMap(current.tileSpans).apply { remove(tileSpec) }
+                next = current.copy(tileSpans = updated)
+                next
+            }
+        }
+        if (modified) {
+            applySpecImmediate(next, clearColumnsIfNull = false)
+        }
     }
 
     fun clearAllTileSpans() {
-        val current = _themeSpec.value
-        if (current.tileSpans.isEmpty()) return
-        applySpecImmediate(current.copy(tileSpans = emptyMap()), clearColumnsIfNull = false)
+        var modified = false
+        lateinit var next: EosQsThemeSpec
+        _themeSpec.update { current ->
+            if (current.tileSpans.isEmpty()) {
+                next = current
+                current
+            } else {
+                modified = true
+                next = current.copy(tileSpans = emptyMap())
+                next
+            }
+        }
+        if (modified) {
+            applySpecImmediate(next, clearColumnsIfNull = false)
+        }
+    }
+
+    fun retainTileSpans(activeSpecs: Set<String>) {
+        var modified = false
+        lateinit var next: EosQsThemeSpec
+        _themeSpec.update { current ->
+            val filtered = current.tileSpans.filterKeys { it in activeSpecs }
+            if (filtered.size == current.tileSpans.size) {
+                next = current
+                current
+            } else {
+                modified = true
+                next = current.copy(tileSpans = filtered)
+                next
+            }
+        }
+        if (modified) {
+            applySpecImmediate(next, clearColumnsIfNull = false)
+        }
     }
 
     fun resetCurrentPreset() {
-        val current = _themeSpec.value
-        val next = EosQsThemeSpec.defaultForPreset(current.preset).copy(
-            showVolumeSlider = current.showVolumeSlider,
-            brightnessSliderAtTop = current.brightnessSliderAtTop,
-        ).normalized()
-        applySpecImmediate(next, clearColumnsIfNull = true)
+        var hadColumnsOverride = false
+        lateinit var next: EosQsThemeSpec
+        _themeSpec.update { current ->
+            hadColumnsOverride = current.columnsOverride != null
+            next = EosQsThemeSpec.defaultForPreset(current.preset).copy(
+                columnsOverride = null,
+                showVolumeSlider = current.showVolumeSlider,
+                brightnessSliderAtTop = current.brightnessSliderAtTop,
+                customChrome = current.preset != EosQsPreset.EXPRESSIVE,
+            ).normalized()
+            next
+        }
+        applySpecImmediate(next, clearColumnsIfNull = hadColumnsOverride)
     }
 
     fun applyShareCode(code: String): Boolean {
         val (parsed, optionalName) = EosQsThemeCodec.importShareCodeWithName(code) ?: return false
         val norm = parsed.normalized()
-        applySpecImmediate(norm, clearColumnsIfNull = norm.columnsOverride == null)
+        _themeSpec.value = norm
+        applySpecImmediate(norm, clearColumnsIfNull = false)
         if (optionalName != null) {
             saveSpecUnderName(norm, optionalName)
         }
@@ -254,8 +357,7 @@ constructor(
         val cm = activeClipboardManager() ?: return PasteResult.INVALID
         val clip = runCatching { cm.primaryClip }.getOrNull() ?: return PasteResult.INVALID
         if (clip.itemCount <= 0) return PasteResult.INVALID
-        // Inspect raw item.text directly without coerceToText to avoid content:// URI resolution
-        // under SystemUI's privileged identity on the main thread.
+        // Inspect raw item.text directly without coerceToText to avoid content:// URI resolution.
         val rawSeq: CharSequence = clip.getItemAt(0)?.text ?: return PasteResult.INVALID
         if (rawSeq.isBlank() || rawSeq.length > EosQsThemeCodec.MAX_PAYLOAD_CHARS) {
             return PasteResult.INVALID
@@ -278,13 +380,16 @@ constructor(
             shareCode = EosQsThemeCodec.exportShareCode(spec),
             presetId = spec.preset.id,
         )
-        val filtered = _savedThemes.value.filterNot { it.name.equals(cleanName, ignoreCase = true) }
-        val updated = (listOf(entry) + filtered).take(EosQsThemeCodec.MAX_SAVED_THEMES)
-        _savedThemes.value = updated
+        lateinit var updated: List<SavedQsTheme>
+        _savedThemes.update { cur ->
+            val filtered = cur.filterNot { it.name.equals(cleanName, ignoreCase = true) }
+            updated = (listOf(entry) + filtered).take(EosQsThemeCodec.MAX_SAVED_THEMES)
+            updated
+        }
         val userId = userTracker.userId
-        val encoded = EosQsThemeCodec.encodeSavedThemes(updated)
+        val encoded = EosQsThemeCodec.encodeSavedThemesCompact(updated)
         backgroundExecutor.execute {
-            systemSettings.putStringForUser(Settings.System.EOS_QS_SAVED_THEMES, encoded, userId)
+            persistSavedThemesPrefs(userId, encoded)
         }
         return true
     }
@@ -292,13 +397,19 @@ constructor(
     fun applySavedTheme(theme: SavedQsTheme): Boolean = applyShareCode(theme.shareCode)
 
     fun deleteSavedTheme(name: String): Boolean {
-        val updated = _savedThemes.value.filterNot { it.name.equals(name, ignoreCase = true) }
-        if (updated.size == _savedThemes.value.size) return false
-        _savedThemes.value = updated
+        var removed = false
+        lateinit var updated: List<SavedQsTheme>
+        _savedThemes.update { cur ->
+            val nextList = cur.filterNot { it.name.equals(name, ignoreCase = true) }
+            removed = nextList.size != cur.size
+            updated = nextList
+            nextList
+        }
+        if (!removed) return false
         val userId = userTracker.userId
-        val encoded = EosQsThemeCodec.encodeSavedThemes(updated)
+        val encoded = EosQsThemeCodec.encodeSavedThemesCompact(updated)
         backgroundExecutor.execute {
-            systemSettings.putStringForUser(Settings.System.EOS_QS_SAVED_THEMES, encoded, userId)
+            persistSavedThemesPrefs(userId, encoded)
         }
         return true
     }
@@ -306,7 +417,7 @@ constructor(
     override fun dump(pw: PrintWriter, args: Array<out String>) {
         val cur = _themeSpec.value
         pw.println(
-            "EosQsThemeRepository(preset=${cur.preset.name}, " +
+            "EosQsThemeRepository(preset=${cur.preset.name}, customChrome=${cur.customChrome}, " +
                 "colsOverride=${cur.columnsOverride ?: "auto"}, height=${cur.tileHeightDp}dp, " +
                 "fill=${cur.fillStyle.key}, shape=${cur.iconShapeKey}, " +
                 "label=${cur.labelMode.key}, spans=${cur.tileSpans.size}, " +
@@ -314,58 +425,81 @@ constructor(
         )
     }
 
-    private fun activeClipboardManager(): ClipboardManager? {
-        val targetContext = runCatching { userTracker.userContext }.getOrNull() ?: context
-        return targetContext.getSystemService(ClipboardManager::class.java)
-            ?: context.getSystemService(ClipboardManager::class.java)
-    }
+    private fun activeClipboardManager(): ClipboardManager? =
+        runCatching {
+            userTracker.userContext.getSystemService(ClipboardManager::class.java)
+        }.getOrNull()
 
-    private fun cancelPendingWrite() {
-        synchronized(writeLock) {
-            pendingWriteCancel?.run()
-            pendingWriteCancel = null
+    private fun cancelPendingDebouncedWrite(userId: Int) {
+        val uState = stateForUser(userId)
+        synchronized(uState.lock) {
+            uState.pendingWriteCancel?.run()
+            uState.pendingWriteCancel = null
         }
+        uState.writeSeq.incrementAndGet()
     }
 
-    private fun hasPendingWrite(): Boolean =
-        synchronized(writeLock) { pendingWriteCancel != null } || inFlightWrites.get() > 0
+    private fun hasPendingWrite(userId: Int): Boolean {
+        val uState = stateForUser(userId)
+        return synchronized(uState.lock) { uState.pendingWriteCancel != null } ||
+            uState.inFlightWrites.get() > 0
+    }
 
     private fun applySpecImmediate(next: EosQsThemeSpec, clearColumnsIfNull: Boolean) {
         val norm = next.normalized()
         _themeSpec.value = norm
-        cancelPendingWrite()
-        val seq = writeSeq.incrementAndGet()
         val targetUser = userTracker.userId
-        inFlightWrites.incrementAndGet()
+        val uState = stateForUser(targetUser)
+        cancelPendingDebouncedWrite(targetUser)
+        val seq = uState.writeSeq.incrementAndGet()
+        uState.inFlightWrites.incrementAndGet()
         backgroundExecutor.execute {
             try {
-                if (writeSeq.get() == seq) {
+                if (uState.writeSeq.get() == seq) {
                     persistSpecSync(norm, targetUser, clearColumnsIfNull)
                 }
             } finally {
-                inFlightWrites.decrementAndGet()
+                onWriteCompleted(targetUser, uState)
             }
         }
     }
 
     private fun scheduleDebouncedPersist(norm: EosQsThemeSpec, targetUser: Int) {
-        val seq = writeSeq.incrementAndGet()
-        synchronized(writeLock) {
-            pendingWriteCancel?.run()
-            pendingWriteCancel = backgroundExecutor.executeDelayed(
+        val uState = stateForUser(targetUser)
+        val seq = uState.writeSeq.incrementAndGet()
+        synchronized(uState.lock) {
+            uState.pendingWriteCancel?.run()
+            uState.pendingWriteCancel = backgroundExecutor.executeDelayed(
                 {
-                    synchronized(writeLock) { pendingWriteCancel = null }
-                    inFlightWrites.incrementAndGet()
+                    synchronized(uState.lock) { uState.pendingWriteCancel = null }
+                    uState.inFlightWrites.incrementAndGet()
                     try {
-                        if (writeSeq.get() == seq) {
+                        if (uState.writeSeq.get() == seq) {
                             persistSpecSync(norm, targetUser, clearColumnsIfNull = false)
                         }
                     } finally {
-                        inFlightWrites.decrementAndGet()
+                        onWriteCompleted(targetUser, uState)
                     }
                 },
                 WRITE_DEBOUNCE_MS,
             )
+        }
+    }
+
+    private fun onWriteCompleted(userId: Int, uState: UserWriteState) {
+        val remaining = uState.inFlightWrites.decrementAndGet()
+        if (remaining > 0) return
+        val pendingKeys: Set<String> = synchronized(uState.lock) {
+            if (uState.pendingWriteCancel != null || uState.pendingExternalKeys.isEmpty()) {
+                emptySet()
+            } else {
+                val copy = LinkedHashSet(uState.pendingExternalKeys)
+                uState.pendingExternalKeys.clear()
+                copy
+            }
+        }
+        if (pendingKeys.isNotEmpty() && isStarted && userTracker.userId == userId) {
+            handleSettingsChange(userId, pendingKeys)
         }
     }
 
@@ -374,43 +508,37 @@ constructor(
         userId: Int,
         clearColumnsIfNull: Boolean,
     ) {
-        // Always persist JSON spec BEFORE EOS_QS_PRESET so observers never see a mismatched
-        // preset key pointing at a stale JSON spec.
         val json = EosQsThemeCodec.encode(norm)
-        systemSettings.putStringForUser(Settings.System.EOS_QS_THEME_SPEC, json, userId)
-        systemSettings.putIntForUser(Settings.System.EOS_QS_PRESET, norm.preset.id, userId)
+        if (readSystemString(Settings.System.EOS_QS_THEME_SPEC, userId) != json) {
+            putSystemStringSafe(Settings.System.EOS_QS_THEME_SPEC, json, userId)
+        }
+        if (readSystemNullableInt(Settings.System.EOS_QS_PRESET, userId) != norm.preset.id) {
+            putSystemIntSafe(Settings.System.EOS_QS_PRESET, norm.preset.id, userId)
+        }
 
         val panelStyle = if (norm.preset == EosQsPreset.CLASSIC) 1 else 0
-        if (readSystemNullableInt(Settings.System.QS_PANEL_STYLE, userId) != panelStyle) {
-            systemSettings.putIntForUser(Settings.System.QS_PANEL_STYLE, panelStyle, userId)
+        if (readSystemInt(Settings.System.QS_PANEL_STYLE, 0, userId) != panelStyle) {
+            putSystemIntSafe(Settings.System.QS_PANEL_STYLE, panelStyle, userId)
         }
 
         val currentCols = readSystemNullableInt(Settings.System.QS_TILES_COLUMNS, userId)
         if (norm.columnsOverride != null) {
             if (currentCols != norm.columnsOverride) {
-                systemSettings.putIntForUser(
-                    Settings.System.QS_TILES_COLUMNS,
-                    norm.columnsOverride,
-                    userId,
-                )
+                putSystemIntSafe(Settings.System.QS_TILES_COLUMNS, norm.columnsOverride, userId)
             }
         } else if (clearColumnsIfNull && currentCols != null) {
-            systemSettings.putStringForUser(Settings.System.QS_TILES_COLUMNS, null, userId)
+            putSystemStringSafe(Settings.System.QS_TILES_COLUMNS, null, userId)
         }
 
         val currentShape = readSystemString(Settings.System.QS_TILE_ICON_SHAPE, userId)
-        if (currentShape != norm.iconShapeKey) {
-            systemSettings.putStringForUser(
-                Settings.System.QS_TILE_ICON_SHAPE,
-                norm.iconShapeKey,
-                userId,
-            )
+        if (norm.customChrome && currentShape != norm.iconShapeKey) {
+            putSystemStringSafe(Settings.System.QS_TILE_ICON_SHAPE, norm.iconShapeKey, userId)
         }
 
         val targetHide = if (norm.labelMode == QsLabelMode.HIDDEN) 1 else 0
         val currentHide = readSystemInt(Settings.System.QS_TILE_LABEL_HIDE, 0, userId)
-        if (currentHide != targetHide) {
-            systemSettings.putIntForUser(Settings.System.QS_TILE_LABEL_HIDE, targetHide, userId)
+        if (norm.customChrome && currentHide != targetHide) {
+            putSystemIntSafe(Settings.System.QS_TILE_LABEL_HIDE, targetHide, userId)
         }
 
         val currentVolMode = readSystemNullableInt(Settings.System.QS_SHOW_VOLUME_SLIDER, userId)
@@ -420,18 +548,10 @@ constructor(
         val storedLast = lastNonZeroVolumeModeByUser.get(userId, VOLUME_MODE_DEFAULT_BELOW)
         if (!norm.showVolumeSlider) {
             if (currentVolMode != VOLUME_MODE_OFF) {
-                systemSettings.putIntForUser(
-                    Settings.System.QS_SHOW_VOLUME_SLIDER,
-                    VOLUME_MODE_OFF,
-                    userId,
-                )
+                putSystemIntSafe(Settings.System.QS_SHOW_VOLUME_SLIDER, VOLUME_MODE_OFF, userId)
             }
         } else if (currentVolMode == VOLUME_MODE_OFF) {
-            systemSettings.putIntForUser(
-                Settings.System.QS_SHOW_VOLUME_SLIDER,
-                storedLast,
-                userId,
-            )
+            putSystemIntSafe(Settings.System.QS_SHOW_VOLUME_SLIDER, storedLast, userId)
         }
 
         val targetBrightnessPos = if (norm.brightnessSliderAtTop) 0 else 1
@@ -440,7 +560,7 @@ constructor(
             userId,
         )
         if (currentBrightnessPos != targetBrightnessPos) {
-            secureSettings.putIntForUser(
+            putSecureIntSafe(
                 Settings.Secure.QS_BRIGHTNESS_SLIDER_POSITION,
                 targetBrightnessPos,
                 userId,
@@ -449,115 +569,136 @@ constructor(
     }
 
     private fun handleSettingsChange(userId: Int, changedKeys: Set<String>) {
-        if (Settings.System.EOS_QS_SAVED_THEMES in changedKeys) {
-            reloadSavedThemes(userId)
+        if (hasPendingWrite(userId)) {
+            val uState = stateForUser(userId)
+            synchronized(uState.lock) {
+                uState.pendingExternalKeys.addAll(changedKeys)
+            }
+            return
         }
-        // Ignore self-echo or intermediate notifications while a write is pending or in-flight.
-        if (hasPendingWrite()) return
 
         val onlyLegacyChanged = changedKeys.isNotEmpty() &&
             Settings.System.EOS_QS_PRESET !in changedKeys &&
-            Settings.System.EOS_QS_THEME_SPEC !in changedKeys &&
-            Settings.System.EOS_QS_SAVED_THEMES !in changedKeys
+            Settings.System.EOS_QS_THEME_SPEC !in changedKeys
 
         if (onlyLegacyChanged) {
-            val current = _themeSpec.value
-            var updated = current
             var changed = false
-
-            if (Settings.System.QS_PANEL_STYLE in changedKeys) {
-                val panelStyle = readSystemInt(Settings.System.QS_PANEL_STYLE, 0, userId)
-                if (panelStyle == 1 && updated.preset != EosQsPreset.CLASSIC) {
-                    updated = EosQsThemeSpec.defaultForPreset(EosQsPreset.CLASSIC).copy(
-                        showVolumeSlider = updated.showVolumeSlider,
-                        brightnessSliderAtTop = updated.brightnessSliderAtTop,
+            lateinit var norm: EosQsThemeSpec
+            _themeSpec.update { current ->
+                var updated = current
+                if (Settings.System.QS_PANEL_STYLE in changedKeys) {
+                    val panelStyle = readSystemInt(Settings.System.QS_PANEL_STYLE, 0, userId)
+                    if (panelStyle == 1 && updated.preset != EosQsPreset.CLASSIC) {
+                        updated = EosQsThemeSpec.defaultForPreset(EosQsPreset.CLASSIC).copy(
+                            columnsOverride = updated.columnsOverride,
+                            showVolumeSlider = updated.showVolumeSlider,
+                            brightnessSliderAtTop = updated.brightnessSliderAtTop,
+                            customChrome = true,
+                        )
+                        changed = true
+                    } else if (panelStyle == 0 && updated.preset == EosQsPreset.CLASSIC) {
+                        updated = EosQsThemeSpec.defaultForPreset(EosQsPreset.EXPRESSIVE).copy(
+                            columnsOverride = updated.columnsOverride,
+                            showVolumeSlider = updated.showVolumeSlider,
+                            brightnessSliderAtTop = updated.brightnessSliderAtTop,
+                            customChrome = false,
+                        )
+                        changed = true
+                    }
+                }
+                if (Settings.System.QS_SHOW_VOLUME_SLIDER in changedKeys) {
+                    val volMode = readSystemInt(
+                        Settings.System.QS_SHOW_VOLUME_SLIDER,
+                        VOLUME_MODE_DEFAULT_BELOW,
+                        userId,
                     )
-                    changed = true
-                } else if (panelStyle == 0 && updated.preset == EosQsPreset.CLASSIC) {
-                    updated = EosQsThemeSpec.defaultForPreset(EosQsPreset.EXPRESSIVE).copy(
-                        showVolumeSlider = updated.showVolumeSlider,
-                        brightnessSliderAtTop = updated.brightnessSliderAtTop,
+                    if (volMode != VOLUME_MODE_OFF) {
+                        lastNonZeroVolumeModeByUser.put(userId, volMode)
+                    }
+                    val showVol = volMode != VOLUME_MODE_OFF
+                    if (showVol != updated.showVolumeSlider) {
+                        updated = updated.copy(showVolumeSlider = showVol)
+                        changed = true
+                    }
+                }
+                if (Settings.Secure.QS_BRIGHTNESS_SLIDER_POSITION in changedKeys) {
+                    val pos = readSecureInt(
+                        Settings.Secure.QS_BRIGHTNESS_SLIDER_POSITION,
+                        0,
+                        userId,
                     )
-                    changed = true
+                    val atTop = pos == 0
+                    if (atTop != updated.brightnessSliderAtTop) {
+                        updated = updated.copy(brightnessSliderAtTop = atTop)
+                        changed = true
+                    }
                 }
-            }
-            if (Settings.System.QS_SHOW_VOLUME_SLIDER in changedKeys) {
-                val volMode = readSystemInt(
-                    Settings.System.QS_SHOW_VOLUME_SLIDER,
-                    VOLUME_MODE_DEFAULT_BELOW,
-                    userId,
-                )
-                if (volMode != VOLUME_MODE_OFF) {
-                    lastNonZeroVolumeModeByUser.put(userId, volMode)
+                if (Settings.System.QS_TILES_COLUMNS in changedKeys) {
+                    val cols = readSystemNullableInt(Settings.System.QS_TILES_COLUMNS, userId)
+                    val nextCols = when {
+                        cols == null -> null
+                        cols > EosQsThemeSpec.MAX_COLUMNS -> null
+                        else -> cols.coerceAtLeast(EosQsThemeSpec.MIN_COLUMNS)
+                    }
+                    if (nextCols != updated.columnsOverride) {
+                        updated = updated.copy(columnsOverride = nextCols)
+                        changed = true
+                    }
                 }
-                val showVol = volMode != VOLUME_MODE_OFF
-                if (showVol != updated.showVolumeSlider) {
-                    updated = updated.copy(showVolumeSlider = showVol)
-                    changed = true
+                if (Settings.System.QS_TILE_ICON_SHAPE in changedKeys) {
+                    val shape = readSystemString(Settings.System.QS_TILE_ICON_SHAPE, userId)
+                    if (EosQsIconShapeCatalog.isKnownKey(shape) && shape != updated.iconShapeKey) {
+                        updated = updated.copy(iconShapeKey = shape!!)
+                        changed = true
+                    }
                 }
-            }
-            if (Settings.Secure.QS_BRIGHTNESS_SLIDER_POSITION in changedKeys) {
-                val pos = readSecureInt(Settings.Secure.QS_BRIGHTNESS_SLIDER_POSITION, 0, userId)
-                val atTop = pos == 0
-                if (atTop != updated.brightnessSliderAtTop) {
-                    updated = updated.copy(brightnessSliderAtTop = atTop)
-                    changed = true
+                if (Settings.System.QS_TILE_LABEL_HIDE in changedKeys) {
+                    val hide = readSystemInt(Settings.System.QS_TILE_LABEL_HIDE, 0, userId) != 0
+                    val targetLabel = if (hide) {
+                        if (updated.customChrome || updated.preset == EosQsPreset.CLASSIC) {
+                            QsLabelMode.HIDDEN
+                        } else {
+                            updated.labelMode
+                        }
+                    } else if (updated.labelMode == QsLabelMode.HIDDEN) {
+                        if (updated.preset == EosQsPreset.CLASSIC) {
+                            QsLabelMode.BELOW
+                        } else {
+                            QsLabelMode.INSIDE
+                        }
+                    } else {
+                        updated.labelMode
+                    }
+                    if (targetLabel != updated.labelMode) {
+                        updated = updated.copy(
+                            labelMode = targetLabel,
+                            customChrome = updated.customChrome || targetLabel == QsLabelMode.BELOW,
+                        )
+                        changed = true
+                    }
                 }
-            }
-            if (Settings.System.QS_TILES_COLUMNS in changedKeys) {
-                val cols = readSystemNullableInt(Settings.System.QS_TILES_COLUMNS, userId)
-                val nextCols = cols?.coerceIn(
-                    EosQsThemeSpec.MIN_COLUMNS,
-                    EosQsThemeSpec.MAX_COLUMNS,
-                )
-                if (nextCols != updated.columnsOverride) {
-                    updated = updated.copy(columnsOverride = nextCols)
-                    changed = true
-                }
-            }
-            if (Settings.System.QS_TILE_ICON_SHAPE in changedKeys) {
-                val shape = readSystemString(Settings.System.QS_TILE_ICON_SHAPE, userId)
-                if (EosQsIconShapeCatalog.isKnownKey(shape) && shape != updated.iconShapeKey) {
-                    updated = updated.copy(iconShapeKey = shape!!)
-                    changed = true
-                }
-            }
-            if (Settings.System.QS_TILE_LABEL_HIDE in changedKeys) {
-                val hide = readSystemInt(Settings.System.QS_TILE_LABEL_HIDE, 0, userId) != 0
-                val targetLabel = if (hide) {
-                    QsLabelMode.HIDDEN
-                } else if (updated.preset == EosQsPreset.CLASSIC) {
-                    QsLabelMode.BELOW
-                } else {
-                    QsLabelMode.INSIDE
-                }
-                if (targetLabel != updated.labelMode) {
-                    updated = updated.copy(labelMode = targetLabel)
-                    changed = true
-                }
+                norm = if (changed) updated.normalized() else current
+                norm
             }
 
             if (changed) {
-                val norm = updated.normalized()
-                _themeSpec.value = norm
-                val seq = writeSeq.incrementAndGet()
-                inFlightWrites.incrementAndGet()
+                val uState = stateForUser(userId)
+                val seq = uState.writeSeq.incrementAndGet()
+                uState.inFlightWrites.incrementAndGet()
                 try {
-                    if (writeSeq.get() == seq) {
+                    if (uState.writeSeq.get() == seq) {
                         val json = EosQsThemeCodec.encode(norm)
-                        systemSettings.putStringForUser(
-                            Settings.System.EOS_QS_THEME_SPEC,
-                            json,
-                            userId,
-                        )
-                        systemSettings.putIntForUser(
-                            Settings.System.EOS_QS_PRESET,
-                            norm.preset.id,
-                            userId,
-                        )
+                        if (readSystemString(Settings.System.EOS_QS_THEME_SPEC, userId) != json) {
+                            putSystemStringSafe(Settings.System.EOS_QS_THEME_SPEC, json, userId)
+                        }
+                        if (readSystemNullableInt(Settings.System.EOS_QS_PRESET, userId) !=
+                            norm.preset.id
+                        ) {
+                            putSystemIntSafe(Settings.System.EOS_QS_PRESET, norm.preset.id, userId)
+                        }
                     }
                 } finally {
-                    inFlightWrites.decrementAndGet()
+                    onWriteCompleted(userId, uState)
                 }
             }
             return
@@ -572,8 +713,43 @@ constructor(
     }
 
     private fun reloadSavedThemes(userId: Int) {
-        val raw = readSystemString(Settings.System.EOS_QS_SAVED_THEMES, userId)
-        _savedThemes.value = EosQsThemeCodec.decodeSavedThemes(raw)
+        val prefs = runCatching {
+            userFileManager.getSharedPreferences(PREFS_SAVED_LOOKS, Context.MODE_PRIVATE, userId)
+        }.getOrNull()
+        val storedJson = prefs?.getString(KEY_SAVED_LOOKS_JSON, null)
+        if (!storedJson.isNullOrBlank()) {
+            _savedThemes.value = EosQsThemeCodec.decodeSavedThemes(storedJson)
+            return
+        }
+        val legacyRaw = readSystemString(Settings.System.EOS_QS_SAVED_THEMES, userId)
+        if (!legacyRaw.isNullOrBlank()) {
+            val migrated = EosQsThemeCodec.decodeSavedThemes(legacyRaw)
+            _savedThemes.value = migrated
+            if (prefs != null && migrated.isNotEmpty()) {
+                prefs.edit()
+                    .putString(
+                        KEY_SAVED_LOOKS_JSON,
+                        EosQsThemeCodec.encodeSavedThemesCompact(migrated),
+                    )
+                    .apply()
+            }
+            putSystemStringSafe(Settings.System.EOS_QS_SAVED_THEMES, null, userId)
+            return
+        }
+        _savedThemes.value = emptyList()
+    }
+
+    private fun persistSavedThemesPrefs(userId: Int, encoded: String) {
+        runCatching {
+            val prefs = userFileManager.getSharedPreferences(
+                PREFS_SAVED_LOOKS,
+                Context.MODE_PRIVATE,
+                userId,
+            )
+            prefs.edit().putString(KEY_SAVED_LOOKS_JSON, encoded).apply()
+        }.onFailure {
+            Log.w(TAG, "Failed persisting saved looks for user $userId", it)
+        }
     }
 
     private fun reloadSpec(userId: Int, changedKeys: Set<String>) {
@@ -590,12 +766,16 @@ constructor(
         var next = if (!rawSpecStr.isNullOrBlank()) {
             EosQsThemeCodec.decode(rawSpecStr, fallbackPreset.id)
         } else {
-            EosQsThemeSpec.defaultForPreset(fallbackPreset)
+            EosQsThemeSpec.defaultForPreset(fallbackPreset).copy(
+                customChrome = fallbackPreset != EosQsPreset.EXPRESSIVE,
+            )
         }
 
         if (rawSpecStr.isNullOrBlank()) {
             val cols = readSystemNullableInt(Settings.System.QS_TILES_COLUMNS, userId)
-            if (cols != null) next = next.copy(columnsOverride = cols)
+            if (cols != null && cols <= EosQsThemeSpec.MAX_COLUMNS) {
+                next = next.copy(columnsOverride = cols)
+            }
 
             val shape = readSystemString(Settings.System.QS_TILE_ICON_SHAPE, userId)
             if (EosQsIconShapeCatalog.isKnownKey(shape)) {
@@ -603,7 +783,9 @@ constructor(
             }
 
             val hideLabel = readSystemNullableInt(Settings.System.QS_TILE_LABEL_HIDE, userId)
-            if (hideLabel == 1) next = next.copy(labelMode = QsLabelMode.HIDDEN)
+            if (hideLabel == 1 && fallbackPreset == EosQsPreset.CLASSIC) {
+                next = next.copy(labelMode = QsLabelMode.HIDDEN)
+            }
 
             val volMode = readSystemNullableInt(Settings.System.QS_SHOW_VOLUME_SLIDER, userId)
             if (volMode != null) {
@@ -624,12 +806,13 @@ constructor(
             Settings.System.EOS_QS_THEME_SPEC !in changedKeys &&
             rawPresetStr != null &&
             fallbackPreset != next.preset &&
-            !hasPendingWrite()
+            !hasPendingWrite(userId)
         ) {
-            // Only honor a standalone preset change when no spec change occurred alongside it.
             next = EosQsThemeSpec.defaultForPreset(fallbackPreset).copy(
+                columnsOverride = next.columnsOverride,
                 showVolumeSlider = next.showVolumeSlider,
                 brightnessSliderAtTop = next.brightnessSliderAtTop,
+                customChrome = fallbackPreset != EosQsPreset.EXPRESSIVE,
             )
         }
 
@@ -637,6 +820,21 @@ constructor(
         if (_themeSpec.value != normalized) {
             _themeSpec.value = normalized
         }
+    }
+
+    private fun putSystemIntSafe(key: String, value: Int, userId: Int) {
+        runCatching { systemSettings.putIntForUser(key, value, userId) }
+            .onFailure { Log.w(TAG, "Failed writing system int $key for user $userId", it) }
+    }
+
+    private fun putSystemStringSafe(key: String, value: String?, userId: Int) {
+        runCatching { systemSettings.putStringForUser(key, value, userId) }
+            .onFailure { Log.w(TAG, "Failed writing system string $key for user $userId", it) }
+    }
+
+    private fun putSecureIntSafe(key: String, value: Int, userId: Int) {
+        runCatching { secureSettings.putIntForUser(key, value, userId) }
+            .onFailure { Log.w(TAG, "Failed writing secure int $key for user $userId", it) }
     }
 
     private fun readSystemString(key: String, userId: Int): String? =

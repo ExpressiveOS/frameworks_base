@@ -307,6 +307,8 @@ fun LargeTileContent(
     accessibilityUiState: AccessibilityUiState? = null,
     iconShape: RoundedCornerShape = RoundedCornerShape(CommonTileDefaults.InactiveIconCornerRadius),
     iconBackingShape: Shape = iconShape,
+    hasCustomIconShape: Boolean = false,
+    iconBadgeColor: Color? = null,
     hideLabels: Boolean = false,
     isTallCard: Boolean = false,
     textScale: () -> Float = { 1f },
@@ -326,9 +328,23 @@ fun LargeTileContent(
         val interactionSource = remember { MutableInteractionSource() }
         val currentToggleClick by rememberUpdatedState(toggleClick)
         val currentOnLongClick by rememberUpdatedState(onLongClick)
+        val showCustomBadge = !isDualTarget && hasCustomIconShape && iconBadgeColor != null
+        val animatedCustomBadgeState =
+            animateColorAsState(
+                iconBadgeColor ?: Color.Transparent,
+                animationSpec = tileColorAnimationSpec(),
+                label = "QSTileCustomIconBadgeColor",
+            )
         Box(
             modifier =
-                boxMod.size(CommonTileDefaults.ToggleTargetSize).thenIf(isDualTarget) {
+                boxMod
+                    .size(CommonTileDefaults.ToggleTargetSize)
+                    .thenIf(showCustomBadge) {
+                        Modifier.clip(iconBackingShape).drawBehind {
+                            drawRect(animatedCustomBadgeState.value)
+                        }
+                    }
+                    .thenIf(isDualTarget) {
                     Modifier.borderOnFocus(color = focusBorderColor, iconShape.topEnd)
                         .clip(iconBackingShape)
                         .drawBehind {

@@ -24,6 +24,12 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -41,6 +47,7 @@ import com.android.systemui.qs.panels.shared.model.TileSpan
 import com.android.systemui.qs.panels.ui.compose.LocalEosQsThemeRepository
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.EosQsCustomizerSheet
 import com.android.systemui.qs.pipeline.shared.TileSpec
+import com.android.systemui.settings.FakeUserFileManager
 import com.android.systemui.settings.FakeUserTracker
 import com.android.systemui.util.concurrency.FakeExecutor
 import com.android.systemui.util.settings.FakeSettings
@@ -87,6 +94,7 @@ class EosQsCustomizerSheetComposeTest : SysuiTestCase() {
             systemSettings = FakeSettings(),
             secureSettings = FakeSettings(),
             userTracker = FakeUserTracker(userContext = context),
+            userFileManager = FakeUserFileManager(),
         )
         created.start()
         bgExecutor.runAllReady()
@@ -234,5 +242,61 @@ class EosQsCustomizerSheetComposeTest : SysuiTestCase() {
         composeRule.onNodeWithText("Auto").performScrollTo().performClick()
         bgExecutor.runAllReady()
         assertThat(themeRepo.themeSpec.value.columnsOverride).isNull()
+    }
+
+
+    @Test
+    fun talkBackSemantics_tabsSlidersPillExpandedStateAndCloudyShapeAreExposed() {
+        val (themeRepo, bgExecutor) = createStartedRepo()
+        composeRule.setContent {
+            PlatformTheme {
+                CompositionLocalProvider(LocalEosQsThemeRepository provides themeRepo) {
+                    com.android.systemui.qs.panels.ui.compose.infinitegrid.CustomizePillButton(
+                        expanded = true,
+                        onClick = {},
+                    )
+                    EosQsCustomizerSheet(
+                        selectedTileSpec = null,
+                        gridColumns = 4,
+                        onResizeTile = { _, _ -> },
+                        onClose = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("eos_qs_customize_pill").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded")
+        )
+        composeRule.onNode(
+            SemanticsMatcher("is selectableGroup") {
+                it.config.getOrNull(SemanticsProperties.SelectableGroup) != null
+            }
+        ).assertExists()
+
+        composeRule.onNodeWithText("Preset").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
+        )
+
+        composeRule.onNodeWithText("Grid").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Tile height").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "72 dp")
+        )
+
+        composeRule.onNodeWithText("Tiles").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Active corner radius").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "33%")
+        )
+        composeRule.onNodeWithContentDescription("Inactive corner radius").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "50%")
+        )
+        composeRule.onNodeWithText("Labels").performScrollTo()
+        composeRule.onNodeWithText("Cloudy").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        bgExecutor.runAllReady()
+        assertThat(themeRepo.themeSpec.value.iconShapeKey).isEqualTo("cloudy")
     }
 }

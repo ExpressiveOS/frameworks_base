@@ -23,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.nonInteractiveScrollbar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -51,6 +52,8 @@ import com.android.systemui.qs.panels.ui.compose.LocalEosQsMaxTileRowSpan
 import com.android.systemui.qs.panels.ui.compose.PaginatableGridLayout
 import com.android.systemui.qs.panels.ui.compose.TileListener
 import com.android.systemui.qs.panels.ui.compose.bounceableInfo
+import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
+import com.android.systemui.eos.glass.ui.LocalExpressiveGlassRepository
 import com.android.systemui.qs.panels.ui.compose.rememberEosQsThemeSpec
 import com.android.systemui.qs.panels.ui.viewmodel.BounceableTileViewModel
 import com.android.systemui.qs.panels.ui.viewmodel.DetailsViewModel
@@ -101,6 +104,13 @@ constructor(
             }
 
         val themeSpec = rememberEosQsThemeSpec()
+        val glassRepo = LocalExpressiveGlassRepository.current
+            ?: ExpressiveGlassRepository.getOrNull()
+        val repoGlassSpec = if (glassRepo != null) {
+            glassRepo.spec.collectAsState().value
+        } else {
+            null
+        }
         val maxRowSpan = LocalEosQsMaxTileRowSpan.current.coerceIn(1, 2)
         val safeColumns = viewModel.columnsWithMediaViewModel.columns.coerceAtLeast(1)
         val largeTilesSpan = viewModel.columnsWithMediaViewModel.largeSpan
@@ -191,6 +201,9 @@ constructor(
                     requestToggleTextFeedback = textFeedbackViewModel::requestShowFeedback,
                     enableRevealEffect = enableRevealEffect,
                     heightSpan = heightSpan,
+                    themeSpecOverride = themeSpec,
+                    glassSpecOverride = repoGlassSpec,
+                    glassRepoOverride = glassRepo,
                 )
             }
         }
@@ -350,6 +363,9 @@ constructor(
                     }
                 }
                 is EditAction.SetTiles -> {
+                    viewModel.eosQsThemeRepository.retainTileSpans(
+                        action.tileSpecs.mapTo(HashSet()) { it.spec }
+                    )
                     onSetTiles(action.tileSpecs)
                 }
             }

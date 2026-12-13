@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -59,11 +60,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
-import com.android.systemui.eos.glass.model.ExpressiveGlassSpec
 import com.android.systemui.eos.glass.ui.LocalExpressiveGlassRepository
 import com.android.systemui.qs.panels.data.repository.EosQsThemeRepository
 import com.android.systemui.qs.panels.shared.model.EosQsPreset
@@ -92,7 +94,7 @@ private val SHEET_ICON_SHAPES = listOf(
     ShapeOption("squircle", R.string.eos_qs_shape_squircle),
     ShapeOption("four_sided_cookie", R.string.eos_qs_shape_cookie4),
     ShapeOption("seven_sided_cookie", R.string.eos_qs_shape_cookie7),
-    ShapeOption("cloudy", R.string.eos_qs_shape_clover),
+    ShapeOption("cloudy", R.string.eos_qs_shape_cloudy),
     ShapeOption("arch", R.string.eos_qs_shape_arch),
 )
 
@@ -107,6 +109,7 @@ fun EosQsCustomizerSheet(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     selectedTileIsLarge: Boolean? = null,
+    gridColumns: Int? = null,
     onPreserveSpanResize: ((TileSpec, Boolean) -> Unit)? = null,
 ) {
     val repo = LocalEosQsThemeRepository.current ?: EosQsThemeRepository.getOrNull()
@@ -171,14 +174,21 @@ fun EosQsCustomizerSheet(
                 horizontalArrangement = spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .selectableGroup()
                     .horizontalScroll(rememberScrollState()),
             ) {
                 EosQsCustomizerTab.entries.forEach { tab ->
+                    val isSelectedTab = activeTab == tab
                     FilterChip(
-                        selected = activeTab == tab,
+                        selected = isSelectedTab,
                         onClick = { activeTab = tab },
                         label = { Text(stringResource(tab.labelRes)) },
-                        modifier = Modifier.heightIn(min = 48.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                role = Role.Tab
+                                selected = isSelectedTab
+                            },
                     )
                 }
             }
@@ -205,6 +215,7 @@ fun EosQsCustomizerSheet(
                         spec = themeSpec,
                         selectedTileSpec = selectedTileSpec,
                         selectedTileIsLarge = selectedTileIsLarge,
+                        gridColumns = gridColumns,
                         onResizeTile = onResizeTile,
                         onPreserveSpanResize = onPreserveSpanResize,
                         repo = repo,
@@ -430,6 +441,7 @@ private fun GridTabContent(
     spec: EosQsThemeSpec,
     selectedTileSpec: TileSpec?,
     selectedTileIsLarge: Boolean?,
+    gridColumns: Int?,
     onResizeTile: (TileSpec, Boolean) -> Unit,
     onPreserveSpanResize: ((TileSpec, Boolean) -> Unit)?,
     repo: EosQsThemeRepository?,
@@ -454,7 +466,11 @@ private fun GridTabContent(
         (EosQsThemeSpec.MIN_COLUMNS..EosQsThemeSpec.MAX_COLUMNS).forEach { cols ->
             FilterChip(
                 selected = spec.columnsOverride == cols,
-                onClick = { repo?.updateSpecNow { it.copy(columnsOverride = cols) } },
+                onClick = {
+                    repo?.updateSpecNow(markCustomChrome = false) {
+                        it.copy(columnsOverride = cols)
+                    }
+                },
                 label = { Text(cols.toString()) },
                 modifier = Modifier.heightIn(min = 48.dp),
             )
@@ -477,6 +493,8 @@ private fun GridTabContent(
             color = MaterialTheme.colorScheme.primary,
         )
     }
+    val tileHeightLabel = stringResource(R.string.eos_qs_tile_height_label)
+    val tileHeightValue = stringResource(R.string.eos_qs_dp_value, spec.tileHeightDp)
     Slider(
         value = spec.tileHeightDp.toFloat(),
         onValueChange = { raw ->
@@ -485,6 +503,10 @@ private fun GridTabContent(
         },
         valueRange = EosQsThemeSpec.MIN_TILE_HEIGHT_DP.toFloat()..
             EosQsThemeSpec.MAX_TILE_HEIGHT_DP.toFloat(),
+        modifier = Modifier.semantics {
+            contentDescription = tileHeightLabel
+            stateDescription = tileHeightValue
+        },
     )
 
     Text(
@@ -499,7 +521,7 @@ private fun GridTabContent(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     } else {
-        val curCols = spec.columnsOverride ?: EosQsThemeSpec.DEFAULT_COLUMNS
+        val curCols = spec.columnsOverride ?: gridColumns ?: EosQsThemeSpec.DEFAULT_COLUMNS
         val curSpan = spec.spanFor(selectedTileSpec.spec, curCols)
         val is2x2 = curSpan?.height == 2
         val is2x1 = !is2x2 &&
@@ -528,7 +550,7 @@ private fun GridTabContent(
                 selected = is2x2,
                 onClick = {
                     val clamped = TileSpan(2, 2).clamped(curCols)
-                    repo?.updateSpecNow { cur ->
+                    repo?.updateSpecNow(markCustomChrome = false) { cur ->
                         val updated = LinkedHashMap(cur.tileSpans)
                         updated[selectedTileSpec.spec] = clamped
                         cur.copy(tileSpans = updated)
@@ -545,7 +567,9 @@ private fun GridTabContent(
         label = stringResource(R.string.eos_qs_volume_slider_switch),
         checked = spec.showVolumeSlider,
         onCheckedChange = { checked ->
-            repo?.updateSpecNow { it.copy(showVolumeSlider = checked) }
+            repo?.updateSpecNow(markCustomChrome = false) {
+                it.copy(showVolumeSlider = checked)
+            }
         },
     )
 }
@@ -571,6 +595,8 @@ private fun TilesTabContent(
             color = MaterialTheme.colorScheme.primary,
         )
     }
+    val activeCornerLabel = stringResource(R.string.eos_qs_active_corner_label)
+    val activeCornerValue = stringResource(R.string.eos_qs_percent_value, spec.activeCornerPercent)
     Slider(
         value = spec.activeCornerPercent.toFloat(),
         onValueChange = { raw ->
@@ -578,6 +604,10 @@ private fun TilesTabContent(
             repo?.updateSpec { it.copy(activeCornerPercent = rounded) }
         },
         valueRange = 0f..EosQsThemeSpec.MAX_CORNER_PERCENT.toFloat(),
+        modifier = Modifier.semantics {
+            contentDescription = activeCornerLabel
+            stateDescription = activeCornerValue
+        },
     )
 
     Row(
@@ -596,6 +626,11 @@ private fun TilesTabContent(
             color = MaterialTheme.colorScheme.primary,
         )
     }
+    val inactiveCornerLabel = stringResource(R.string.eos_qs_inactive_corner_label)
+    val inactiveCornerValue = stringResource(
+        R.string.eos_qs_percent_value,
+        spec.inactiveCornerPercent,
+    )
     Slider(
         value = spec.inactiveCornerPercent.toFloat(),
         onValueChange = { raw ->
@@ -603,6 +638,10 @@ private fun TilesTabContent(
             repo?.updateSpec { it.copy(inactiveCornerPercent = rounded) }
         },
         valueRange = 0f..EosQsThemeSpec.MAX_CORNER_PERCENT.toFloat(),
+        modifier = Modifier.semantics {
+            contentDescription = inactiveCornerLabel
+            stateDescription = inactiveCornerValue
+        },
     )
 
     Text(
@@ -638,11 +677,13 @@ private fun TilesTabContent(
         val glassSpec = if (glassRepo != null) {
             glassRepo.spec.collectAsState().value
         } else {
-            ExpressiveGlassSpec()
+            null
         }
-        val blurBlocked = !glassSpec.windowBlurAllowed ||
+        val blurBlocked = glassSpec == null ||
+            !glassSpec.windowBlurAllowed ||
             glassSpec.batterySaverActive ||
-            glassSpec.pureBlackDarkActive
+            glassSpec.pureBlackDarkActive ||
+            glassSpec.highContrastActive
         if (blurBlocked) {
             Text(
                 text = stringResource(R.string.eos_qs_glass_fallback_note),
@@ -714,13 +755,21 @@ private fun SlidersTabContent(
     Row(horizontalArrangement = spacedBy(8.dp)) {
         FilterChip(
             selected = spec.brightnessSliderAtTop,
-            onClick = { repo?.updateSpecNow { it.copy(brightnessSliderAtTop = true) } },
+            onClick = {
+                repo?.updateSpecNow(markCustomChrome = false) {
+                    it.copy(brightnessSliderAtTop = true)
+                }
+            },
             label = { Text(stringResource(R.string.eos_qs_position_top)) },
             modifier = Modifier.heightIn(min = 48.dp),
         )
         FilterChip(
             selected = !spec.brightnessSliderAtTop,
-            onClick = { repo?.updateSpecNow { it.copy(brightnessSliderAtTop = false) } },
+            onClick = {
+                repo?.updateSpecNow(markCustomChrome = false) {
+                    it.copy(brightnessSliderAtTop = false)
+                }
+            },
             label = { Text(stringResource(R.string.eos_qs_position_bottom)) },
             modifier = Modifier.heightIn(min = 48.dp),
         )
@@ -730,7 +779,9 @@ private fun SlidersTabContent(
         label = stringResource(R.string.eos_qs_volume_slider_switch),
         checked = spec.showVolumeSlider,
         onCheckedChange = { checked ->
-            repo?.updateSpecNow { it.copy(showVolumeSlider = checked) }
+            repo?.updateSpecNow(markCustomChrome = false) {
+                it.copy(showVolumeSlider = checked)
+            }
         },
     )
 }

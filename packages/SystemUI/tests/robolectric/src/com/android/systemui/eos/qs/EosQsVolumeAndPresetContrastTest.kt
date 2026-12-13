@@ -24,8 +24,14 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.ColorUtils
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -43,6 +49,9 @@ import com.android.systemui.eos.glass.ui.resolveQsTileGlassColor
 import com.android.systemui.qs.panels.shared.model.EosQsColorTokens
 import com.android.systemui.qs.panels.shared.model.EosQsPaletteSpec
 import com.android.systemui.qs.panels.shared.model.EosQsPreset
+import com.android.systemui.qs.panels.shared.model.QsFillStyle
+import com.android.systemui.qs.panels.ui.compose.infinitegrid.QSTileIconShapes
+import com.android.systemui.qs.panels.ui.compose.infinitegrid.rememberEosAnimatedTileShape
 import com.android.systemui.qs.panels.shared.model.EosQsThemeSpec
 import androidx.compose.ui.semantics.getOrNull
 import com.android.systemui.common.shared.model.Icon
@@ -277,7 +286,7 @@ class EosQsVolumeAndPresetContrastTest : SysuiTestCase() {
         sliderNode.assert(
             SemanticsMatcher.expectValue(
                 SemanticsProperties.ProgressBarRangeInfo,
-                ProgressBarRangeInfo(6f, 0f..15f, 14),
+                ProgressBarRangeInfo(6f, 0f..15f, 0),
             )
         )
 
@@ -318,7 +327,7 @@ class EosQsVolumeAndPresetContrastTest : SysuiTestCase() {
         sliderNode.assert(
             SemanticsMatcher.expectValue(
                 SemanticsProperties.ProgressBarRangeInfo,
-                ProgressBarRangeInfo(3f, 0f..15f, 14),
+                ProgressBarRangeInfo(3f, 0f..15f, 0),
             )
         )
 
@@ -388,7 +397,7 @@ class EosQsVolumeAndPresetContrastTest : SysuiTestCase() {
         sliderNode.assert(
             SemanticsMatcher.expectValue(
                 SemanticsProperties.ProgressBarRangeInfo,
-                ProgressBarRangeInfo(18f, 0f..25f, 24),
+                ProgressBarRangeInfo(18f, 0f..25f, 0),
             )
         )
 
@@ -407,7 +416,7 @@ class EosQsVolumeAndPresetContrastTest : SysuiTestCase() {
         sliderNode.assert(
             SemanticsMatcher.expectValue(
                 SemanticsProperties.ProgressBarRangeInfo,
-                ProgressBarRangeInfo(22f, 0f..25f, 24),
+                ProgressBarRangeInfo(22f, 0f..25f, 0),
             )
         )
 
@@ -491,5 +500,163 @@ class EosQsVolumeAndPresetContrastTest : SysuiTestCase() {
         node.assert(
             SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Connected")
         )
+    }
+
+
+    @Test
+    fun fullPresetFillDualIconMatrix_meetsContrastAndTranslucentFallbackAcrossBackdrops() {
+        val palettes = listOf(lightPalette(), darkPalette(false), darkPalette(true))
+        for (palette in palettes) {
+            for (preset in EosQsPreset.entries) {
+                for (fill in QsFillStyle.entries) {
+                    val spec = EosQsThemeSpec.defaultForPreset(preset).copy(fillStyle = fill)
+                    for (active in listOf(true, false)) {
+                        for (unavailable in listOf(false, true)) {
+                            for (dual in listOf(false, true)) {
+                                for (iconOnly in listOf(false, true)) {
+                                    for (glassShaderActive in listOf(true, false)) {
+                                        val res = EosQsColorTokens.resolveArgb(
+                                            palette = palette,
+                                            spec = spec,
+                                            isActive = active,
+                                            isUnavailable = unavailable,
+                                            isDualTarget = dual,
+                                            iconOnly = iconOnly,
+                                            isGlassShaderActive = glassShaderActive,
+                                        )
+                                        val bg = EosQsColorTokens.effectiveBackdropForContrast(
+                                            bgArgb = res.background,
+                                            panelBackdropArgb = palette.surfaceBackdrop,
+                                        )
+                                        assertThat(
+                                            ColorUtils.calculateContrast(res.label, bg)
+                                        ).isAtLeast(4.5)
+                                        assertThat(
+                                            ColorUtils.calculateContrast(res.secondaryLabel, bg)
+                                        ).isAtLeast(4.5)
+
+                                        val iconBg = EosQsColorTokens.effectiveBackdropForContrast(
+                                            bgArgb = res.iconBackground,
+                                            panelBackdropArgb = palette.surfaceBackdrop,
+                                        )
+                                        assertThat(
+                                            ColorUtils.calculateContrast(res.icon, iconBg)
+                                        ).isAtLeast(3.0)
+
+                                        if (Color.alpha(res.background) < 0xFE &&
+                                            !palette.pureBlackDark
+                                        ) {
+                                            val overBlk = ColorUtils.compositeColors(
+                                                res.background,
+                                                Color.BLACK,
+                                            )
+                                            val overWht = ColorUtils.compositeColors(
+                                                res.background,
+                                                Color.WHITE,
+                                            )
+                                            assertThat(
+                                                ColorUtils.calculateContrast(res.label, overBlk)
+                                            ).isAtLeast(4.5)
+                                            assertThat(
+                                                ColorUtils.calculateContrast(res.label, overWht)
+                                            ).isAtLeast(4.5)
+                                        }
+
+                                        val badgeBg = EosQsColorTokens.effectiveBackdropForContrast(
+                                            bgArgb = res.iconBadgeBackground,
+                                            panelBackdropArgb = palette.surfaceBackdrop,
+                                        )
+                                        assertThat(
+                                            ColorUtils.calculateContrast(res.icon, badgeBg)
+                                        ).isAtLeast(3.0)
+
+                                        res.border?.let { stroke ->
+                                            assertThat(
+                                                ColorUtils.calculateContrast(
+                                                    stroke,
+                                                    palette.surfaceBackdrop,
+                                                )
+                                            ).isAtLeast(3.0)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val gatedGlass = EosQsColorTokens.resolveArgb(
+            palette = darkPalette(pureBlack = false),
+            spec = EosQsThemeSpec.defaultForPreset(EosQsPreset.LIQUID_GLASS),
+            isActive = true,
+            isUnavailable = false,
+            isDualTarget = false,
+            iconOnly = false,
+            isGlassShaderActive = false,
+        )
+        assertThat(Color.alpha(gatedGlass.background)).isIn(204..255)
+    }
+
+    @Test
+    fun rememberEosAnimatedTileShape_updatesOutlineWhenCornerAnimates() {
+        var targetCorner by mutableStateOf(8.dp)
+        lateinit var capturedShape: Shape
+        composeRule.setContent {
+            PlatformTheme {
+                val (shape, _) = rememberEosAnimatedTileShape(
+                    targetCorner = targetCorner,
+                    animatorsEnabled = false,
+                )
+                capturedShape = shape
+            }
+        }
+        composeRule.waitForIdle()
+        val size = Size(200f, 100f)
+        val density = Density(2f)
+        val outline1 = capturedShape.createOutline(size, LayoutDirection.Ltr, density)
+            as Outline.Rounded
+        assertThat(outline1.roundRect.topLeftCornerRadius.x).isWithin(0.1f).of(16f)
+
+        targetCorner = 24.dp
+        composeRule.waitForIdle()
+        val outline2 = capturedShape.createOutline(size, LayoutDirection.Ltr, density)
+            as Outline.Rounded
+        assertThat(outline2.roundRect.topLeftCornerRadius.x).isWithin(0.1f).of(48f)
+    }
+
+    @Test
+    fun singleTargetCustomIconBacking_andNullGlassTileContent_renderCleanly() {
+        composeRule.setContent {
+            PlatformTheme {
+                val colors = TileColors(
+                    background = androidx.compose.ui.graphics.Color.DarkGray,
+                    iconBackground = androidx.compose.ui.graphics.Color.Gray,
+                    label = androidx.compose.ui.graphics.Color.White,
+                    secondaryLabel = androidx.compose.ui.graphics.Color.White,
+                    icon = androidx.compose.ui.graphics.Color.White,
+                    outline = androidx.compose.ui.graphics.Color.White,
+                    classicLabel = androidx.compose.ui.graphics.Color.White,
+                    classicSecondaryLabel = androidx.compose.ui.graphics.Color.White,
+                )
+                LargeTileContent(
+                    label = "Flashlight",
+                    secondaryLabel = "Off",
+                    iconProvider = {
+                        Icon.Resource(com.android.systemui.res.R.drawable.ic_volume_media, null)
+                    },
+                    sideDrawable = null,
+                    colors = colors,
+                    squishiness = { 1f },
+                    iconBackingShape = QSTileIconShapes.shapeForKey("squircle"),
+                    hasCustomIconShape = true,
+                    iconBadgeColor = androidx.compose.ui.graphics.Color.Black,
+                    toggleClick = null,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Flashlight").assertExists()
     }
 }

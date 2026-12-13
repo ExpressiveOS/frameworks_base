@@ -223,7 +223,11 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.hideFromAccessibility
+import com.android.systemui.qs.panels.shared.model.EosQsThemeSpec
 import android.graphics.Color as AndroidColor
 import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
 import com.android.systemui.eos.glass.model.ExpressiveGlassSpec
@@ -324,6 +328,12 @@ fun DefaultEditTileGrid(
         }
     val selectionState = rememberSelectionState()
     var showCustomizer by rememberSaveable { mutableStateOf(false) }
+    var customizerSheetHeightPx by remember { mutableIntStateOf(0) }
+    val sheetBottomPadding = if (showCustomizer) {
+        with(LocalDensity.current) { customizerSheetHeightPx.toDp() }
+    } else {
+        0.dp
+    }
 
     BackHandler(enabled = showCustomizer) {
         showCustomizer = false
@@ -451,7 +461,11 @@ fun DefaultEditTileGrid(
                 LocalOverscrollFactory provides rememberOffsetOverscrollEffectFactory()
             ) {
                 Box(Modifier.fillMaxSize()) {
-                    NavBarInsetScrollZone {
+                    NavBarInsetScrollZone(
+                        Modifier.thenIf(showCustomizer) {
+                            Modifier.semantics { hideFromAccessibility() }
+                        }
+                    ) {
                     val editTab: @Composable ColumnScope.(innerPadding: PaddingValues) -> Unit =
                         { innerPadding ->
                             EditTab(
@@ -479,6 +493,7 @@ fun DefaultEditTileGrid(
                                         selectionState = selectionState,
                                         onEditAction = onEditAction,
                                         clipViewport = true,
+                                        extraBottomPadding = sheetBottomPadding,
                                         scrollbarModifierFactory = scrollbarModifierFactory,
                                     ) {
                                         editTab(innerPadding)
@@ -510,6 +525,7 @@ fun DefaultEditTileGrid(
                             selectionState = selectionState,
                             innerPadding = innerPadding,
                             includeBottomWindowInsets = true,
+                            extraBottomPadding = sheetBottomPadding,
                             scrollState = scrollState,
                             onEditAction = onEditAction,
                             scrollbarModifierFactory = scrollbarModifierFactory,
@@ -523,10 +539,14 @@ fun DefaultEditTileGrid(
                         visible = showCustomizer,
                         enter = slideInVertically { it } + fadeIn(),
                         exit = slideOutVertically { it } + fadeOut(),
-                        modifier = Modifier.align(Alignment.BottomCenter).zIndex(3f),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .zIndex(3f)
+                            .onSizeChanged { customizerSheetHeightPx = it.height },
                     ) {
                         EosQsCustomizerSheet(
                             selectedTileSpec = selectionState.selection,
+                            gridColumns = listState.columns,
                             selectedTileIsLarge = selectionState.selection?.let {
                                 it in listState.largeTilesSpecs
                             },
@@ -676,6 +696,7 @@ private fun EditModeScrollableColumn(
     innerPadding: PaddingValues? = null,
     clipViewport: Boolean = false,
     includeBottomWindowInsets: Boolean = false,
+    extraBottomPadding: Dp = 0.dp,
     scrollbarModifierFactory: (@Composable (ScrollState) -> Modifier)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -717,6 +738,9 @@ private fun EditModeScrollableColumn(
 
         if (includeBottomWindowInsets) {
             Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.systemBars))
+        }
+        if (extraBottomPadding > 0.dp) {
+            Spacer(Modifier.height(extraBottomPadding))
         }
     }
 }
@@ -910,6 +934,9 @@ internal fun CustomizePillButton(
     } else {
         MaterialTheme.colorScheme.onSurface
     }
+    val pillStateDesc = stringResource(
+        if (expanded) R.string.eos_qs_customize_expanded else R.string.eos_qs_customize_collapsed
+    )
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = spacedBy(4.dp),
@@ -925,7 +952,7 @@ internal fun CustomizePillButton(
             .padding(horizontal = 12.dp, vertical = 8.dp)
             .semantics {
                 role = Role.Button
-                selected = expanded
+                stateDescription = pillStateDesc
             },
     ) {
         Icon(
@@ -1017,6 +1044,13 @@ private fun CurrentTilesGrid(
     val currentListState by rememberUpdatedState(listState)
     val themeSpec = rememberEosQsThemeSpec()
     val legacyClassic = rememberQSPanelStyle()
+    val glassRepo = LocalExpressiveGlassRepository.current
+        ?: ExpressiveGlassRepository.getOrNull()
+    val repoGlassSpec = if (glassRepo != null) {
+        glassRepo.spec.collectAsState().value
+    } else {
+        null
+    }
     val isStockMode = themeSpec.isStockTileAppearance() && !legacyClassic
     val effectiveTileHeight = if (isStockMode) TileHeight else themeSpec.tileHeightDp.dp
     val totalRows = listState.tiles.lastOrNull()?.row ?: 0
@@ -1080,6 +1114,10 @@ private fun CurrentTilesGrid(
             selectionState = selectionState,
             gridState = gridState,
             coroutineScope = coroutineScope,
+            themeSpecOverride = themeSpec,
+            panelStyleOverride = legacyClassic,
+            glassRepoOverride = glassRepo,
+            glassSpecOverride = repoGlassSpec,
             onRemoveTile = { onEditAction(EditAction.RemoveTile(it)) },
         ) { resizingOperation ->
             when (resizingOperation) {
@@ -1302,6 +1340,10 @@ fun LazyGridScope.EditTiles(
     gridState: LazyGridState,
     coroutineScope: CoroutineScope,
     onRemoveTile: (TileSpec) -> Unit,
+    themeSpecOverride: EosQsThemeSpec? = null,
+    panelStyleOverride: Boolean? = null,
+    glassRepoOverride: ExpressiveGlassRepository? = null,
+    glassSpecOverride: ExpressiveGlassSpec? = null,
     onResize: (operation: ResizeOperation) -> Unit,
 ) {
     itemsIndexed(
@@ -1334,6 +1376,10 @@ fun LazyGridScope.EditTiles(
                         onRemoveTile = onRemoveTile,
                         coroutineScope = coroutineScope,
                         largeTilesSpan = listState.largeTilesSpan,
+                        themeSpecOverride = themeSpecOverride,
+                        panelStyleOverride = panelStyleOverride,
+                        glassRepoOverride = glassRepoOverride,
+                        glassSpecOverride = glassSpecOverride,
                     )
                 }
             is SpacerGridCell -> {
@@ -1383,11 +1429,15 @@ private fun LazyGridItemScope.TileGridCell(
     coroutineScope: CoroutineScope,
     largeTilesSpan: Int,
     modifier: Modifier = Modifier,
+    themeSpecOverride: EosQsThemeSpec? = null,
+    panelStyleOverride: Boolean? = null,
+    glassRepoOverride: ExpressiveGlassRepository? = null,
+    glassSpecOverride: ExpressiveGlassSpec? = null,
 ) {
     val tileState by rememberTileState(cell.tile, selectionState)
     val resizingState = rememberResizingState(cell.tile.tileSpec, cell.isIcon)
-    val panelStyle = rememberQSPanelStyle()
-    val themeSpec = rememberEosQsThemeSpec()
+    val panelStyle = panelStyleOverride ?: rememberQSPanelStyle()
+    val themeSpec = themeSpecOverride ?: rememberEosQsThemeSpec()
     val isStockMode = themeSpec.isStockTileAppearance() && !panelStyle
     val effectiveClassic = panelStyle ||
         themeSpec.preset == EosQsPreset.CLASSIC ||
@@ -1473,26 +1523,29 @@ private fun LazyGridItemScope.TileGridCell(
 
     val tileName = cell.tile.label.text
     val baseColors = EditModeTileDefaults.editTileColors()
-    val glassRepo =
-        LocalExpressiveGlassRepository.current ?: ExpressiveGlassRepository.getOrNull()
-    val repoGlassSpec = if (glassRepo != null) {
+    val glassRepo = glassRepoOverride ?: LocalExpressiveGlassRepository.current
+        ?: ExpressiveGlassRepository.getOrNull()
+    val repoGlassSpec = glassSpecOverride ?: if (glassRepo != null) {
         glassRepo.spec.collectAsState().value
     } else {
-        ExpressiveGlassSpec()
+        null
     }
-    val effectiveGlassSpec = EosQsColorTokens.resolveEffectiveTileGlassSpec(
-        repoSpec = repoGlassSpec,
-        wantsTileGlass = !isStockMode && themeSpec.fillStyle == QsFillStyle.GLASS,
-    )
-    val glassTilesActive = !isStockMode && effectiveGlassSpec.isSurfaceActive(GlassSurface.QS_TILES)
+    val effectiveGlassSpec = repoGlassSpec?.let { spec ->
+        EosQsColorTokens.resolveEffectiveTileGlassSpec(
+            repoSpec = spec,
+            wantsTileGlass = !isStockMode && themeSpec.fillStyle == QsFillStyle.GLASS,
+        )
+    }
+    val glassTilesActive = !isStockMode &&
+        effectiveGlassSpec?.isSurfaceActive(GlassSurface.QS_TILES) == true
     val isLightTheme = !isSystemInDarkTheme()
-    val previewShape = RoundedCornerShape(cellCornerRadius)
-    val previewTriple = if (isStockMode) {
-        Triple(baseColors, null, 0.dp)
+    val previewShape = remember(cellCornerRadius) { RoundedCornerShape(cellCornerRadius) }
+    val previewColorsBundle = if (isStockMode) {
+        Pair(Triple(baseColors, null, 0.dp), null as Color?)
     } else {
         val cs = MaterialTheme.colorScheme
         val acs = LocalAndroidColorScheme.current
-        val pureBlack = repoGlassSpec.pureBlackDarkActive
+        val pureBlack = repoGlassSpec?.pureBlackDarkActive == true
         val palette = remember(cs, acs, isLightTheme, pureBlack) {
             EosQsPaletteSpec(
                 primary = cs.primary.toArgb(),
@@ -1521,6 +1574,7 @@ private fun LazyGridItemScope.TileGridCell(
             previewActive,
             cell.tile.isDualTarget,
             cell.isIcon,
+            glassTilesActive,
         ) {
             val resolved = EosQsColorTokens.resolveArgb(
                 palette = palette,
@@ -1529,6 +1583,7 @@ private fun LazyGridItemScope.TileGridCell(
                 isUnavailable = false,
                 isDualTarget = cell.tile.isDualTarget,
                 iconOnly = cell.isIcon,
+                isGlassShaderActive = glassTilesActive,
             )
             val tc = TileColors(
                 background = Color(resolved.background),
@@ -1540,13 +1595,24 @@ private fun LazyGridItemScope.TileGridCell(
                 classicLabel = Color(resolved.classicLabel),
                 classicSecondaryLabel = Color(resolved.classicSecondaryLabel),
             )
-            Triple(tc, resolved.border?.let { Color(it) }, resolved.borderWidthDp.dp)
+            Pair(
+                Triple(tc, resolved.border?.let { Color(it) }, resolved.borderWidthDp.dp),
+                Color(resolved.iconBadgeBackground),
+            )
         }
     }
-    val colors = previewTriple.first
-    val previewBorderColor = previewTriple.second
-    val previewBorderWidth = previewTriple.third
-    val previewGlassMod = if (glassTilesActive) {
+    val colors = previewColorsBundle.first.first
+    val previewBorderColor = previewColorsBundle.first.second
+    val previewBorderWidth = previewColorsBundle.first.third
+    val previewIconBadgeColor = previewColorsBundle.second
+    val customIconBacking = !isStockMode &&
+        themeSpec.iconShapeKey !in QSTileIconShapes.NO_BACKGROUND_KEYS &&
+        (
+            themeSpec.iconShapeKey != QSTileIconShapes.DEFAULT_KEY ||
+                themeSpec.preset == EosQsPreset.BENTO ||
+                themeSpec.preset == EosQsPreset.SOFT_TONAL
+            )
+    val previewGlassMod = if (glassTilesActive && effectiveGlassSpec != null) {
         Modifier.expressiveGlass(
             surface = GlassSurface.QS_TILES,
             shape = previewShape,
@@ -1742,7 +1808,7 @@ private fun LazyGridItemScope.TileGridCell(
                     cornerRadius = cellCornerRadius,
                     alpha = { containerAlpha },
                     color = {
-                        if (glassTilesActive) {
+                        if (glassTilesActive && effectiveGlassSpec != null) {
                             resolveQsTileGlassColor(
                                 baseColor = colors.background,
                                 labelColor = colors.label,
@@ -1775,6 +1841,9 @@ private fun LazyGridItemScope.TileGridCell(
                 colors = colors,
                 hideLabels = !isStockMode && themeSpec.labelMode == QsLabelMode.HIDDEN,
                 iconBackingShape = customIconShape,
+                hasCustomIconShape = customIconBacking,
+                iconBadgeColor = previewIconBadgeColor,
+                isIcon = cell.isIcon,
             )
             if (!isStockMode && !effectiveClassic && cellSpanHeight > 1) {
                 Text(
@@ -2024,6 +2093,9 @@ fun EditTile(
     colors: TileColors = EditModeTileDefaults.editTileColors(),
     hideLabels: Boolean = false,
     iconBackingShape: Shape? = null,
+    hasCustomIconShape: Boolean = false,
+    iconBadgeColor: Color? = null,
+    isIcon: Boolean = false,
 ) {
     val defaultStartPadding = CommonTileDefaults.StartPadding
     val iconSizeDiff = CommonTileDefaults.SmallTileIconSize - CommonTileDefaults.LargeTileIconSize
@@ -2083,7 +2155,18 @@ fun EditTile(
         Box(
             Modifier.size(ToggleTargetSize)
                 .let {
-                    if (tile.isDualTarget) {
+                    if (hasCustomIconShape &&
+                        iconBadgeColor != null &&
+                        (!tile.isDualTarget || isIcon)
+                    ) {
+                        it.tileBackground(
+                            cornerRadius = InactiveTileCornerRadius,
+                            alpha = { 1f },
+                            color = { iconBadgeColor },
+                            iconOnly = true,
+                            shapeOverride = iconBackingShape,
+                        )
+                    } else if (tile.isDualTarget) {
                         it.tileBackground(
                             cornerRadius = InactiveTileCornerRadius,
                             alpha = { progress() },
