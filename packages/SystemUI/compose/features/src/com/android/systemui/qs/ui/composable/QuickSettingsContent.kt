@@ -80,7 +80,8 @@ fun ContentScope.QuickSettingsContent(
     val brightnessSettings = rememberQsBrightnessSettings()
     val showBrightnessSlider =
         viewModel.isBrightnessSliderVisible && brightnessSettings.showSlider != 0
-    val showStandaloneVolume = !showBrightnessSlider && themeSpec.showVolumeSlider
+    val showStandaloneVolume =
+        !showBrightnessSlider && themeSpec.showVolumeSlider && brightnessSettings.volumeMode != 0
     // Create the QsShadeComponentsViewModel only if layout mode is enabled
     val shadeComponentsViewModel: QsShadeComponentsViewModel? =
         if (QsLayoutMode.isEnabled) {

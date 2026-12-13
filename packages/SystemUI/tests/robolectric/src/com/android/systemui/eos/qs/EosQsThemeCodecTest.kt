@@ -35,7 +35,7 @@ class EosQsThemeCodecTest : SysuiTestCase() {
         for (preset in EosQsPreset.entries) {
             val baseSpec = EosQsThemeSpec.defaultForPreset(preset)
             val custom = baseSpec.copy(
-                columns = 5,
+                columnsOverride = 5,
                 tileHeightDp = 82,
                 activeCornerPercent = 18,
                 inactiveCornerPercent = 42,
@@ -85,7 +85,7 @@ class EosQsThemeCodecTest : SysuiTestCase() {
 
         val decoded = EosQsThemeCodec.decode(outOfRangeJson, fallbackPresetId = 3)
         assertThat(decoded.preset).isEqualTo(EosQsPreset.BENTO)
-        assertThat(decoded.columns).isEqualTo(EosQsThemeSpec.MAX_COLUMNS)
+        assertThat(decoded.columnsOverride).isEqualTo(EosQsThemeSpec.MAX_COLUMNS)
         assertThat(decoded.tileHeightDp).isEqualTo(EosQsThemeSpec.MIN_TILE_HEIGHT_DP)
         assertThat(decoded.activeCornerPercent).isEqualTo(50)
         assertThat(decoded.inactiveCornerPercent).isEqualTo(0)
@@ -101,7 +101,7 @@ class EosQsThemeCodecTest : SysuiTestCase() {
     @Test
     fun shareCode_exportsAndImportsBase64AndRejectsGarbage() {
         val original = EosQsThemeSpec.defaultForPreset(EosQsPreset.BLUEPRINT).copy(
-            columns = 3,
+            columnsOverride = 3,
             tileHeightDp = 64,
             activeCornerPercent = 12,
             showVolumeSlider = true,
@@ -129,7 +129,7 @@ class EosQsThemeCodecTest : SysuiTestCase() {
     @Test
     fun tileSpan_clampsToGridColumnBounds() {
         val narrow = EosQsThemeSpec.defaultForPreset(EosQsPreset.EXPRESSIVE).copy(
-            columns = 2,
+            columnsOverride = 2,
             tileSpans = mapOf(
                 "wifi" to TileSpan(width = 4, height = 5),
                 "bt" to TileSpan(width = 0, height = 0),
@@ -139,7 +139,7 @@ class EosQsThemeCodecTest : SysuiTestCase() {
         assertThat(narrow.spanFor("bt")).isEqualTo(TileSpan(width = 1, height = 1))
 
         val hugeSpans = (1..80).associate { "tile_" + it to TileSpan(3, 2) }
-        val bounded = EosQsThemeSpec(columns = 3, tileSpans = hugeSpans).normalized()
+        val bounded = EosQsThemeSpec(columnsOverride = 3, tileSpans = hugeSpans).normalized()
         assertThat(bounded.tileSpans.size).isEqualTo(EosQsThemeCodec.MAX_TILE_SPAN_ENTRIES)
     }
 
@@ -176,5 +176,78 @@ class EosQsThemeCodecTest : SysuiTestCase() {
         val corrupt = "[{\"name\":\"\",\"shareCode\":\"$validCode\"}," +
             "{\"name\":\"Bad\",\"shareCode\":\"garbage\"}]"
         assertThat(EosQsThemeCodec.decodeSavedThemes(corrupt)).isEmpty()
+    }
+
+    @Test
+    fun columnsOverride_nullRoundTripsAsAuto_andIsExcludedFromStockCheck() {
+        val autoDefault = EosQsThemeSpec.defaultForPreset(EosQsPreset.EXPRESSIVE)
+        assertThat(autoDefault.columnsOverride).isNull()
+        assertThat(autoDefault.isStockTileAppearance()).isTrue()
+
+        val encodedAuto = EosQsThemeCodec.encode(autoDefault)
+        val decodedAuto = EosQsThemeCodec.decode(encodedAuto, 0)
+        assertThat(decodedAuto.columnsOverride).isNull()
+        assertThat(decodedAuto.isStockTileAppearance()).isTrue()
+
+        // Explicit legacy column override alone must preserve stock tile appearance!
+        val onlyCols = autoDefault.copy(columnsOverride = 5)
+        assertThat(onlyCols.isStockTileAppearance()).isTrue()
+    }
+
+    @Test
+    fun crossAppInterop_evolverContractSchemaRoundTripsIdenticallyIncludingVolumeOff() {
+        // Simulates exact JSON keys emitted by Evolver EosQsStudioSync
+        val evolverJson = """
+            {
+                "v": 1,
+                "preset": 3,
+                "columnsOverride": null,
+                "tileHeightDp": 76,
+                "activeCornerPercent": 29,
+                "inactiveCornerPercent": 29,
+                "fillStyle": "tonal_container",
+                "iconShapeKey": "four_sided_cookie",
+                "labelMode": "inside",
+                "showVolumeSlider": false,
+                "brightnessSliderAtTop": false,
+                "tileSpans": {
+                    "wifi": {"w": 2, "h": 2}
+                }
+            }
+        """.trimIndent()
+
+        val decoded = EosQsThemeCodec.decode(evolverJson, fallbackPresetId = 0)
+        assertThat(decoded.preset).isEqualTo(EosQsPreset.BENTO)
+        assertThat(decoded.columnsOverride).isNull()
+        assertThat(decoded.tileHeightDp).isEqualTo(76)
+        assertThat(decoded.activeCornerPercent).isEqualTo(29)
+        assertThat(decoded.inactiveCornerPercent).isEqualTo(29)
+        assertThat(decoded.fillStyle).isEqualTo(QsFillStyle.TONAL_CONTAINER)
+        assertThat(decoded.iconShapeKey).isEqualTo("four_sided_cookie")
+        assertThat(decoded.labelMode).isEqualTo(QsLabelMode.INSIDE)
+        assertThat(decoded.showVolumeSlider).isFalse()
+        assertThat(decoded.brightnessSliderAtTop).isFalse()
+        assertThat(decoded.spanFor("wifi", effectiveColumns = 4)).isEqualTo(TileSpan(2, 2))
+
+        val shareCode = EosQsThemeCodec.exportShareCode(decoded)
+        assertThat(EosQsThemeCodec.importShareCode(shareCode)).isEqualTo(decoded)
+    }
+
+    @Test
+    fun sanitizeThemeName_stripsControlAndBidiChars() {
+        val dirty = "  \u202EMy\u0007 Look\n\t\u2066RTL\u2069  "
+        val clean = EosQsThemeCodec.sanitizeThemeName(dirty)
+        assertThat(clean).isEqualTo("My Look RTL")
+    }
+
+    @Test
+    fun shareCodeWithName_roundTripsOptionalName() {
+        val spec = EosQsThemeSpec.defaultForPreset(EosQsPreset.BLUEPRINT)
+            .copy(showVolumeSlider = false)
+        val namedCode = EosQsThemeCodec.exportShareCode(spec, name = "Ocean Outline")
+        val imported = EosQsThemeCodec.importShareCodeWithName(namedCode)
+        assertThat(imported).isNotNull()
+        assertThat(imported!!.first).isEqualTo(spec)
+        assertThat(imported.second).isEqualTo("Ocean Outline")
     }
 }

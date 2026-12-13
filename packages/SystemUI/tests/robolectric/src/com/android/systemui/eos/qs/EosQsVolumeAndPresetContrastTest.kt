@@ -5,22 +5,16 @@
 
 package com.android.systemui.eos.qs
 
-import android.app.Application
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.ColorSpace
-import android.os.Build
-import android.util.DisplayMetrics
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
-import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -34,12 +28,14 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.ColorUtils
-import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SmallTest
 import com.android.compose.theme.PlatformTheme
 import com.android.systemui.SysuiTestCase
+import com.android.systemui.eos.EosCompatShadowBitmap
+import com.android.systemui.eos.EosCompatShadowWindowManagerGlobal
 import com.android.systemui.eos.EosSameThreadWatchdogRule
+import com.android.systemui.eos.eosComposeActivityThemeRule
 import com.android.systemui.eos.glass.model.ExpressiveGlassSpec
 import com.android.systemui.eos.glass.model.GlassMaterial
 import com.android.systemui.eos.glass.model.GlassSurface
@@ -48,7 +44,13 @@ import com.android.systemui.qs.panels.shared.model.EosQsColorTokens
 import com.android.systemui.qs.panels.shared.model.EosQsPaletteSpec
 import com.android.systemui.qs.panels.shared.model.EosQsPreset
 import com.android.systemui.qs.panels.shared.model.EosQsThemeSpec
+import androidx.compose.ui.semantics.getOrNull
+import com.android.systemui.common.shared.model.Icon
 import com.android.systemui.qs.panels.ui.compose.EosQsVolumeSliderBar
+import com.android.systemui.qs.panels.ui.compose.infinitegrid.TileColors
+import com.android.systemui.qs.panels.ui.compose.infinitegrid.LargeTileContent
+import com.android.systemui.qs.panels.ui.compose.infinitegrid.TileContainer
+import com.android.systemui.qs.panels.ui.viewmodel.AccessibilityUiState
 import com.android.systemui.util.concurrency.FakeExecutor
 import com.android.systemui.util.time.FakeSystemClock
 import com.google.common.truth.Truth.assertThat
@@ -56,9 +58,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
-import org.junit.rules.TestRule
 import org.junit.runner.RunWith
-import org.junit.runners.model.Statement
 import org.mockito.kotlin.any
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
@@ -68,60 +68,11 @@ import org.mockito.kotlin.whenever
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
-import org.robolectric.shadows.ShadowLegacyBitmap
-import org.robolectric.shadows.ShadowWindowManagerGlobal
-import org.robolectric.util.ReflectionHelpers
 
 @SmallTest
-@Config(
-    shadows = [
-        EosQsVolumeAndPresetContrastTest.CompatShadowWindowManagerGlobal::class,
-        EosQsVolumeAndPresetContrastTest.CompatShadowBitmap::class,
-    ]
-)
+@Config(shadows = [EosCompatShadowWindowManagerGlobal::class, EosCompatShadowBitmap::class])
 @RunWith(AndroidJUnit4::class)
 class EosQsVolumeAndPresetContrastTest : SysuiTestCase() {
-
-    @Implements(Bitmap::class)
-    class CompatShadowBitmap : ShadowLegacyBitmap() {
-        companion object {
-            @JvmStatic
-            @Implementation(minSdk = Build.VERSION_CODES.O)
-            fun createBitmap(
-                display: DisplayMetrics?,
-                width: Int,
-                height: Int,
-                config: Bitmap.Config,
-                hasAlpha: Boolean,
-                colorSpace: ColorSpace,
-            ): Bitmap = Bitmap.createBitmap(display, width, height, config, hasAlpha)
-        }
-    }
-
-    @Implements(
-        className = "android.view.WindowManagerGlobal",
-        isInAndroidSdk = false,
-    )
-    class CompatShadowWindowManagerGlobal : ShadowWindowManagerGlobal() {
-        override fun createWindowSessionDelegate(): WindowSessionDelegate =
-            object : WindowSessionDelegate() {
-                override fun addToDisplay(args: Array<Any>): Any {
-                    val relayoutCls = Class.forName("android.view.WindowRelayoutResult")
-                    val relayout = ReflectionHelpers.callConstructor(relayoutCls)
-                    val expandedArgs = arrayOf(*args, relayout)
-                    super.addToDisplay(expandedArgs)
-                    val resCls = Class.forName("android.view.AddWindowResult")
-                    val addResult = ReflectionHelpers.callConstructor(resCls)
-                    ReflectionHelpers.setField(addResult, "relayoutResult", relayout)
-                    ReflectionHelpers.setField(addResult, "returnCode", 0)
-                    ReflectionHelpers.setField(addResult, "appVisible", true)
-                    ReflectionHelpers.setField(addResult, "inTouchMode", inTouchMode)
-                    return addResult
-                }
-            }
-    }
 
     private val testDispatcher = UnconfinedTestDispatcher()
     private val composeRule = createComposeRule(effectContext = testDispatcher)
@@ -130,21 +81,7 @@ class EosQsVolumeAndPresetContrastTest : SysuiTestCase() {
     @JvmField
     val testChain: RuleChain = RuleChain
         .outerRule(EosSameThreadWatchdogRule())
-        .around(
-            TestRule { base, _ ->
-                object : Statement() {
-                    override fun evaluate() {
-                        val app = ApplicationProvider.getApplicationContext<Application>()
-                        val cn = ComponentName(app, ComponentActivity::class.java)
-                        val info = app.packageManager.getActivityInfo(cn, 0).apply {
-                            theme = android.R.style.Theme_DeviceDefault_NoActionBar
-                        }
-                        shadowOf(app.packageManager).addOrUpdateActivity(info)
-                        base.evaluate()
-                    }
-                }
-            }
-        )
+        .around(eosComposeActivityThemeRule())
         .around(composeRule)
 
     private fun lightPalette() = EosQsPaletteSpec(
@@ -392,5 +329,167 @@ class EosQsVolumeAndPresetContrastTest : SysuiTestCase() {
             it.intentFilter.hasAction(AudioManager.VOLUME_CHANGED_ACTION)
         }
         assertThat(registeredCountAfterDispose).isLessThan(registeredCountBeforeDispose)
+    }
+
+    @Test
+    fun allSixPresets_unavailableStateMeetsContrastFloor() {
+        val palettes = listOf(lightPalette(), darkPalette(false), darkPalette(true))
+        for (palette in palettes) {
+            for (preset in EosQsPreset.entries) {
+                val spec = EosQsThemeSpec.defaultForPreset(preset)
+                val res = EosQsColorTokens.resolveArgb(
+                    palette = palette,
+                    spec = spec,
+                    isActive = false,
+                    isUnavailable = true,
+                    isDualTarget = false,
+                    iconOnly = false,
+                )
+                val bg = EosQsColorTokens.effectiveBackdropForContrast(
+                    bgArgb = res.background,
+                    panelBackdropArgb = palette.surfaceBackdrop,
+                )
+                assertThat(ColorUtils.calculateContrast(res.label, bg)).isAtLeast(4.5)
+                assertThat(ColorUtils.calculateContrast(res.icon, bg)).isAtLeast(3.0)
+            }
+        }
+    }
+
+    @Test
+    fun volumeSliderBar_supportsMaxVolume25AndDndRingerInternalRefresh() {
+        val clock = FakeSystemClock()
+        val ioExecutor = FakeExecutor(clock)
+        val mainExecutor = FakeExecutor(clock)
+        val audioManager = mock<AudioManager>()
+        whenever(audioManager.getStreamMinVolume(AudioManager.STREAM_MUSIC)).thenReturn(0)
+        whenever(audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)).thenReturn(25)
+        whenever(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)).thenReturn(18)
+        whenever(audioManager.ringerModeInternal).thenReturn(AudioManager.RINGER_MODE_NORMAL)
+
+        composeRule.setContent {
+            PlatformTheme {
+                EosQsVolumeSliderBar(
+                    audioManager = audioManager,
+                    ioExecutor = ioExecutor,
+                    mainExecutor = mainExecutor,
+                    bgHandler = Handler(Looper.getMainLooper()),
+                    hapticsEnabled = false,
+                    showRingerOverride = true,
+                    sliderTestTag = "eos_vol_25",
+                    ringerButtonTestTag = "eos_ringer_25",
+                )
+            }
+        }
+        ioExecutor.runAllReady()
+        mainExecutor.runAllReady()
+        composeRule.waitForIdle()
+
+        val sliderNode = composeRule.onNodeWithTag("eos_vol_25")
+        sliderNode.assert(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.ProgressBarRangeInfo,
+                ProgressBarRangeInfo(18f, 0f..25f, 24),
+            )
+        )
+
+        val app = RuntimeEnvironment.getApplication()
+        val volIntent = Intent(AudioManager.VOLUME_CHANGED_ACTION).apply {
+            putExtra(AudioManager.EXTRA_VOLUME_STREAM_TYPE, AudioManager.STREAM_MUSIC)
+            putExtra(AudioManager.EXTRA_VOLUME_STREAM_VALUE, 22)
+        }
+        for (wrapper in shadowOf(app).registeredReceivers) {
+            if (wrapper.intentFilter.hasAction(AudioManager.VOLUME_CHANGED_ACTION)) {
+                wrapper.broadcastReceiver.onReceive(app, volIntent)
+            }
+        }
+        mainExecutor.runAllReady()
+        composeRule.waitForIdle()
+        sliderNode.assert(
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.ProgressBarRangeInfo,
+                ProgressBarRangeInfo(22f, 0f..25f, 24),
+            )
+        )
+
+        whenever(audioManager.ringerModeInternal).thenReturn(AudioManager.RINGER_MODE_VIBRATE)
+        val ringerIntent = Intent(AudioManager.RINGER_MODE_CHANGED_ACTION).apply {
+            putExtra(AudioManager.EXTRA_RINGER_MODE, AudioManager.RINGER_MODE_SILENT)
+        }
+        for (wrapper in shadowOf(app).registeredReceivers) {
+            if (wrapper.intentFilter.hasAction(AudioManager.RINGER_MODE_CHANGED_ACTION)) {
+                wrapper.broadcastReceiver.onReceive(app, ringerIntent)
+            }
+        }
+        ioExecutor.runAllReady()
+        mainExecutor.runAllReady()
+        composeRule.waitForIdle()
+        val expectedVibrate = context.getString(
+            com.android.systemui.res.R.string.accessibility_ringer_vibrate
+        )
+        composeRule.onNodeWithTag("eos_ringer_25").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, expectedVibrate)
+        )
+    }
+
+    @Test
+    fun commonTile_hiddenLabelsExposesContentDescriptionAndStateForTalkBack() {
+        val a11y = AccessibilityUiState(
+            contentDescription = "Wi-Fi",
+            stateDescription = "Connected",
+            accessibilityRole = androidx.compose.ui.semantics.Role.Switch,
+            toggleableState = androidx.compose.ui.state.ToggleableState.On,
+            clickLabel = "Toggle",
+        )
+        composeRule.setContent {
+            PlatformTheme {
+                val colors = TileColors(
+                    background = androidx.compose.ui.graphics.Color.Blue,
+                    iconBackground = androidx.compose.ui.graphics.Color.Blue,
+                    label = androidx.compose.ui.graphics.Color.White,
+                    secondaryLabel = androidx.compose.ui.graphics.Color.White,
+                    icon = androidx.compose.ui.graphics.Color.White,
+                    outline = androidx.compose.ui.graphics.Color.White,
+                    classicLabel = androidx.compose.ui.graphics.Color.White,
+                    classicSecondaryLabel = androidx.compose.ui.graphics.Color.White,
+                )
+                TileContainer(
+                    onClick = {},
+                    onLongClick = {},
+                    accessibilityUiState = a11y,
+                    iconOnly = false,
+                    isDualTarget = false,
+                    interactionSource = null,
+                    hideLabels = true,
+                    modifier = androidx.compose.ui.Modifier.testTag("hidden_label_tile"),
+                ) {
+                    LargeTileContent(
+                        label = "Wi-Fi",
+                        secondaryLabel = "Connected",
+                        iconProvider = {
+                            Icon.Resource(
+                                com.android.systemui.res.R.drawable.ic_volume_media,
+                                null,
+                            )
+                        },
+                        sideDrawable = null,
+                        colors = colors,
+                        squishiness = { 1f },
+                        accessibilityUiState = a11y,
+                        hideLabels = true,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        val node = composeRule.onNodeWithTag("hidden_label_tile")
+        node.assert(
+            SemanticsMatcher("has Wi-Fi contentDescription") { n ->
+                n.config.getOrNull(SemanticsProperties.ContentDescription)
+                    ?.any { it.contains("Wi-Fi") } == true
+            }
+        )
+        node.assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Connected")
+        )
     }
 }

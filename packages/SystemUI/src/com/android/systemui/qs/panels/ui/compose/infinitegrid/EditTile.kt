@@ -50,6 +50,7 @@ import androidx.compose.foundation.clipScrollableContainer
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement.spacedBy
@@ -116,7 +117,9 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.SnapshotStateList
@@ -131,6 +134,7 @@ import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -220,6 +224,15 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.testTag
+import android.graphics.Color as AndroidColor
+import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
+import com.android.systemui.eos.glass.model.ExpressiveGlassSpec
+import com.android.systemui.eos.glass.model.GlassSurface
+import com.android.systemui.eos.glass.ui.LocalExpressiveGlassRepository
+import com.android.systemui.eos.glass.ui.expressiveGlass
+import com.android.systemui.eos.glass.ui.resolveQsTileGlassColor
+import com.android.systemui.qs.panels.shared.model.EosQsColorTokens
+import com.android.systemui.qs.panels.shared.model.EosQsPaletteSpec
 import com.android.systemui.qs.panels.shared.model.EosQsPreset
 import com.android.systemui.qs.panels.shared.model.QsFillStyle
 import com.android.systemui.qs.panels.shared.model.QsLabelMode
@@ -274,7 +287,11 @@ sealed interface EditAction {
 
     data class SetTiles(val tileSpecs: List<TileSpec>) : EditAction
 
-    data class ResizeTile(val tileSpec: TileSpec, val toIcon: Boolean) : EditAction
+    data class ResizeTile(
+        val tileSpec: TileSpec,
+        val toIcon: Boolean,
+        val preserveCustomSpan: Boolean = false,
+    ) : EditAction
 
     data object ResetGrid : EditAction
 }
@@ -306,7 +323,7 @@ fun DefaultEditTileGrid(
             null
         }
     val selectionState = rememberSelectionState()
-    var showCustomizer by remember { mutableStateOf(false) }
+    var showCustomizer by rememberSaveable { mutableStateOf(false) }
 
     BackHandler(enabled = showCustomizer) {
         showCustomizer = false
@@ -510,8 +527,20 @@ fun DefaultEditTileGrid(
                     ) {
                         EosQsCustomizerSheet(
                             selectedTileSpec = selectionState.selection,
+                            selectedTileIsLarge = selectionState.selection?.let {
+                                it in listState.largeTilesSpecs
+                            },
                             onResizeTile = { spec, toIcon ->
                                 onEditAction(EditAction.ResizeTile(spec, toIcon))
+                            },
+                            onPreserveSpanResize = { spec, toIcon ->
+                                onEditAction(
+                                    EditAction.ResizeTile(
+                                        spec,
+                                        toIcon,
+                                        preserveCustomSpan = true,
+                                    )
+                                )
                             },
                             onClose = { showCustomizer = false },
                         )
@@ -865,7 +894,7 @@ private fun TopBarSubtitle(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun CustomizePillButton(
+internal fun CustomizePillButton(
     expanded: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -886,7 +915,7 @@ private fun CustomizePillButton(
         horizontalArrangement = spacedBy(4.dp),
         modifier = modifier
             .testTag("eos_qs_customize_pill")
-            .heightIn(min = 40.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(percent = 50))
             .background(bgColor)
             .clickable {
@@ -1364,13 +1393,16 @@ private fun LazyGridItemScope.TileGridCell(
         themeSpec.preset == EosQsPreset.CLASSIC ||
         themeSpec.labelMode == QsLabelMode.BELOW
     val effectiveTileHeight = if (isStockMode) TileHeight else themeSpec.tileHeightDp.dp
+    // Alternate preview toggle state by initial slot index without conflating tile size with
+    // active vs inactive state.
+    val previewActive = remember(cell.tile.tileSpec) { index % 2 == 0 }
     val cellCornerRadius = if (isStockMode) {
         InactiveTileCornerRadius
     } else {
-        val pct = if (cell.isIcon) {
-            themeSpec.inactiveCornerPercent
-        } else {
+        val pct = if (previewActive) {
             themeSpec.activeCornerPercent
+        } else {
+            themeSpec.inactiveCornerPercent
         }
         (effectiveTileHeight * (pct / 100f)).coerceIn(0.dp, effectiveTileHeight / 2f)
     }
@@ -1440,7 +1472,91 @@ private fun LazyGridItemScope.TileGridCell(
     }
 
     val tileName = cell.tile.label.text
-    val colors = EditModeTileDefaults.editTileColors()
+    val baseColors = EditModeTileDefaults.editTileColors()
+    val glassRepo =
+        LocalExpressiveGlassRepository.current ?: ExpressiveGlassRepository.getOrNull()
+    val repoGlassSpec = if (glassRepo != null) {
+        glassRepo.spec.collectAsState().value
+    } else {
+        ExpressiveGlassSpec()
+    }
+    val effectiveGlassSpec = EosQsColorTokens.resolveEffectiveTileGlassSpec(
+        repoSpec = repoGlassSpec,
+        wantsTileGlass = !isStockMode && themeSpec.fillStyle == QsFillStyle.GLASS,
+    )
+    val glassTilesActive = !isStockMode && effectiveGlassSpec.isSurfaceActive(GlassSurface.QS_TILES)
+    val isLightTheme = !isSystemInDarkTheme()
+    val previewShape = RoundedCornerShape(cellCornerRadius)
+    val previewTriple = if (isStockMode) {
+        Triple(baseColors, null, 0.dp)
+    } else {
+        val cs = MaterialTheme.colorScheme
+        val acs = LocalAndroidColorScheme.current
+        val pureBlack = repoGlassSpec.pureBlackDarkActive
+        val palette = remember(cs, acs, isLightTheme, pureBlack) {
+            EosQsPaletteSpec(
+                primary = cs.primary.toArgb(),
+                onPrimary = cs.onPrimary.toArgb(),
+                primaryContainer = cs.primaryContainer.toArgb(),
+                onPrimaryContainer = cs.onPrimaryContainer.toArgb(),
+                secondaryContainer = cs.secondaryContainer.toArgb(),
+                onSecondaryContainer = cs.onSecondaryContainer.toArgb(),
+                surfaceBackdrop = if (pureBlack) AndroidColor.BLACK else cs.surface.toArgb(),
+                surfaceEffect1 = acs.surfaceEffect1.toArgb(),
+                surfaceEffect2 = acs.surfaceEffect2.toArgb(),
+                surfaceContainerLow = cs.surfaceContainerLow.toArgb(),
+                surfaceContainerHigh = cs.surfaceContainerHigh.toArgb(),
+                onSurface = cs.onSurface.toArgb(),
+                onSurfaceVariant = cs.onSurfaceVariant.toArgb(),
+                outline = cs.outline.toArgb(),
+                outlineVariant = cs.outlineVariant.toArgb(),
+                isLightTheme = isLightTheme,
+                pureBlackDark = pureBlack,
+            )
+        }
+        remember(
+            palette,
+            themeSpec.preset,
+            themeSpec.fillStyle,
+            previewActive,
+            cell.tile.isDualTarget,
+            cell.isIcon,
+        ) {
+            val resolved = EosQsColorTokens.resolveArgb(
+                palette = palette,
+                spec = themeSpec,
+                isActive = previewActive,
+                isUnavailable = false,
+                isDualTarget = cell.tile.isDualTarget,
+                iconOnly = cell.isIcon,
+            )
+            val tc = TileColors(
+                background = Color(resolved.background),
+                iconBackground = Color(resolved.iconBackground),
+                label = Color(resolved.label),
+                secondaryLabel = Color(resolved.secondaryLabel),
+                icon = Color(resolved.icon),
+                outline = Color(resolved.outline),
+                classicLabel = Color(resolved.classicLabel),
+                classicSecondaryLabel = Color(resolved.classicSecondaryLabel),
+            )
+            Triple(tc, resolved.border?.let { Color(it) }, resolved.borderWidthDp.dp)
+        }
+    }
+    val colors = previewTriple.first
+    val previewBorderColor = previewTriple.second
+    val previewBorderWidth = previewTriple.third
+    val previewGlassMod = if (glassTilesActive) {
+        Modifier.expressiveGlass(
+            surface = GlassSurface.QS_TILES,
+            shape = previewShape,
+            repository = glassRepo,
+            isLightTheme = isLightTheme,
+            specOverride = effectiveGlassSpec,
+        )
+    } else {
+        Modifier
+    }
     val increaseSizeLabel =
         stringResource(R.string.accessibility_qs_edit_increase_tile_size_action, tileName)
     val decreaseSizeLabel =
@@ -1626,40 +1742,37 @@ private fun LazyGridItemScope.TileGridCell(
                     cornerRadius = cellCornerRadius,
                     alpha = { containerAlpha },
                     color = {
-                        when {
-                            isStockMode -> colors.background
-                            themeSpec.fillStyle == QsFillStyle.OUTLINE -> Color.Transparent
-                            themeSpec.fillStyle == QsFillStyle.GLASS ->
-                                colors.background.copy(alpha = 0.65f)
-                            else -> colors.background
+                        if (glassTilesActive) {
+                            resolveQsTileGlassColor(
+                                baseColor = colors.background,
+                                labelColor = colors.label,
+                                secondaryLabelColor = colors.secondaryLabel,
+                                iconColor = colors.icon,
+                                spec = effectiveGlassSpec,
+                                includeIconContrast = !(cell.tile.isDualTarget && !cell.isIcon),
+                            )
+                        } else {
+                            colors.background
                         }
                     },
                     iconOnly = cell.isIcon,
                     useCustomCorner = !isStockMode,
                 )
-                .then(
-                    if (!isStockMode && themeSpec.fillStyle == QsFillStyle.OUTLINE) {
-                        Modifier.border(
-                            width = 1.5.dp,
-                            color = MaterialTheme.colorScheme.outline,
-                            shape = RoundedCornerShape(cellCornerRadius),
-                        )
-                    } else if (!isStockMode && themeSpec.fillStyle == QsFillStyle.GLASS) {
-                        Modifier.border(
-                            width = 1.dp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
-                            shape = RoundedCornerShape(cellCornerRadius),
-                        )
-                    } else {
-                        Modifier
-                    }
-                )
+                .then(previewGlassMod)
+                .thenIf(previewBorderColor != null && previewBorderWidth > 0.dp) {
+                    Modifier.border(
+                        width = previewBorderWidth,
+                        color = previewBorderColor!!,
+                        shape = previewShape,
+                    )
+                }
                 .thenIf(isSelectable) { selectableModifier }
         ) {
             EditTile(
                 tile = cell.tile,
                 state = resizingState,
                 progress = progress,
+                colors = colors,
                 hideLabels = !isStockMode && themeSpec.labelMode == QsLabelMode.HIDDEN,
                 iconBackingShape = customIconShape,
             )

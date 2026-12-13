@@ -69,6 +69,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -113,7 +115,6 @@ import com.android.systemui.eos.glass.ui.expressiveGlass
 import com.android.systemui.eos.glass.ui.resolveQsTileGlassColor
 import android.graphics.Color as AndroidColor
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import com.android.systemui.qs.panels.shared.model.EosQsColorTokens
@@ -272,54 +273,72 @@ fun ContentScope.Tile(
         } else {
             val cs = MaterialTheme.colorScheme
             val acs = LocalAndroidColorScheme.current
-            val palette = EosQsPaletteSpec(
-                primary = cs.primary.toArgb(),
-                onPrimary = cs.onPrimary.toArgb(),
-                primaryContainer = cs.primaryContainer.toArgb(),
-                onPrimaryContainer = cs.onPrimaryContainer.toArgb(),
-                secondaryContainer = cs.secondaryContainer.toArgb(),
-                onSecondaryContainer = cs.onSecondaryContainer.toArgb(),
-                surfaceBackdrop = if (repoGlassSpec.pureBlackDarkActive) {
-                    AndroidColor.BLACK
-                } else {
-                    cs.surface.toArgb()
-                },
-                surfaceEffect1 = acs.surfaceEffect1.toArgb(),
-                surfaceEffect2 = acs.surfaceEffect2.toArgb(),
-                surfaceContainerLow = cs.surfaceContainerLow.toArgb(),
-                surfaceContainerHigh = cs.surfaceContainerHigh.toArgb(),
-                onSurface = cs.onSurface.toArgb(),
-                onSurfaceVariant = cs.onSurfaceVariant.toArgb(),
-                outline = cs.outline.toArgb(),
-                outlineVariant = cs.outlineVariant.toArgb(),
-                isLightTheme = isLightTheme,
-                pureBlackDark = repoGlassSpec.pureBlackDarkActive,
-            )
-            val resolved = EosQsColorTokens.resolveArgb(
-                palette = palette,
-                spec = themeSpec,
-                isActive = uiState.visualState == STATE_ACTIVE,
-                isUnavailable = uiState.visualState != STATE_ACTIVE &&
-                    uiState.visualState != STATE_INACTIVE,
-                isDualTarget = isDualTarget,
-                iconOnly = iconOnly,
-            )
-            val useGrad = tileGradient != null &&
-                themeSpec.fillStyle == QsFillStyle.SOLID_ACCENT &&
-                uiState.visualState == STATE_ACTIVE
-            colors = TileColors(
-                background = Color(resolved.background),
-                iconBackground = Color(resolved.iconBackground),
-                label = Color(resolved.label),
-                secondaryLabel = Color(resolved.secondaryLabel),
-                icon = Color(resolved.icon),
-                outline = Color(resolved.outline),
-                classicLabel = Color(resolved.classicLabel),
-                classicSecondaryLabel = Color(resolved.classicSecondaryLabel),
-                backgroundGradient = if (useGrad) tileGradient else null,
-            )
-            borderColor = resolved.border?.let { Color(it) }
-            borderWidth = resolved.borderWidthDp.dp
+            val pureBlack = repoGlassSpec.pureBlackDarkActive
+            val palette = remember(cs, acs, isLightTheme, pureBlack) {
+                EosQsPaletteSpec(
+                    primary = cs.primary.toArgb(),
+                    onPrimary = cs.onPrimary.toArgb(),
+                    primaryContainer = cs.primaryContainer.toArgb(),
+                    onPrimaryContainer = cs.onPrimaryContainer.toArgb(),
+                    secondaryContainer = cs.secondaryContainer.toArgb(),
+                    onSecondaryContainer = cs.onSecondaryContainer.toArgb(),
+                    surfaceBackdrop = if (pureBlack) {
+                        AndroidColor.BLACK
+                    } else {
+                        cs.surface.toArgb()
+                    },
+                    surfaceEffect1 = acs.surfaceEffect1.toArgb(),
+                    surfaceEffect2 = acs.surfaceEffect2.toArgb(),
+                    surfaceContainerLow = cs.surfaceContainerLow.toArgb(),
+                    surfaceContainerHigh = cs.surfaceContainerHigh.toArgb(),
+                    onSurface = cs.onSurface.toArgb(),
+                    onSurfaceVariant = cs.onSurfaceVariant.toArgb(),
+                    outline = cs.outline.toArgb(),
+                    outlineVariant = cs.outlineVariant.toArgb(),
+                    isLightTheme = isLightTheme,
+                    pureBlackDark = pureBlack,
+                )
+            }
+            val isActive = uiState.visualState == STATE_ACTIVE
+            val isUnavailable = uiState.visualState != STATE_ACTIVE &&
+                uiState.visualState != STATE_INACTIVE
+            val resolvedTuple = remember(
+                palette,
+                themeSpec.preset,
+                themeSpec.fillStyle,
+                isActive,
+                isUnavailable,
+                isDualTarget,
+                iconOnly,
+                tileGradient,
+            ) {
+                val resolved = EosQsColorTokens.resolveArgb(
+                    palette = palette,
+                    spec = themeSpec,
+                    isActive = isActive,
+                    isUnavailable = isUnavailable,
+                    isDualTarget = isDualTarget,
+                    iconOnly = iconOnly,
+                )
+                val useGrad = tileGradient != null &&
+                    themeSpec.fillStyle == QsFillStyle.SOLID_ACCENT &&
+                    isActive
+                val tc = TileColors(
+                    background = Color(resolved.background),
+                    iconBackground = Color(resolved.iconBackground),
+                    label = Color(resolved.label),
+                    secondaryLabel = Color(resolved.secondaryLabel),
+                    icon = Color(resolved.icon),
+                    outline = Color(resolved.outline),
+                    classicLabel = Color(resolved.classicLabel),
+                    classicSecondaryLabel = Color(resolved.classicSecondaryLabel),
+                    backgroundGradient = if (useGrad) tileGradient else null,
+                )
+                Triple(tc, resolved.border?.let { Color(it) }, resolved.borderWidthDp.dp)
+            }
+            colors = resolvedTuple.first
+            borderColor = resolvedTuple.second
+            borderWidth = resolvedTuple.third
         }
 
         val hapticsViewModel: TileHapticsViewModel? =
@@ -348,9 +367,15 @@ fun ContentScope.Tile(
         val wantCircle = isStockMode && shapeMode == 4 && iconOnly
         val motionScheme = MaterialTheme.motionScheme
         val animatorsEnabled = ValueAnimator.areAnimatorsEnabled()
-        val tileShape = if (isStockMode) {
-            if (wantCircle && !classicStyle) CircleShape
-            else TileDefaults.animateTileShapeAsState(uiState, shapeMode).value
+        val eosCornerState: State<Dp>?
+        val tileShape: Shape
+        if (isStockMode) {
+            eosCornerState = null
+            tileShape = if (wantCircle && !classicStyle) {
+                CircleShape
+            } else {
+                TileDefaults.animateTileShapeAsState(uiState, shapeMode).value
+            }
         } else {
             val pct = if (uiState.visualState == STATE_ACTIVE) {
                 themeSpec.activeCornerPercent
@@ -358,12 +383,20 @@ fun ContentScope.Tile(
                 themeSpec.inactiveCornerPercent
             }
             val targetCorner = (baseTileHeight * (pct / 100f)).coerceIn(0.dp, baseTileHeight / 2f)
-            val animatedCorner by animateDpAsState(
+            val cornerState = animateDpAsState(
                 targetValue = targetCorner,
                 animationSpec = if (animatorsEnabled) motionScheme.defaultSpatialSpec() else snap(),
                 label = "EosQsTileCorner",
             )
-            RoundedCornerShape(animatedCorner)
+            eosCornerState = cornerState
+            tileShape = remember(cornerState) {
+                val corner = object : CornerSize {
+                    override fun toPx(shapeSize: Size, density: Density): Float {
+                        return with(density) { cornerState.value.toPx() }
+                    }
+                }
+                RoundedCornerShape(corner)
+            }
         }
         val animatedColorState =
             animateColorAsState(
@@ -443,13 +476,25 @@ fun ContentScope.Tile(
             }
         val outlineStrokeModifier = if (borderColor != null && borderWidth > 0.dp) {
             Modifier.drawWithCache {
-                val stroke = Stroke(width = borderWidth.toPx())
-                val outline = tileShape.createOutline(size, layoutDirection, this)
+                val strokePx = borderWidth.toPx()
+                val halfStroke = strokePx / 2f
+                val stroke = Stroke(width = strokePx)
+                val topLeft = Offset(halfStroke, halfStroke)
+                val insetSize = Size(
+                    (size.width - strokePx).coerceAtLeast(0f),
+                    (size.height - strokePx).coerceAtLeast(0f),
+                )
                 onDrawWithContent {
                     drawContent()
-                    drawOutline(
-                        outline = outline,
+                    val rawCornerPx = eosCornerState?.value?.toPx() ?: (size.height / 2f)
+                    val maxRadius = (minOf(size.width, size.height) / 2f - halfStroke)
+                        .coerceAtLeast(0f)
+                    val radius = (rawCornerPx - halfStroke).coerceIn(0f, maxRadius)
+                    drawRoundRect(
                         color = animatedBorderState.value,
+                        topLeft = topLeft,
+                        size = insetSize,
+                        cornerRadius = CornerRadius(radius, radius),
                         style = stroke,
                     )
                 }
@@ -709,6 +754,7 @@ fun ContentScope.Tile(
                         gradient = colors.backgroundGradient,
                         glassOverlayModifier = tileGlassModifier,
                         tileHeight = tileHeight,
+                        hideLabels = labelHide,
                     ) {
                         val iconProvider: Context.() -> Icon = { getTileIcon(icon = icon) }
                         if (iconOnly) {
@@ -812,6 +858,7 @@ fun TileContainer(
     gradient: Brush? = null,
     glassOverlayModifier: Modifier = Modifier,
     tileHeight: Dp = TileHeight,
+    hideLabels: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     Box(
@@ -831,6 +878,7 @@ fun TileContainer(
                     isDualTarget = isDualTarget,
                     interactionSource = interactionSource,
                     enabled = enabled,
+                    hideLabels = hideLabels,
                 )
                 .tileTestTag(iconOnly),
         contentAlignment = contentAlignment,
@@ -936,6 +984,7 @@ fun Modifier.tileCombinedClickable(
     iconOnly: Boolean,
     isDualTarget: Boolean,
     enabled: Boolean = true,
+    hideLabels: Boolean = false,
 ): Modifier {
     val currentOnClick by rememberUpdatedState(onClick)
     val currentOnLongClick by rememberUpdatedState(onLongClick)
@@ -981,7 +1030,7 @@ fun Modifier.tileCombinedClickable(
             role = accessibilityRole
             stateDescription = accessibilityUiState.stateDescription
         }
-        .thenIf(iconOnly) {
+        .thenIf(iconOnly || hideLabels) {
             Modifier.semantics { contentDescription = accessibilityUiState.contentDescription }
         }
 }

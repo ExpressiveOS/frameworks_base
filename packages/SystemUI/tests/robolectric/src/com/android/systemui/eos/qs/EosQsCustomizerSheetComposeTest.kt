@@ -5,23 +5,18 @@
 
 package com.android.systemui.eos.qs
 
-import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.ComponentName
-import android.graphics.Bitmap
-import android.graphics.ColorSpace
-import android.os.Build
-import android.util.DisplayMetrics
-import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
+import com.android.compose.theme.PlatformTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertTopPositionInRootIsEqualTo
 import androidx.compose.ui.test.assertLeftPositionInRootIsEqualTo
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -31,11 +26,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
-import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SmallTest
 import com.android.systemui.SysuiTestCase
+import com.android.systemui.eos.EosCompatShadowBitmap
+import com.android.systemui.eos.EosCompatShadowWindowManagerGlobal
 import com.android.systemui.eos.EosSameThreadWatchdogRule
+import com.android.systemui.eos.eosComposeActivityThemeRule
 import com.android.systemui.grid.ui.compose.VerticalSpannedGrid
 import com.android.systemui.qs.panels.data.repository.EosQsThemeRepository
 import com.android.systemui.qs.panels.shared.model.EosQsPreset
@@ -54,65 +51,13 @@ import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
-import org.junit.rules.TestRule
 import org.junit.runner.RunWith
-import org.junit.runners.model.Statement
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
-import org.robolectric.shadows.ShadowLegacyBitmap
-import org.robolectric.shadows.ShadowWindowManagerGlobal
-import org.robolectric.util.ReflectionHelpers
 
 @SmallTest
-@Config(
-    shadows = [
-        EosQsCustomizerSheetComposeTest.CompatShadowWindowManagerGlobal::class,
-        EosQsCustomizerSheetComposeTest.CompatShadowBitmap::class,
-    ]
-)
+@Config(shadows = [EosCompatShadowWindowManagerGlobal::class, EosCompatShadowBitmap::class])
 @RunWith(AndroidJUnit4::class)
 class EosQsCustomizerSheetComposeTest : SysuiTestCase() {
-
-    @Implements(Bitmap::class)
-    class CompatShadowBitmap : ShadowLegacyBitmap() {
-        companion object {
-            @JvmStatic
-            @Implementation(minSdk = Build.VERSION_CODES.O)
-            fun createBitmap(
-                display: DisplayMetrics?,
-                width: Int,
-                height: Int,
-                config: Bitmap.Config,
-                hasAlpha: Boolean,
-                colorSpace: ColorSpace,
-            ): Bitmap = Bitmap.createBitmap(display, width, height, config, hasAlpha)
-        }
-    }
-
-    @Implements(
-        className = "android.view.WindowManagerGlobal",
-        isInAndroidSdk = false,
-    )
-    class CompatShadowWindowManagerGlobal : ShadowWindowManagerGlobal() {
-        override fun createWindowSessionDelegate(): WindowSessionDelegate =
-            object : WindowSessionDelegate() {
-                override fun addToDisplay(args: Array<Any>): Any {
-                    val relayoutCls = Class.forName("android.view.WindowRelayoutResult")
-                    val relayout = ReflectionHelpers.callConstructor(relayoutCls)
-                    val expandedArgs = arrayOf(*args, relayout)
-                    super.addToDisplay(expandedArgs)
-                    val resCls = Class.forName("android.view.AddWindowResult")
-                    val addResult = ReflectionHelpers.callConstructor(resCls)
-                    ReflectionHelpers.setField(addResult, "relayoutResult", relayout)
-                    ReflectionHelpers.setField(addResult, "returnCode", 0)
-                    ReflectionHelpers.setField(addResult, "appVisible", true)
-                    ReflectionHelpers.setField(addResult, "inTouchMode", inTouchMode)
-                    return addResult
-                }
-            }
-    }
 
     private val testDispatcher = UnconfinedTestDispatcher()
     private val composeRule = createComposeRule(effectContext = testDispatcher)
@@ -122,21 +67,7 @@ class EosQsCustomizerSheetComposeTest : SysuiTestCase() {
     @JvmField
     val testChain: RuleChain = RuleChain
         .outerRule(EosSameThreadWatchdogRule())
-        .around(
-            TestRule { base, _ ->
-                object : Statement() {
-                    override fun evaluate() {
-                        val app = ApplicationProvider.getApplicationContext<Application>()
-                        val cn = ComponentName(app, ComponentActivity::class.java)
-                        val info = app.packageManager.getActivityInfo(cn, 0).apply {
-                            theme = android.R.style.Theme_DeviceDefault_NoActionBar
-                        }
-                        shadowOf(app.packageManager).addOrUpdateActivity(info)
-                        base.evaluate()
-                    }
-                }
-            }
-        )
+        .around(eosComposeActivityThemeRule())
         .around(composeRule)
 
     @After
@@ -155,9 +86,11 @@ class EosQsCustomizerSheetComposeTest : SysuiTestCase() {
             backgroundExecutor = bgExecutor,
             systemSettings = FakeSettings(),
             secureSettings = FakeSettings(),
-            userTracker = FakeUserTracker(),
+            userTracker = FakeUserTracker(userContext = context),
         )
         created.start()
+        bgExecutor.runAllReady()
+        mainExecutor.runAllReady()
         repo = created
         return created to bgExecutor
     }
@@ -185,9 +118,10 @@ class EosQsCustomizerSheetComposeTest : SysuiTestCase() {
         bgExecutor.runAllReady()
         assertThat(themeRepo.themeSpec.value.preset).isEqualTo(EosQsPreset.BENTO)
 
-        composeRule.onNodeWithText("Save look").performScrollTo().performClick()
+        composeRule.onNodeWithText("Save current look").performScrollTo().performClick()
         bgExecutor.runAllReady()
         assertThat(themeRepo.savedThemes.value).hasSize(1)
+        assertThat(themeRepo.savedThemes.value[0].name).isEqualTo("Bento #1")
 
         composeRule.onNodeWithText("Grid").performClick()
         composeRule.onNodeWithText("2x2").performScrollTo().performClick()
@@ -269,5 +203,36 @@ class EosQsCustomizerSheetComposeTest : SysuiTestCase() {
 
         val gridBounds = composeRule.onNodeWithTag("spanned_grid").getUnclippedBoundsInRoot()
         assertThat(gridBounds.bottom - gridBounds.top).isEqualTo(100.dp)
+    }
+
+    @Test
+    fun gridTab_autoColumnChipClearsOverride_andCustomizePillMeets48dpTarget() {
+        val (themeRepo, bgExecutor) = createStartedRepo()
+        themeRepo.updateSpecNow { it.copy(columnsOverride = 5) }
+        bgExecutor.runAllReady()
+
+        composeRule.setContent {
+            PlatformTheme {
+                CompositionLocalProvider(LocalEosQsThemeRepository provides themeRepo) {
+                    com.android.systemui.qs.panels.ui.compose.infinitegrid.CustomizePillButton(
+                        expanded = false,
+                        onClick = {},
+                    )
+                    EosQsCustomizerSheet(
+                        selectedTileSpec = null,
+                        onResizeTile = { _, _ -> },
+                        onClose = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("eos_qs_customize_pill")
+            .assertHeightIsAtLeast(48.dp)
+
+        composeRule.onNodeWithText("Grid").performClick()
+        composeRule.onNodeWithText("Auto").performScrollTo().performClick()
+        bgExecutor.runAllReady()
+        assertThat(themeRepo.themeSpec.value.columnsOverride).isNull()
     }
 }

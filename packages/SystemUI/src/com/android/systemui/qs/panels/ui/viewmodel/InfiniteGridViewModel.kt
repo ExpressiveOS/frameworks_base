@@ -20,9 +20,13 @@ import androidx.compose.runtime.getValue
 import com.android.systemui.lifecycle.ExclusiveActivatable
 import com.android.systemui.lifecycle.Hydrator
 import com.android.systemui.media.controls.ui.controller.MediaHierarchyManager.Companion.LOCATION_QS
-import com.android.systemui.qs.panels.domain.interactor.QsShadeComponentsInteractor
 import com.android.systemui.qs.panels.data.repository.EosQsThemeRepository
+import com.android.systemui.qs.panels.domain.interactor.QsShadeComponentsInteractor
+import com.android.systemui.qs.panels.shared.model.EosQsPreset
+import com.android.systemui.qs.panels.shared.model.EosQsThemeSpec
+import com.android.systemui.qs.panels.shared.model.QsLabelMode
 import com.android.systemui.qs.panels.shared.model.SizedTileImpl
+import com.android.systemui.qs.panels.shared.model.TileSpan
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.EditModeLayoutTab
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.EditModeTabs
 import com.android.systemui.qs.panels.ui.dialog.QSResetDialogDelegate
@@ -48,6 +52,7 @@ constructor(
     val editModeLayoutTabComposer: EditModeLayoutTab,
     val editModeTabsComposer: EditModeTabs,
     qsShadeComponentsInteractor: QsShadeComponentsInteractor,
+    val eosQsThemeRepository: EosQsThemeRepository,
 ) : ExclusiveActivatable(), PaginatableViewModel {
     private val hydrator = Hydrator("InfiniteGridViewModel.hydrator")
 
@@ -55,6 +60,12 @@ constructor(
         hydrator.hydratedStateOf(
             initialValue = false,
             source = qsShadeComponentsInteractor.isLayoutModeEnabled,
+        )
+
+    val themeSpec: EosQsThemeSpec by
+        hydrator.hydratedStateOf(
+            initialValue = eosQsThemeRepository.themeSpec.value,
+            source = eosQsThemeRepository.themeSpec,
         )
 
     val iconTilesViewModel = dynamicIconTilesViewModelFactory.create()
@@ -70,23 +81,40 @@ constructor(
                 columnsWithMediaViewModel.columns,
                 columnsWithMediaViewModel.largeSpan,
                 iconTilesViewModel.largeTilesState.value,
+                themeSpec.preset,
+                themeSpec.labelMode,
+                themeSpec.tileSpans,
             )
 
     override fun splitIntoPages(tiles: List<TileViewModel>, rows: Int): List<List<TileViewModel>> {
         val largeTilesSpan = columnsWithMediaViewModel.largeSpan
         val largeTiles by iconTilesViewModel.largeTilesState
 
-        val themeSpec = EosQsThemeRepository.getOrNull()?.themeSpec?.value
+        val spec = eosQsThemeRepository.themeSpec.value
         val cols = columnsWithMediaViewModel.columns
+        val classic = spec.preset == EosQsPreset.CLASSIC || spec.labelMode == QsLabelMode.BELOW
+        val hasTwoRowTile = !classic &&
+            tiles.any { (spec.spanFor(it.spec.spec, cols)?.height ?: 1) > 1 }
+        if (hasTwoRowTile) {
+            return splitIntoPages2D(tiles = tiles, columns = cols, maxRowsPerPage = rows) { i ->
+                val t = tiles[i]
+                spec.spanFor(t.spec.spec, cols)
+                    ?: TileSpan(if (largeTiles.contains(t.spec)) largeTilesSpan else 1, 1)
+            }
+        }
         return splitInRows(
                 tiles.map {
-                    val customW = themeSpec?.spanFor(it.spec.spec)?.width?.coerceIn(1, cols)
+                    val customW = if (classic) {
+                        null
+                    } else {
+                        spec.spanFor(it.spec.spec, cols)?.width?.coerceIn(1, cols)
+                    }
                     val w = customW ?: if (largeTiles.contains(it.spec)) largeTilesSpan else 1
                     SizedTileImpl(it, w)
                 },
                 cols,
             )
-            .chunked(rows)
+            .chunked(rows.coerceAtLeast(1))
             .map { it.flatten().map { it.tile } }
     }
 
@@ -108,5 +136,91 @@ constructor(
     @AssistedFactory
     interface Factory : PaginatableViewModel.Factory {
         override fun create(): InfiniteGridViewModel
+    }
+
+    companion object {
+        /**
+         * Splits 2D-spanned tiles into pages guaranteeing no page exceeds [maxRowsPerPage] occupied
+         * rows and clamping tall tiles when landscape/foldable pages only have 1 row.
+         */
+        fun splitIntoPages2D(
+            tiles: List<TileViewModel>,
+            columns: Int,
+            maxRowsPerPage: Int,
+            spanAt: (Int) -> TileSpan,
+        ): List<List<TileViewModel>> {
+            val safeCols = columns.coerceAtLeast(1)
+            val safeMaxRows = maxRowsPerPage.coerceAtLeast(1)
+            if (tiles.isEmpty()) return emptyList()
+
+            val pages = ArrayList<List<TileViewModel>>()
+            var pageTiles = ArrayList<TileViewModel>()
+            val occupied = ArrayList<BooleanArray>()
+            var cursorRow = 0
+
+            fun ensureRows(needed: Int) {
+                while (occupied.size < needed) {
+                    occupied.add(BooleanArray(safeCols))
+                }
+            }
+
+            fun canPlace(r: Int, c: Int, w: Int, h: Int): Boolean {
+                if (c + w > safeCols) return false
+                if (r + h > safeMaxRows) return false
+                ensureRows(r + h)
+                for (dr in 0 until h) {
+                    for (dc in 0 until w) {
+                        if (occupied[r + dr][c + dc]) return false
+                    }
+                }
+                return true
+            }
+
+            fun resetPage() {
+                pageTiles = ArrayList()
+                occupied.clear()
+                cursorRow = 0
+            }
+
+            val rowLimit = safeMaxRows.coerceAtMost(EosQsThemeSpec.MAX_TILE_HEIGHT_SPAN)
+            for (i in tiles.indices) {
+                val raw = spanAt(i)
+                val w = raw.width.coerceIn(1, safeCols)
+                val h = raw.height.coerceIn(1, rowLimit)
+                var placed = false
+                while (!placed) {
+                    var r = cursorRow
+                    while (r + h <= safeMaxRows && !placed) {
+                        for (c in 0..(safeCols - w)) {
+                            if (canPlace(r, c, w, h)) {
+                                for (dr in 0 until h) {
+                                    for (dc in 0 until w) {
+                                        occupied[r + dr][c + dc] = true
+                                    }
+                                }
+                                pageTiles.add(tiles[i])
+                                cursorRow = r
+                                placed = true
+                                break
+                            }
+                        }
+                        r++
+                    }
+                    if (!placed) {
+                        if (pageTiles.isNotEmpty()) {
+                            pages.add(pageTiles)
+                            resetPage()
+                        } else {
+                            pageTiles.add(tiles[i])
+                            placed = true
+                        }
+                    }
+                }
+            }
+            if (pageTiles.isNotEmpty()) {
+                pages.add(pageTiles)
+            }
+            return pages
+        }
     }
 }

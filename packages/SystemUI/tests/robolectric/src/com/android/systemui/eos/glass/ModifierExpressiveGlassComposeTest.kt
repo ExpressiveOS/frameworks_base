@@ -5,7 +5,6 @@
 
 package com.android.systemui.eos.glass
 
-import android.content.ComponentName
 import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorEventListener
@@ -30,12 +29,12 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
-import androidx.activity.ComponentActivity
-import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SmallTest
 import com.android.systemui.SysuiTestCase
+import com.android.systemui.eos.EosCompatShadowWindowManagerGlobal
 import com.android.systemui.eos.EosSameThreadWatchdogRule
+import com.android.systemui.eos.eosComposeActivityThemeRule
 import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
 import com.android.systemui.eos.glass.domain.GlassLightTiltTracker
 import com.android.systemui.eos.glass.model.GlassSurface
@@ -57,48 +56,18 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
-import org.junit.rules.TestRule
 import org.junit.runner.RunWith
-import org.junit.runners.model.Statement
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.Implements
-import org.robolectric.shadows.ShadowWindowManagerGlobal
-import org.robolectric.util.ReflectionHelpers
 import org.mockito.kotlin.any
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
 
 @SmallTest
-@Config(shadows = [ModifierExpressiveGlassComposeTest.CompatShadowWindowManagerGlobal::class])
+@Config(shadows = [EosCompatShadowWindowManagerGlobal::class])
 @RunWith(AndroidJUnit4::class)
 class ModifierExpressiveGlassComposeTest : SysuiTestCase() {
-
-    @Implements(
-        className = "android.view.WindowManagerGlobal",
-        isInAndroidSdk = false,
-    )
-    class CompatShadowWindowManagerGlobal : ShadowWindowManagerGlobal() {
-        override fun createWindowSessionDelegate(): WindowSessionDelegate =
-            object : WindowSessionDelegate() {
-                override fun addToDisplay(args: Array<Any>): Any {
-                    val relayoutCls = Class.forName("android.view.WindowRelayoutResult")
-                    val relayout = ReflectionHelpers.callConstructor(relayoutCls)
-                    val expandedArgs = arrayOf(*args, relayout)
-                    super.addToDisplay(expandedArgs)
-                    val resCls = Class.forName("android.view.AddWindowResult")
-                    val addResult = ReflectionHelpers.callConstructor(resCls)
-                    ReflectionHelpers.setField(addResult, "relayoutResult", relayout)
-                    ReflectionHelpers.setField(addResult, "returnCode", 0)
-                    ReflectionHelpers.setField(addResult, "appVisible", true)
-                    ReflectionHelpers.setField(addResult, "inTouchMode", inTouchMode)
-                    return addResult
-                }
-            }
-
-
-    }
 
     private val testDispatcher = UnconfinedTestDispatcher()
     private val composeRule = createComposeRule(effectContext = testDispatcher)
@@ -107,21 +76,7 @@ class ModifierExpressiveGlassComposeTest : SysuiTestCase() {
     @JvmField
     val testChain: RuleChain = RuleChain
         .outerRule(EosSameThreadWatchdogRule())
-        .around(
-            TestRule { base, _ ->
-                object : Statement() {
-                    override fun evaluate() {
-                        val app = ApplicationProvider.getApplicationContext<Context>()
-                        val cn = ComponentName(app, ComponentActivity::class.java)
-                        val info = app.packageManager.getActivityInfo(cn, 0).apply {
-                            theme = android.R.style.Theme_DeviceDefault_NoActionBar
-                        }
-                        shadowOf(app.packageManager).addOrUpdateActivity(info)
-                        base.evaluate()
-                    }
-                }
-            }
-        )
+        .around(eosComposeActivityThemeRule())
         .around(composeRule)
 
     @Test

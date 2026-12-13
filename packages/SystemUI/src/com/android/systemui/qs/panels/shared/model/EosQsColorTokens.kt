@@ -106,14 +106,18 @@ object EosQsColorTokens {
         if (isUnavailable) {
             val bg = ColorUtils.setAlphaComponent(palette.surfaceContainerHigh, 107)
             val effectiveBg = effectiveBackdropForContrast(bg, palette.surfaceBackdrop)
+            val dimmedInk = ColorUtils.compositeColors(
+                ColorUtils.setAlphaComponent(palette.onSurface, 180),
+                effectiveBg,
+            )
             val text = ensureContrast(
-                preferred = ColorUtils.setAlphaComponent(palette.onSurface, 180),
+                preferred = dimmedInk,
                 backdrop = effectiveBg,
                 minRatio = MIN_TEXT_CONTRAST,
                 fallback = palette.onSurface,
             )
             val icon = ensureContrast(
-                preferred = ColorUtils.setAlphaComponent(palette.onSurface, 180),
+                preferred = dimmedInk,
                 backdrop = effectiveBg,
                 minRatio = MIN_ICON_CONTRAST,
                 fallback = palette.onSurface,

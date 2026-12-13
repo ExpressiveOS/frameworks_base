@@ -5,8 +5,6 @@
 
 package com.android.systemui.qs.panels.ui.compose.infinitegrid
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
@@ -26,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -37,7 +36,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -47,18 +45,19 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.vector.PathParser
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -93,16 +92,22 @@ private val SHEET_ICON_SHAPES = listOf(
     ShapeOption("squircle", R.string.eos_qs_shape_squircle),
     ShapeOption("four_sided_cookie", R.string.eos_qs_shape_cookie4),
     ShapeOption("seven_sided_cookie", R.string.eos_qs_shape_cookie7),
-    ShapeOption("flower", R.string.eos_qs_shape_clover),
+    ShapeOption("cloudy", R.string.eos_qs_shape_clover),
     ShapeOption("arch", R.string.eos_qs_shape_arch),
 )
 
+/**
+ * In-place Expressive QS Studio bottom customizer sheet hosted directly inside Edit Mode.
+ * Supports Preset, Grid, Tiles, and Sliders customization without soft-IME focus traps.
+ */
 @Composable
 fun EosQsCustomizerSheet(
     selectedTileSpec: TileSpec?,
     onResizeTile: (TileSpec, Boolean) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    selectedTileIsLarge: Boolean? = null,
+    onPreserveSpanResize: ((TileSpec, Boolean) -> Unit)? = null,
 ) {
     val repo = LocalEosQsThemeRepository.current ?: EosQsThemeRepository.getOrNull()
     val themeSpec = if (repo != null) {
@@ -115,23 +120,23 @@ fun EosQsCustomizerSheet(
     } else {
         emptyList()
     }
-    var activeTab by remember { mutableStateOf(EosQsCustomizerTab.PRESET) }
+    var activeTab by rememberSaveable { mutableStateOf(EosQsCustomizerTab.PRESET) }
 
     Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("eos_qs_customizer_sheet"),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 3.dp,
-        shadowElevation = 8.dp,
+        tonalElevation = 6.dp,
+        shadowElevation = 12.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .testTag("eos_qs_customizer_sheet"),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .heightIn(max = 340.dp)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -144,13 +149,20 @@ fun EosQsCustomizerSheet(
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
                 )
+                val closeDesc = stringResource(R.string.eos_qs_customize_close_desc)
                 IconButton(
                     onClick = onClose,
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = closeDesc
+                        },
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.eos_qs_customize_close_desc),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }
@@ -166,24 +178,22 @@ fun EosQsCustomizerSheet(
                         selected = activeTab == tab,
                         onClick = { activeTab = tab },
                         label = { Text(stringResource(tab.labelRes)) },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .semantics { role = Role.Tab },
+                        modifier = Modifier.heightIn(min = 48.dp),
                     )
                 }
             }
 
             HorizontalDivider(
-                modifier = Modifier.padding(vertical = 6.dp),
+                modifier = Modifier.padding(vertical = 8.dp),
                 color = MaterialTheme.colorScheme.outlineVariant,
             )
 
             Column(
-                verticalArrangement = spacedBy(8.dp),
+                verticalArrangement = spacedBy(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(bottom = 8.dp),
+                    .heightIn(max = 340.dp)
+                    .verticalScroll(rememberScrollState()),
             ) {
                 when (activeTab) {
                     EosQsCustomizerTab.PRESET -> PresetTabContent(
@@ -194,7 +204,9 @@ fun EosQsCustomizerSheet(
                     EosQsCustomizerTab.GRID -> GridTabContent(
                         spec = themeSpec,
                         selectedTileSpec = selectedTileSpec,
+                        selectedTileIsLarge = selectedTileIsLarge,
                         onResizeTile = onResizeTile,
+                        onPreserveSpanResize = onPreserveSpanResize,
                         repo = repo,
                     )
                     EosQsCustomizerTab.TILES -> TilesTabContent(
@@ -217,9 +229,8 @@ private fun PresetTabContent(
     savedThemes: List<SavedQsTheme>,
     repo: EosQsThemeRepository?,
 ) {
-    val context = LocalContext.current
+    val resources = LocalResources.current
     var feedbackText by remember { mutableStateOf<String?>(null) }
-    var saveName by remember { mutableStateOf("") }
 
     Row(
         horizontalArrangement = spacedBy(8.dp),
@@ -246,6 +257,7 @@ private fun PresetTabContent(
     val resetMsg = stringResource(R.string.eos_qs_feedback_reset)
     val savedMsg = stringResource(R.string.eos_qs_feedback_saved)
     val limitMsg = stringResource(R.string.eos_qs_feedback_save_limit)
+    val basePresetLabel = stringResource(presetLabelRes(spec.preset))
 
     Row(
         horizontalArrangement = spacedBy(8.dp),
@@ -255,10 +267,8 @@ private fun PresetTabContent(
     ) {
         FilledTonalButton(
             onClick = {
-                val code = EosQsThemeCodec.exportShareCode(spec)
-                val cm = context.getSystemService(ClipboardManager::class.java)
-                cm?.setPrimaryClip(ClipData.newPlainText("EOS QS Look", code))
-                feedbackText = copiedMsg
+                val ok = repo?.copyShareCodeToClipboard() == true
+                feedbackText = if (ok) copiedMsg else invalidMsg
             },
             modifier = Modifier.heightIn(min = 48.dp),
         ) {
@@ -272,18 +282,11 @@ private fun PresetTabContent(
         }
         OutlinedButton(
             onClick = {
-                val cm = context.getSystemService(ClipboardManager::class.java)
-                val clip = cm?.primaryClip
-                val text = if (clip != null && clip.itemCount > 0) {
-                    clip.getItemAt(0).coerceToText(context)?.toString()
+                val res = repo?.pasteShareCodeFromClipboard()
+                feedbackText = if (res == EosQsThemeRepository.PasteResult.APPLIED) {
+                    appliedMsg
                 } else {
-                    null
-                }
-                if (text.isNullOrBlank() || text.length > EosQsThemeCodec.MAX_PAYLOAD_CHARS) {
-                    feedbackText = invalidMsg
-                } else {
-                    val applied = repo?.applyShareCode(text) == true
-                    feedbackText = if (applied) appliedMsg else invalidMsg
+                    invalidMsg
                 }
             },
             modifier = Modifier.heightIn(min = 48.dp),
@@ -328,40 +331,39 @@ private fun PresetTabContent(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        OutlinedTextField(
-            value = saveName,
-            onValueChange = { next ->
-                saveName = next.take(EosQsThemeCodec.MAX_SAVED_THEME_NAME_CHARS)
-            },
-            placeholder = { Text(stringResource(R.string.eos_qs_save_name_hint)) },
-            singleLine = true,
-            modifier = Modifier.weight(1f),
-        )
-        FilledTonalButton(
-            onClick = {
-                val fallbackName = "Look ${savedThemes.size + 1}"
-                val clean = EosQsThemeCodec.sanitizeThemeName(
-                    saveName.ifBlank { fallbackName }
-                )
-                if (clean != null) {
-                    val exists = savedThemes.any { it.name.equals(clean, ignoreCase = true) }
-                    if (!exists && savedThemes.size >= EosQsThemeCodec.MAX_SAVED_THEMES) {
-                        feedbackText = limitMsg
-                    } else if (repo?.saveCurrentTheme(clean) == true) {
-                        saveName = ""
-                        feedbackText = savedMsg
+    FilledTonalButton(
+        onClick = {
+            if (savedThemes.size >= EosQsThemeCodec.MAX_SAVED_THEMES) {
+                feedbackText = limitMsg
+            } else {
+                val existingLower = savedThemes.mapTo(HashSet()) { it.name.lowercase() }
+                var candidate = ""
+                for (index in 1..(EosQsThemeCodec.MAX_SAVED_THEMES + 1)) {
+                    val attempt = resources.getString(
+                        R.string.eos_qs_auto_look_name,
+                        basePresetLabel,
+                        index,
+                    )
+                    if (attempt.lowercase() !in existingLower) {
+                        candidate = attempt
+                        break
                     }
                 }
-            },
-            modifier = Modifier.heightIn(min = 48.dp),
-        ) {
-            Text(stringResource(R.string.eos_qs_action_save))
-        }
+                val clean = EosQsThemeCodec.sanitizeThemeName(candidate)
+                if (clean != null && repo?.saveCurrentTheme(clean) == true) {
+                    feedbackText = savedMsg
+                }
+            }
+        },
+        modifier = Modifier.heightIn(min = 48.dp),
+    ) {
+        Icon(
+            Icons.Rounded.BookmarkAdd,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(stringResource(R.string.eos_qs_action_save_current_look))
     }
 
     if (savedThemes.isNotEmpty()) {
@@ -427,7 +429,9 @@ private fun SavedLookChip(
 private fun GridTabContent(
     spec: EosQsThemeSpec,
     selectedTileSpec: TileSpec?,
+    selectedTileIsLarge: Boolean?,
     onResizeTile: (TileSpec, Boolean) -> Unit,
+    onPreserveSpanResize: ((TileSpec, Boolean) -> Unit)?,
     repo: EosQsThemeRepository?,
 ) {
     Text(
@@ -435,11 +439,22 @@ private fun GridTabContent(
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    Row(horizontalArrangement = spacedBy(8.dp)) {
+    Row(
+        horizontalArrangement = spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+    ) {
+        FilterChip(
+            selected = spec.columnsOverride == null,
+            onClick = { repo?.clearColumnsOverride() },
+            label = { Text(stringResource(R.string.eos_qs_columns_auto)) },
+            modifier = Modifier.heightIn(min = 48.dp),
+        )
         (EosQsThemeSpec.MIN_COLUMNS..EosQsThemeSpec.MAX_COLUMNS).forEach { cols ->
             FilterChip(
-                selected = spec.columns == cols,
-                onClick = { repo?.updateSpecNow { it.copy(columns = cols) } },
+                selected = spec.columnsOverride == cols,
+                onClick = { repo?.updateSpecNow { it.copy(columnsOverride = cols) } },
                 label = { Text(cols.toString()) },
                 modifier = Modifier.heightIn(min = 48.dp),
             )
@@ -484,32 +499,45 @@ private fun GridTabContent(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     } else {
-        val curSpan = spec.spanFor(selectedTileSpec.spec)
-        val curW = curSpan?.width ?: 1
-        val curH = curSpan?.height ?: 1
+        val curCols = spec.columnsOverride ?: EosQsThemeSpec.DEFAULT_COLUMNS
+        val curSpan = spec.spanFor(selectedTileSpec.spec, curCols)
+        val is2x2 = curSpan?.height == 2
+        val is2x1 = !is2x2 &&
+            (curSpan?.width == 2 || (curSpan == null && selectedTileIsLarge == true))
+        val is1x1 = !is2x2 && !is2x1
         Row(horizontalArrangement = spacedBy(8.dp)) {
-            val options = listOf(
-                Triple(1, 1, R.string.eos_qs_span_1x1),
-                Triple(2, 1, R.string.eos_qs_span_2x1),
-                Triple(2, 2, R.string.eos_qs_span_2x2),
+            FilterChip(
+                selected = is1x1,
+                onClick = {
+                    repo?.clearTileSpan(selectedTileSpec.spec)
+                    onResizeTile(selectedTileSpec, true)
+                },
+                label = { Text(stringResource(R.string.eos_qs_span_1x1)) },
+                modifier = Modifier.heightIn(min = 48.dp),
             )
-            options.forEach { (w, h, labelRes) ->
-                val selected = curSpan != null && curW == w && curH == h
-                FilterChip(
-                    selected = selected,
-                    onClick = {
-                        val clamped = TileSpan(w, h).clamped(spec.columns)
-                        repo?.updateSpecNow { cur ->
-                            val updated = LinkedHashMap(cur.tileSpans)
-                            updated[selectedTileSpec.spec] = clamped
-                            cur.copy(tileSpans = updated)
-                        }
-                        onResizeTile(selectedTileSpec, clamped.width == 1 && clamped.height == 1)
-                    },
-                    label = { Text(stringResource(labelRes)) },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                )
-            }
+            FilterChip(
+                selected = is2x1,
+                onClick = {
+                    repo?.clearTileSpan(selectedTileSpec.spec)
+                    onResizeTile(selectedTileSpec, false)
+                },
+                label = { Text(stringResource(R.string.eos_qs_span_2x1)) },
+                modifier = Modifier.heightIn(min = 48.dp),
+            )
+            FilterChip(
+                selected = is2x2,
+                onClick = {
+                    val clamped = TileSpan(2, 2).clamped(curCols)
+                    repo?.updateSpecNow { cur ->
+                        val updated = LinkedHashMap(cur.tileSpans)
+                        updated[selectedTileSpec.spec] = clamped
+                        cur.copy(tileSpans = updated)
+                    }
+                    (onPreserveSpanResize ?: onResizeTile).invoke(selectedTileSpec, false)
+                },
+                label = { Text(stringResource(R.string.eos_qs_span_2x2)) },
+                modifier = Modifier.heightIn(min = 48.dp),
+            )
         }
     }
 

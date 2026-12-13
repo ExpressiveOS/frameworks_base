@@ -5,6 +5,9 @@
 
 package com.android.systemui.eos.qs
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.UserInfo
 import android.os.UserHandle
 import android.provider.Settings
@@ -22,8 +25,17 @@ import com.android.systemui.qs.panels.shared.model.QsLabelMode
 import com.android.systemui.settings.FakeUserTracker
 import com.android.systemui.util.concurrency.FakeExecutor
 import com.android.systemui.util.settings.FakeSettings
+import com.android.systemui.util.settings.SystemSettings
 import com.android.systemui.util.time.FakeSystemClock
+import com.android.systemui.qs.panels.shared.model.TileSpan
+import com.android.systemui.qs.panels.ui.viewmodel.InfiniteGridViewModel
+import com.android.systemui.qs.panels.ui.viewmodel.TileViewModel
 import com.google.common.truth.Truth.assertThat
+import org.mockito.kotlin.any
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -75,6 +87,7 @@ class EosQsThemeRepositoryTest : SysuiTestCase() {
     fun legacyQsPanelStyleClassic_migratesToClassicPresetWhenUnset() {
         systemSettings.putIntForUser(Settings.System.QS_PANEL_STYLE, 1, UserHandle.USER_SYSTEM)
         repository.start()
+        bgExecutor.runAllReady()
         mainExecutor.runAllReady()
 
         val spec = repository.themeSpec.value
@@ -85,6 +98,7 @@ class EosQsThemeRepositoryTest : SysuiTestCase() {
     @Test
     fun selectPresetAndUpdateSpec_emitsLiveStateWithoutRestart() {
         repository.start()
+        bgExecutor.runAllReady()
         mainExecutor.runAllReady()
         assertThat(repository.themeSpec.value.preset).isEqualTo(EosQsPreset.EXPRESSIVE)
 
@@ -113,12 +127,13 @@ class EosQsThemeRepositoryTest : SysuiTestCase() {
 
         repository.resetCurrentPreset()
         assertThat(repository.themeSpec.value.preset).isEqualTo(EosQsPreset.CLASSIC)
-        assertThat(repository.themeSpec.value.columns).isEqualTo(EosQsThemeSpec.DEFAULT_COLUMNS)
+        assertThat(repository.themeSpec.value.columnsOverride).isNull()
     }
 
     @Test
     fun updateSpec_debounces120msOnBackgroundExecutorAndDoesNotThrashMainThread() {
         repository.start()
+        bgExecutor.runAllReady()
         mainExecutor.runAllReady()
 
         repository.updateSpec { it.copy(tileHeightDp = 60) }
@@ -165,6 +180,8 @@ class EosQsThemeRepositoryTest : SysuiTestCase() {
             10,
         )
         repository.start()
+        bgExecutor.runAllReady()
+        mainExecutor.runAllReady()
         assertThat(repository.themeSpec.value.preset).isEqualTo(EosQsPreset.BENTO)
 
         // Write for another user (10) must be ignored while user 0 is active.
@@ -173,11 +190,14 @@ class EosQsThemeRepositoryTest : SysuiTestCase() {
             EosQsPreset.SOFT_TONAL.id,
             10,
         )
+        bgExecutor.runAllReady()
         mainExecutor.runAllReady()
         assertThat(repository.themeSpec.value.preset).isEqualTo(EosQsPreset.BENTO)
 
-        // Switching to user 10 loads user 10 settings cleanly.
+        // Switching to user 10 loads user 10 settings cleanly on @Background.
         userTracker.set(listOf(UserInfo(10, "Work", 0)), 0)
+        mainExecutor.runAllReady()
+        bgExecutor.runAllReady()
         mainExecutor.runAllReady()
         assertThat(repository.themeSpec.value.preset).isEqualTo(EosQsPreset.SOFT_TONAL)
     }
@@ -185,10 +205,11 @@ class EosQsThemeRepositoryTest : SysuiTestCase() {
     @Test
     fun legacySync_volumeSliderAndBrightnessPositionSyncBidirectionally() {
         repository.start()
+        bgExecutor.runAllReady()
         mainExecutor.runAllReady()
 
         repository.updateSpec {
-            it.copy(showVolumeSlider = false, brightnessSliderAtTop = false, columns = 5)
+            it.copy(showVolumeSlider = false, brightnessSliderAtTop = false, columnsOverride = 5)
         }
         fakeClock.advanceTime(130L)
         bgExecutor.runAllReady()
@@ -226,6 +247,7 @@ class EosQsThemeRepositoryTest : SysuiTestCase() {
             0,
             UserHandle.USER_SYSTEM,
         )
+        bgExecutor.runAllReady()
         mainExecutor.runAllReady()
 
         assertThat(repository.themeSpec.value.showVolumeSlider).isTrue()
@@ -235,13 +257,16 @@ class EosQsThemeRepositoryTest : SysuiTestCase() {
     @Test
     fun applyShareCode_updatesStateAndRejectsGarbageWithoutMutatingState() {
         repository.start()
+        bgExecutor.runAllReady()
+        mainExecutor.runAllReady()
         repository.selectPreset(EosQsPreset.BENTO)
         bgExecutor.runAllReady()
 
         assertThat(repository.applyShareCode("invalid-garbage")).isFalse()
         assertThat(repository.themeSpec.value.preset).isEqualTo(EosQsPreset.BENTO)
 
-        val shared = EosQsThemeSpec.defaultForPreset(EosQsPreset.SOFT_TONAL).copy(columns = 3)
+        val shared = EosQsThemeSpec.defaultForPreset(EosQsPreset.SOFT_TONAL)
+            .copy(columnsOverride = 3)
         val code = EosQsThemeCodec.exportShareCode(shared)
         assertThat(repository.applyShareCode(code)).isTrue()
         assertThat(repository.themeSpec.value).isEqualTo(shared)
@@ -250,6 +275,8 @@ class EosQsThemeRepositoryTest : SysuiTestCase() {
     @Test
     fun savedThemes_saveApplyDeletePersistBoundedList() {
         repository.start()
+        bgExecutor.runAllReady()
+        mainExecutor.runAllReady()
         repository.selectPreset(EosQsPreset.BLUEPRINT)
         bgExecutor.runAllReady()
 
@@ -268,5 +295,222 @@ class EosQsThemeRepositoryTest : SysuiTestCase() {
         assertThat(repository.deleteSavedTheme("My Blueprint")).isTrue()
         bgExecutor.runAllReady()
         assertThat(repository.savedThemes.value).isEmpty()
+    }
+
+    @Test
+    fun writeOrderAndSelfEcho_applyShareCodeWritesSpecFirstAndDoesNotRevertToPresetDefaults() {
+        val observedWrites = mutableListOf<String>()
+        val baseFake = FakeSettings()
+        val recordingSettings = object : SystemSettings by baseFake {
+            override fun putStringForUser(name: String, value: String?, userHandle: Int): Boolean {
+                observedWrites.add("str:$name")
+                return baseFake.putStringForUser(name, value, userHandle)
+            }
+
+            override fun putIntForUser(name: String, value: Int, userHandle: Int): Boolean {
+                observedWrites.add("int:$name")
+                return baseFake.putIntForUser(name, value, userHandle)
+            }
+        }
+        val repo = EosQsThemeRepository(
+            context = mContext,
+            mainExecutor = mainExecutor,
+            backgroundExecutor = bgExecutor,
+            systemSettings = recordingSettings,
+            secureSettings = secureSettings,
+            userTracker = userTracker,
+        )
+        repo.start()
+        bgExecutor.runAllReady()
+        mainExecutor.runAllReady()
+
+        recordingSettings.putIntForUser(
+            Settings.System.EOS_QS_PRESET,
+            EosQsPreset.EXPRESSIVE.id,
+            UserHandle.USER_SYSTEM,
+        )
+        observedWrites.clear()
+
+        val custom = EosQsThemeSpec.defaultForPreset(EosQsPreset.BENTO).copy(
+            tileHeightDp = 84,
+            activeCornerPercent = 12,
+            showVolumeSlider = false,
+        )
+        assertThat(repo.applyShareCode(EosQsThemeCodec.exportShareCode(custom))).isTrue()
+        // Simulate intermediate EOS_QS_PRESET echo arriving while write is in-flight
+        val presetUri = Settings.System.getUriFor(Settings.System.EOS_QS_PRESET)
+        repo.onSettingsChangedForTesting(setOf(Settings.System.EOS_QS_PRESET))
+        assertThat(presetUri).isNotNull()
+        bgExecutor.runAllReady()
+        mainExecutor.runAllReady()
+
+        val specIdx = observedWrites.indexOf("str:${Settings.System.EOS_QS_THEME_SPEC}")
+        val presetIdx = observedWrites.indexOf("int:${Settings.System.EOS_QS_PRESET}")
+        assertThat(specIdx).isAtLeast(0)
+        assertThat(presetIdx).isGreaterThan(specIdx)
+        assertThat(repo.themeSpec.value).isEqualTo(custom)
+        repo.stop()
+    }
+
+    @Test
+    fun columnsOverride_autoDoesNotForceWriteQsTilesColumns_andClearResetsToAuto() {
+        repository.start()
+        bgExecutor.runAllReady()
+        mainExecutor.runAllReady()
+
+        repository.selectPreset(EosQsPreset.LIQUID_GLASS)
+        bgExecutor.runAllReady()
+        assertThat(
+            systemSettings.getStringForUser(
+                Settings.System.QS_TILES_COLUMNS,
+                UserHandle.USER_SYSTEM,
+            )
+        ).isNull()
+
+        repository.updateSpecNow { it.copy(columnsOverride = 5) }
+        bgExecutor.runAllReady()
+        assertThat(
+            systemSettings.getIntForUser(
+                Settings.System.QS_TILES_COLUMNS,
+                -1,
+                UserHandle.USER_SYSTEM,
+            )
+        ).isEqualTo(5)
+
+        repository.clearColumnsOverride()
+        bgExecutor.runAllReady()
+        assertThat(repository.themeSpec.value.columnsOverride).isNull()
+        assertThat(
+            systemSettings.getStringForUser(
+                Settings.System.QS_TILES_COLUMNS,
+                UserHandle.USER_SYSTEM,
+            )
+        ).isNull()
+    }
+
+    @Test
+    fun legacySync_changingQsTilesColumnsKeepsStockTileAppearance() {
+        systemSettings.putIntForUser(Settings.System.QS_TILES_COLUMNS, 5, UserHandle.USER_SYSTEM)
+        repository.start()
+        bgExecutor.runAllReady()
+        mainExecutor.runAllReady()
+
+        assertThat(repository.themeSpec.value.columnsOverride).isEqualTo(5)
+        assertThat(repository.themeSpec.value.isStockTileAppearance()).isTrue()
+    }
+
+    @Test
+    fun clipboardCopyAndPaste_usesUserContextAndRejectsContentUriOrOversizedWithoutCoerce() {
+        val secondaryCm = mock<ClipboardManager>()
+        val secondaryCtx = mock<Context>()
+        whenever(secondaryCtx.getSystemService(ClipboardManager::class.java))
+            .thenReturn(secondaryCm)
+        val secondaryTracker = FakeUserTracker(_userId = 10, userContext = secondaryCtx)
+        val repo = EosQsThemeRepository(
+            context = mContext,
+            mainExecutor = mainExecutor,
+            backgroundExecutor = bgExecutor,
+            systemSettings = systemSettings,
+            secureSettings = secureSettings,
+            userTracker = secondaryTracker,
+        )
+        repo.start()
+        bgExecutor.runAllReady()
+        mainExecutor.runAllReady()
+
+        repo.selectPreset(EosQsPreset.BENTO)
+        assertThat(repo.copyShareCodeToClipboard()).isTrue()
+        verify(secondaryCm).setPrimaryClip(any())
+
+        val uriItem = mock<ClipData.Item>()
+        whenever(uriItem.text).thenReturn(null)
+        val uriClip = mock<ClipData>()
+        whenever(uriClip.itemCount).thenReturn(1)
+        whenever(uriClip.getItemAt(0)).thenReturn(uriItem)
+        whenever(secondaryCm.primaryClip).thenReturn(uriClip)
+        assertThat(repo.pasteShareCodeFromClipboard()).isEqualTo(
+            EosQsThemeRepository.PasteResult.INVALID
+        )
+        verify(uriItem, never()).coerceToText(any())
+
+        val blueprint = EosQsThemeSpec.defaultForPreset(EosQsPreset.BLUEPRINT)
+            .copy(showVolumeSlider = false)
+        val shareCode = EosQsThemeCodec.exportShareCode(blueprint)
+        val validItem = mock<ClipData.Item>()
+        whenever(validItem.text).thenReturn(shareCode)
+        val validClip = mock<ClipData>()
+        whenever(validClip.itemCount).thenReturn(1)
+        whenever(validClip.getItemAt(0)).thenReturn(validItem)
+        whenever(secondaryCm.primaryClip).thenReturn(validClip)
+
+        assertThat(repo.pasteShareCodeFromClipboard()).isEqualTo(
+            EosQsThemeRepository.PasteResult.APPLIED
+        )
+        assertThat(repo.themeSpec.value).isEqualTo(blueprint)
+        repo.stop()
+    }
+
+    @Test
+    fun infiniteGridViewModel_paginates2x2TilesWithoutExceedingPageRowBudget() {
+        val tiles = (0 until 7).map { mock<TileViewModel>() }
+        val spans = listOf(
+            TileSpan(width = 2, height = 2),
+            TileSpan(width = 1, height = 1),
+            TileSpan(width = 1, height = 1),
+            TileSpan(width = 1, height = 1),
+            TileSpan(width = 1, height = 1),
+            TileSpan(width = 2, height = 2),
+            TileSpan(width = 1, height = 1),
+        )
+        val pages3Rows = InfiniteGridViewModel.splitIntoPages2D(
+            tiles = tiles,
+            columns = 4,
+            maxRowsPerPage = 3,
+            spanAt = { spans[it] },
+        )
+        assertThat(pages3Rows).hasSize(2)
+        assertThat(pages3Rows[0]).hasSize(5)
+        assertThat(pages3Rows[1]).hasSize(2)
+
+        val pages1Row = InfiniteGridViewModel.splitIntoPages2D(
+            tiles = tiles.take(3),
+            columns = 4,
+            maxRowsPerPage = 1,
+            spanAt = { spans[it] },
+        )
+        assertThat(pages1Row).hasSize(1)
+        assertThat(pages1Row[0]).hasSize(3)
+    }
+
+    @Test
+    fun clearTileSpanAndReset_clearsCustomSpansWhilePreservingOtherPrefs() {
+        repository.start()
+        bgExecutor.runAllReady()
+        mainExecutor.runAllReady()
+
+        repository.updateSpecNow { cur ->
+            cur.copy(
+                preset = EosQsPreset.BENTO,
+                showVolumeSlider = false,
+                tileSpans = mapOf(
+                    "wifi" to TileSpan(2, 2),
+                    "bt" to TileSpan(2, 1),
+                ),
+            )
+        }
+        bgExecutor.runAllReady()
+        assertThat(repository.themeSpec.value.tileSpans).hasSize(2)
+
+        repository.clearTileSpan("wifi")
+        bgExecutor.runAllReady()
+        assertThat(repository.themeSpec.value.tileSpans).doesNotContainKey("wifi")
+        assertThat(repository.themeSpec.value.spanFor("bt")).isEqualTo(TileSpan(2, 1))
+        assertThat(repository.themeSpec.value.showVolumeSlider).isFalse()
+
+        repository.clearAllTileSpans()
+        bgExecutor.runAllReady()
+        assertThat(repository.themeSpec.value.tileSpans).isEmpty()
+        assertThat(repository.themeSpec.value.preset).isEqualTo(EosQsPreset.BENTO)
+        assertThat(repository.themeSpec.value.showVolumeSlider).isFalse()
     }
 }

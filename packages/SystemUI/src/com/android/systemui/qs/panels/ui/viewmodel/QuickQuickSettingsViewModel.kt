@@ -21,8 +21,9 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import com.android.systemui.haptics.msdl.qs.TileHapticsViewModel
 import com.android.systemui.qs.panels.data.repository.EosQsThemeRepository
+import com.android.systemui.qs.panels.shared.model.EosQsPreset
 import com.android.systemui.qs.panels.shared.model.EosQsThemeSpec
-import kotlinx.coroutines.flow.flowOf
+import com.android.systemui.qs.panels.shared.model.QsLabelMode
 import com.android.systemui.lifecycle.HydratedActivatable
 import com.android.systemui.media.controls.ui.controller.MediaHierarchyManager.Companion.LOCATION_QQS
 import com.android.systemui.media.remedia.ui.compose.MediaUiBehavior
@@ -47,6 +48,7 @@ constructor(
     val squishinessViewModel: TileSquishinessViewModel,
     iconTilesViewModel: IconTilesViewModel,
     val tileHapticsViewModelFactory: TileHapticsViewModel.Factory,
+    private val eosQsThemeRepository: EosQsThemeRepository,
 ) : HydratedActivatable() {
 
     private val qsColumnsViewModel = qsColumnsViewModelFactory.create(LOCATION_QQS, mediaUiBehavior)
@@ -57,9 +59,8 @@ constructor(
         get() = qsColumnsViewModel.columns
 
     private val largeTiles by iconTilesViewModel.largeTiles.hydratedStateOf()
-    private val themeSpec by (
-        EosQsThemeRepository.getOrNull()?.themeSpec ?: flowOf(EosQsThemeSpec())
-    ).hydratedStateOf(initialValue = EosQsThemeSpec())
+    private val themeSpec by
+        eosQsThemeRepository.themeSpec.hydratedStateOf(initialValue = EosQsThemeSpec())
 
     private val rows: Int
         get() =
@@ -98,8 +99,13 @@ constructor(
     }
 
     private fun TileSpec.width(): Int {
-        val custom = themeSpec.spanFor(this.spec)?.width
-        if (custom != null) return custom.coerceIn(1, columns.coerceAtLeast(1))
+        val classic =
+            themeSpec.preset == EosQsPreset.CLASSIC || themeSpec.labelMode == QsLabelMode.BELOW
+        if (!classic) {
+            val safeCols = columns.coerceAtLeast(1)
+            val custom = themeSpec.spanFor(this.spec, safeCols)?.width
+            if (custom != null) return custom.coerceIn(1, safeCols)
+        }
         return if (largeTiles.contains(this)) largeTilesSpan else 1
     }
 

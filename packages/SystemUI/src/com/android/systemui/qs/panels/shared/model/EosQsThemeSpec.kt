@@ -6,7 +6,6 @@
 package com.android.systemui.qs.panels.shared.model
 
 import android.util.Base64
-import com.android.systemui.qs.panels.ui.compose.infinitegrid.QSTileIconShapes
 import java.nio.charset.StandardCharsets
 import org.json.JSONArray
 import org.json.JSONObject
@@ -80,39 +79,43 @@ data class SavedQsTheme(
     val presetId: Int,
 )
 
-/** Immutable specification of Expressive QS Studio tile geometry, style, and slider options. */
+/**
+ * Immutable specification of Expressive QS Studio tile geometry, style, and slider options.
+ * When [columnsOverride] is `null`, QS follows the system `QSColumnsRepository` auto-column grid.
+ */
 data class EosQsThemeSpec(
     val preset: EosQsPreset = EosQsPreset.EXPRESSIVE,
-    val columns: Int = DEFAULT_COLUMNS,
+    val columnsOverride: Int? = null,
     val tileHeightDp: Int = DEFAULT_TILE_HEIGHT_DP,
     val activeCornerPercent: Int = DEFAULT_ACTIVE_CORNER_PERCENT,
     val inactiveCornerPercent: Int = DEFAULT_INACTIVE_CORNER_PERCENT,
     val fillStyle: QsFillStyle = QsFillStyle.SOLID_ACCENT,
-    val iconShapeKey: String = QSTileIconShapes.DEFAULT_KEY,
+    val iconShapeKey: String = EosQsIconShapeCatalog.DEFAULT_KEY,
     val labelMode: QsLabelMode = QsLabelMode.INSIDE,
     val showVolumeSlider: Boolean = true,
     val brightnessSliderAtTop: Boolean = true,
     val tileSpans: Map<String, TileSpan> = emptyMap(),
 ) {
     fun normalized(): EosQsThemeSpec {
-        val clampedCols = columns.coerceIn(MIN_COLUMNS, MAX_COLUMNS)
+        val clampedCols = columnsOverride?.coerceIn(MIN_COLUMNS, MAX_COLUMNS)
+        val spanLimitCols = clampedCols ?: MAX_COLUMNS
         val clampedHeight = tileHeightDp.coerceIn(MIN_TILE_HEIGHT_DP, MAX_TILE_HEIGHT_DP)
         val clampedActiveCorner = activeCornerPercent.coerceIn(0, MAX_CORNER_PERCENT)
         val clampedInactiveCorner = inactiveCornerPercent.coerceIn(0, MAX_CORNER_PERCENT)
-        val safeShape = if (QSTileIconShapes.isKnownKey(iconShapeKey)) {
+        val safeShape = if (EosQsIconShapeCatalog.isKnownKey(iconShapeKey)) {
             iconShapeKey
         } else {
-            QSTileIconShapes.DEFAULT_KEY
+            EosQsIconShapeCatalog.DEFAULT_KEY
         }
         val boundedSpans = LinkedHashMap<String, TileSpan>()
         for ((rawKey, span) in tileSpans) {
             if (boundedSpans.size >= EosQsThemeCodec.MAX_TILE_SPAN_ENTRIES) break
             val key = rawKey.trim()
             if (key.isEmpty() || key.length > EosQsThemeCodec.MAX_TILE_SPEC_KEY_CHARS) continue
-            boundedSpans[key] = span.clamped(clampedCols)
+            boundedSpans[key] = span.clamped(spanLimitCols)
         }
         return copy(
-            columns = clampedCols,
+            columnsOverride = clampedCols,
             tileHeightDp = clampedHeight,
             activeCornerPercent = clampedActiveCorner,
             inactiveCornerPercent = clampedInactiveCorner,
@@ -121,20 +124,22 @@ data class EosQsThemeSpec(
         )
     }
 
-    fun spanFor(tileSpec: String): TileSpan? = tileSpans[tileSpec]?.clamped(columns)
+    fun spanFor(
+        tileSpec: String,
+        effectiveColumns: Int = columnsOverride ?: DEFAULT_COLUMNS,
+    ): TileSpan? = tileSpans[tileSpec]?.clamped(effectiveColumns)
 
     /**
      * Returns true when tile geometry, corners, fill, icon shape, label placement, and spans
-     * match unmodified ExpressiveOS 2.0 defaults (ignoring slider row preferences).
+     * match unmodified ExpressiveOS 2.0 defaults (ignoring auto/user columns and slider toggles).
      */
     fun isStockTileAppearance(): Boolean =
         preset == EosQsPreset.EXPRESSIVE &&
-            columns == DEFAULT_COLUMNS &&
             tileHeightDp == DEFAULT_TILE_HEIGHT_DP &&
             activeCornerPercent == DEFAULT_ACTIVE_CORNER_PERCENT &&
             inactiveCornerPercent == DEFAULT_INACTIVE_CORNER_PERCENT &&
             fillStyle == QsFillStyle.SOLID_ACCENT &&
-            iconShapeKey == QSTileIconShapes.DEFAULT_KEY &&
+            iconShapeKey == EosQsIconShapeCatalog.DEFAULT_KEY &&
             labelMode == QsLabelMode.INSIDE &&
             tileSpans.isEmpty()
 
@@ -154,27 +159,27 @@ data class EosQsThemeSpec(
             when (preset) {
                 EosQsPreset.EXPRESSIVE -> EosQsThemeSpec(
                     preset = EosQsPreset.EXPRESSIVE,
-                    columns = DEFAULT_COLUMNS,
+                    columnsOverride = null,
                     tileHeightDp = DEFAULT_TILE_HEIGHT_DP,
                     activeCornerPercent = DEFAULT_ACTIVE_CORNER_PERCENT,
                     inactiveCornerPercent = DEFAULT_INACTIVE_CORNER_PERCENT,
                     fillStyle = QsFillStyle.SOLID_ACCENT,
-                    iconShapeKey = QSTileIconShapes.DEFAULT_KEY,
+                    iconShapeKey = EosQsIconShapeCatalog.DEFAULT_KEY,
                     labelMode = QsLabelMode.INSIDE,
                 )
                 EosQsPreset.CLASSIC -> EosQsThemeSpec(
                     preset = EosQsPreset.CLASSIC,
-                    columns = DEFAULT_COLUMNS,
+                    columnsOverride = null,
                     tileHeightDp = DEFAULT_TILE_HEIGHT_DP,
                     activeCornerPercent = 50,
                     inactiveCornerPercent = 50,
                     fillStyle = QsFillStyle.SOLID_ACCENT,
-                    iconShapeKey = QSTileIconShapes.DEFAULT_KEY,
+                    iconShapeKey = EosQsIconShapeCatalog.DEFAULT_KEY,
                     labelMode = QsLabelMode.BELOW,
                 )
                 EosQsPreset.LIQUID_GLASS -> EosQsThemeSpec(
                     preset = EosQsPreset.LIQUID_GLASS,
-                    columns = DEFAULT_COLUMNS,
+                    columnsOverride = null,
                     tileHeightDp = DEFAULT_TILE_HEIGHT_DP,
                     activeCornerPercent = 36,
                     inactiveCornerPercent = 50,
@@ -184,7 +189,7 @@ data class EosQsThemeSpec(
                 )
                 EosQsPreset.BENTO -> EosQsThemeSpec(
                     preset = EosQsPreset.BENTO,
-                    columns = DEFAULT_COLUMNS,
+                    columnsOverride = null,
                     tileHeightDp = 76,
                     activeCornerPercent = 29,
                     inactiveCornerPercent = 29,
@@ -194,8 +199,8 @@ data class EosQsThemeSpec(
                 )
                 EosQsPreset.BLUEPRINT -> EosQsThemeSpec(
                     preset = EosQsPreset.BLUEPRINT,
-                    columns = DEFAULT_COLUMNS,
-                    tileHeightDp = DEFAULT_TILE_HEIGHT_DP,
+                    columnsOverride = null,
+                    tileHeightDp = 70,
                     activeCornerPercent = 22,
                     inactiveCornerPercent = 22,
                     fillStyle = QsFillStyle.OUTLINE,
@@ -204,7 +209,7 @@ data class EosQsThemeSpec(
                 )
                 EosQsPreset.SOFT_TONAL -> EosQsThemeSpec(
                     preset = EosQsPreset.SOFT_TONAL,
-                    columns = DEFAULT_COLUMNS,
+                    columnsOverride = null,
                     tileHeightDp = 74,
                     activeCornerPercent = 38,
                     inactiveCornerPercent = 50,
@@ -216,22 +221,21 @@ data class EosQsThemeSpec(
     }
 }
 
-/**
- * Defensive JSON + Base64 URL-safe codec for [EosQsThemeSpec] and [SavedQsTheme] lists.
- * Enforces payload size bounds before parsing and never throws on malformed input.
- */
+/** Defensive, length-bounded JSON + `eosqs1:` share-code codec for [EosQsThemeSpec]. */
 object EosQsThemeCodec {
+    const val SCHEMA_VERSION = 1
+    const val SHARE_CODE_PREFIX = "eosqs1:"
     const val MAX_PAYLOAD_CHARS = 16_384
     const val MAX_SAVED_THEMES_CHARS = 65_536
-    const val MAX_TILE_SPAN_ENTRIES = 64
-    const val MAX_TILE_SPEC_KEY_CHARS = 80
     const val MAX_SAVED_THEMES = 24
     const val MAX_SAVED_THEME_NAME_CHARS = 40
-    const val SHARE_CODE_PREFIX = "eosqs1:"
+    const val MAX_TILE_SPAN_ENTRIES = 64
+    const val MAX_TILE_SPEC_KEY_CHARS = 80
 
     private const val KEY_VERSION = "v"
     private const val KEY_PRESET = "preset"
-    private const val KEY_COLUMNS = "columns"
+    private const val KEY_COLUMNS_OVERRIDE = "columnsOverride"
+    private const val KEY_COLUMNS_LEGACY = "columns"
     private const val KEY_TILE_HEIGHT_DP = "tileHeightDp"
     private const val KEY_ACTIVE_CORNER = "activeCornerPercent"
     private const val KEY_INACTIVE_CORNER = "inactiveCornerPercent"
@@ -243,13 +247,19 @@ object EosQsThemeCodec {
     private const val KEY_TILE_SPANS = "tileSpans"
     private const val KEY_SPAN_W = "w"
     private const val KEY_SPAN_H = "h"
+    private const val KEY_NAME = "name"
     private const val KEY_SAVED_NAME = "name"
     private const val KEY_SAVED_CODE = "shareCode"
-    private const val KEY_SAVED_PRESET = "presetId"
+
+    private val CONTROL_AND_BIDI_REGEX =
+        Regex("[\\p{Cc}\\p{Cf}\\u202A-\\u202E\\u2066-\\u2069]")
+    private val WHITESPACE_REGEX = Regex("\\s+")
 
     private val RECOGNIZED_KEYS = setOf(
+        KEY_VERSION,
         KEY_PRESET,
-        KEY_COLUMNS,
+        KEY_COLUMNS_OVERRIDE,
+        KEY_COLUMNS_LEGACY,
         KEY_TILE_HEIGHT_DP,
         KEY_ACTIVE_CORNER,
         KEY_INACTIVE_CORNER,
@@ -261,106 +271,99 @@ object EosQsThemeCodec {
         KEY_TILE_SPANS,
     )
 
-    fun encode(spec: EosQsThemeSpec): String {
+    fun encode(spec: EosQsThemeSpec, name: String? = null): String {
         val norm = spec.normalized()
         val obj = JSONObject()
-        obj.put(KEY_VERSION, 1)
-        obj.put(KEY_PRESET, norm.preset.id)
-        obj.put(KEY_COLUMNS, norm.columns)
+            .put(KEY_VERSION, SCHEMA_VERSION)
+            .put(KEY_PRESET, norm.preset.id)
+        if (norm.columnsOverride != null) {
+            obj.put(KEY_COLUMNS_OVERRIDE, norm.columnsOverride)
+        }
         obj.put(KEY_TILE_HEIGHT_DP, norm.tileHeightDp)
-        obj.put(KEY_ACTIVE_CORNER, norm.activeCornerPercent)
-        obj.put(KEY_INACTIVE_CORNER, norm.inactiveCornerPercent)
-        obj.put(KEY_FILL_STYLE, norm.fillStyle.key)
-        obj.put(KEY_ICON_SHAPE, norm.iconShapeKey)
-        obj.put(KEY_LABEL_MODE, norm.labelMode.key)
-        obj.put(KEY_SHOW_VOLUME, norm.showVolumeSlider)
-        obj.put(KEY_BRIGHTNESS_TOP, norm.brightnessSliderAtTop)
+            .put(KEY_ACTIVE_CORNER, norm.activeCornerPercent)
+            .put(KEY_INACTIVE_CORNER, norm.inactiveCornerPercent)
+            .put(KEY_FILL_STYLE, norm.fillStyle.key)
+            .put(KEY_ICON_SHAPE, norm.iconShapeKey)
+            .put(KEY_LABEL_MODE, norm.labelMode.key)
+            .put(KEY_SHOW_VOLUME, norm.showVolumeSlider)
+            .put(KEY_BRIGHTNESS_TOP, norm.brightnessSliderAtTop)
+
         if (norm.tileSpans.isNotEmpty()) {
             val spansObj = JSONObject()
             for ((tileSpec, span) in norm.tileSpans) {
                 spansObj.put(
                     tileSpec,
-                    JSONObject().apply {
-                        put(KEY_SPAN_W, span.width)
-                        put(KEY_SPAN_H, span.height)
-                    },
+                    JSONObject().put(KEY_SPAN_W, span.width).put(KEY_SPAN_H, span.height),
                 )
             }
             obj.put(KEY_TILE_SPANS, spansObj)
         }
+        val cleanName = sanitizeThemeName(name)
+        if (cleanName != null) {
+            obj.put(KEY_NAME, cleanName)
+        }
         return obj.toString()
     }
 
-    fun decode(raw: String?, fallbackPresetId: Int = 0): EosQsThemeSpec {
-        val fallbackPreset = EosQsPreset.fromId(fallbackPresetId)
-        val fallback = EosQsThemeSpec.defaultForPreset(fallbackPreset)
-        if (raw.isNullOrBlank() || raw.length > MAX_PAYLOAD_CHARS) {
-            return fallback
-        }
+    fun decode(raw: String?, fallbackPresetId: Int = EosQsPreset.EXPRESSIVE.id): EosQsThemeSpec {
+        val fallback = EosQsThemeSpec.defaultForPreset(EosQsPreset.fromId(fallbackPresetId))
+        if (raw.isNullOrBlank() || raw.length > MAX_PAYLOAD_CHARS) return fallback
+
         val obj = parseJsonObjectSafe(raw) ?: return fallback
         return decodeFromObject(obj, fallback)
     }
 
-    fun exportShareCode(spec: EosQsThemeSpec): String {
-        val jsonBytes = encode(spec).toByteArray(StandardCharsets.UTF_8)
+    fun exportShareCode(spec: EosQsThemeSpec, name: String? = null): String {
+        val json = encode(spec, name)
         val encoded = Base64.encodeToString(
-            jsonBytes,
+            json.toByteArray(StandardCharsets.UTF_8),
             Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING,
         )
         return SHARE_CODE_PREFIX + encoded
     }
 
-    fun importShareCode(code: String): EosQsThemeSpec? {
-        val trimmed = code.trim()
-        if (trimmed.isEmpty() || trimmed.length > MAX_PAYLOAD_CHARS) return null
+    fun importShareCode(raw: String?): EosQsThemeSpec? = importShareCodeWithName(raw)?.first
 
-        val jsonText = if (trimmed.startsWith(SHARE_CODE_PREFIX, ignoreCase = true)) {
-            val b64 = trimmed.substring(SHARE_CODE_PREFIX.length).trim()
-            if (b64.isEmpty() || b64.length > MAX_PAYLOAD_CHARS) return null
-            val bytes = try {
-                Base64.decode(b64, Base64.URL_SAFE or Base64.NO_WRAP)
+    fun importShareCodeWithName(raw: String?): Pair<EosQsThemeSpec, String?>? {
+        if (raw == null || raw.length > MAX_PAYLOAD_CHARS) return null
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+
+        val jsonStr = if (trimmed.startsWith(SHARE_CODE_PREFIX, ignoreCase = true)) {
+            val payload = trimmed.substring(SHARE_CODE_PREFIX.length).trim()
+            if (payload.isEmpty() || payload.length > MAX_PAYLOAD_CHARS) return null
+            val decodedBytes = try {
+                Base64.decode(payload, Base64.URL_SAFE or Base64.NO_WRAP)
             } catch (_: IllegalArgumentException) {
                 return null
             }
-            if (bytes.isEmpty() || bytes.size > MAX_PAYLOAD_CHARS * 2) return null
-            val decodedStr = String(bytes, StandardCharsets.UTF_8)
-            if (decodedStr.length > MAX_PAYLOAD_CHARS) return null
-            decodedStr
+            if (decodedBytes.isEmpty() || decodedBytes.size > MAX_PAYLOAD_CHARS) return null
+            String(decodedBytes, StandardCharsets.UTF_8)
         } else if (trimmed.startsWith("{")) {
             trimmed
         } else {
             return null
         }
 
-        val obj = parseJsonObjectSafe(jsonText) ?: return null
-        var hasKnownKey = false
-        for (k in RECOGNIZED_KEYS) {
-            if (obj.has(k)) {
-                hasKnownKey = true
-                break
-            }
-        }
-        if (!hasKnownKey) return null
-
-        return decodeFromObject(obj, EosQsThemeSpec.defaultForPreset(EosQsPreset.EXPRESSIVE))
+        if (jsonStr.length > MAX_PAYLOAD_CHARS) return null
+        val obj = parseJsonObjectSafe(jsonStr) ?: return null
+        if (!hasRecognizedKey(obj)) return null
+        val spec = decodeFromObject(obj, EosQsThemeSpec())
+        val optionalName = sanitizeThemeName(optStringSafe(obj, KEY_NAME))
+        return spec to optionalName
     }
 
     fun encodeSavedThemes(themes: List<SavedQsTheme>): String {
         val arr = JSONArray()
-        var count = 0
-        for (item in themes) {
-            if (count >= MAX_SAVED_THEMES) break
-            val cleanName = sanitizeThemeName(item.name) ?: continue
-            val validated = importShareCode(item.shareCode) ?: continue
-            val cleanCode = exportShareCode(validated)
+        for (entry in themes) {
+            if (arr.length() >= MAX_SAVED_THEMES) break
+            val cleanName = sanitizeThemeName(entry.name) ?: continue
+            val parsed = importShareCode(entry.shareCode) ?: continue
             arr.put(
-                JSONObject().apply {
-                    put(KEY_SAVED_NAME, cleanName)
-                    put(KEY_SAVED_CODE, cleanCode)
-                    put(KEY_SAVED_PRESET, validated.preset.id)
-                },
+                JSONObject()
+                    .put(KEY_SAVED_NAME, cleanName)
+                    .put(KEY_SAVED_CODE, exportShareCode(parsed)),
             )
-            count++
         }
         return arr.toString()
     }
@@ -368,7 +371,7 @@ object EosQsThemeCodec {
     fun decodeSavedThemes(raw: String?): List<SavedQsTheme> {
         if (raw.isNullOrBlank() || raw.length > MAX_SAVED_THEMES_CHARS) return emptyList()
         val arr = try {
-            JSONArray(raw.trim())
+            JSONArray(raw)
         } catch (_: Throwable) {
             return emptyList()
         }
@@ -392,9 +395,13 @@ object EosQsThemeCodec {
 
     fun sanitizeThemeName(raw: String?): String? {
         if (raw == null) return null
-        val trimmed = raw.trim().replace(Regex("\\s+"), " ")
-        if (trimmed.isEmpty()) return null
-        return trimmed.take(MAX_SAVED_THEME_NAME_CHARS)
+        val stripped = raw
+            .replace(WHITESPACE_REGEX, " ")
+            .replace(CONTROL_AND_BIDI_REGEX, "")
+            .replace(WHITESPACE_REGEX, " ")
+            .trim()
+        if (stripped.isEmpty()) return null
+        return stripped.take(MAX_SAVED_THEME_NAME_CHARS)
     }
 
     private fun parseJsonObjectSafe(raw: String): JSONObject? {
@@ -407,6 +414,14 @@ object EosQsThemeCodec {
         }
     }
 
+    private fun hasRecognizedKey(obj: JSONObject): Boolean {
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            if (keys.next() in RECOGNIZED_KEYS) return true
+        }
+        return false
+    }
+
     private fun decodeFromObject(obj: JSONObject, fallback: EosQsThemeSpec): EosQsThemeSpec {
         val rawPreset = optIntSafe(obj, KEY_PRESET)
         val preset = if (rawPreset != null && EosQsPreset.entries.any { it.id == rawPreset }) {
@@ -416,14 +431,20 @@ object EosQsThemeCodec {
         }
         val base = EosQsThemeSpec.defaultForPreset(preset)
 
-        val columns = optIntSafe(obj, KEY_COLUMNS) ?: base.columns
+        val columnsOverride = if (obj.has(KEY_COLUMNS_OVERRIDE)) {
+            optIntSafe(obj, KEY_COLUMNS_OVERRIDE)
+        } else if (obj.has(KEY_COLUMNS_LEGACY)) {
+            optIntSafe(obj, KEY_COLUMNS_LEGACY) ?: base.columnsOverride
+        } else {
+            base.columnsOverride
+        }
         val tileHeightDp = optIntSafe(obj, KEY_TILE_HEIGHT_DP) ?: base.tileHeightDp
         val activeCorner = optIntSafe(obj, KEY_ACTIVE_CORNER) ?: base.activeCornerPercent
         val inactiveCorner = optIntSafe(obj, KEY_INACTIVE_CORNER) ?: base.inactiveCornerPercent
         val fillStyle = QsFillStyle.fromKey(optStringSafe(obj, KEY_FILL_STYLE)) ?: base.fillStyle
         val rawShape = optStringSafe(obj, KEY_ICON_SHAPE)
-        val iconShapeKey = if (rawShape != null && QSTileIconShapes.isKnownKey(rawShape)) {
-            rawShape
+        val iconShapeKey = if (EosQsIconShapeCatalog.isKnownKey(rawShape)) {
+            rawShape!!
         } else {
             base.iconShapeKey
         }
@@ -447,7 +468,7 @@ object EosQsThemeCodec {
 
         return EosQsThemeSpec(
             preset = preset,
-            columns = columns,
+            columnsOverride = columnsOverride,
             tileHeightDp = tileHeightDp,
             activeCornerPercent = activeCorner,
             inactiveCornerPercent = inactiveCorner,
@@ -462,8 +483,7 @@ object EosQsThemeCodec {
 
     private fun optIntSafe(obj: JSONObject, key: String): Int? {
         if (!obj.has(key) || obj.isNull(key)) return null
-        val v = obj.opt(key)
-        return when (v) {
+        return when (val v = obj.opt(key)) {
             is Number -> v.toInt()
             is String -> v.trim().toIntOrNull()
             else -> null
@@ -472,8 +492,7 @@ object EosQsThemeCodec {
 
     private fun optBoolSafe(obj: JSONObject, key: String): Boolean? {
         if (!obj.has(key) || obj.isNull(key)) return null
-        val v = obj.opt(key)
-        return when (v) {
+        return when (val v = obj.opt(key)) {
             is Boolean -> v
             is Number -> v.toInt() != 0
             is String -> when {
@@ -487,7 +506,6 @@ object EosQsThemeCodec {
 
     private fun optStringSafe(obj: JSONObject, key: String): String? {
         if (!obj.has(key) || obj.isNull(key)) return null
-        val v = obj.opt(key)
-        return v as? String
+        return obj.opt(key) as? String
     }
 }

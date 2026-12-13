@@ -15,6 +15,7 @@
  */
 package com.android.systemui.grid.ui.compose
 
+import android.util.Log
 import androidx.collection.IntIntPair
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -155,13 +156,17 @@ private fun VerticalTwoDimSpannedGrid(
         @Composable
         BoxScope.(spanIndex: Int, column: Int, isFirstInRow: Boolean, isLastInRow: Boolean) -> Unit,
 ) {
+    val safeColumns = columns.coerceAtLeast(1)
     val crossAxisArrangement = Arrangement.spacedBy(columnSpacing)
     colSpans.forEachIndexed { index, span ->
-        check(span in 1..columns) {
-            "Span out of bounds at $index: $span not in 1..$columns"
+        if (span !in 1..safeColumns) {
+            Log.w(
+                "SpannedGrids",
+                "Clamping out-of-bounds colSpan=$span at index=$index to 1..$safeColumns",
+            )
         }
     }
-    val placement = remember(columns, colSpans, rowSpans) {
+    val placement = remember(safeColumns, colSpans, rowSpans) {
         val occupied = ArrayList<BooleanArray>()
         val placedRows = IntArray(colSpans.size)
         val placedCols = IntArray(colSpans.size)
@@ -170,12 +175,12 @@ private fun VerticalTwoDimSpannedGrid(
 
         fun ensureRows(needed: Int) {
             while (occupied.size < needed) {
-                occupied.add(BooleanArray(columns))
+                occupied.add(BooleanArray(safeColumns))
             }
         }
 
         fun canPlace(r: Int, c: Int, w: Int, h: Int): Boolean {
-            if (c + w > columns) return false
+            if (c + w > safeColumns) return false
             ensureRows(r + h)
             for (dr in 0 until h) {
                 for (dc in 0 until w) {
@@ -186,13 +191,13 @@ private fun VerticalTwoDimSpannedGrid(
         }
 
         for (i in colSpans.indices) {
-            val w = colSpans[i].coerceIn(1, columns)
+            val w = colSpans[i].coerceIn(1, safeColumns)
             val h = rowSpans[i].coerceIn(1, 2)
             var foundR = cursorRow
             var foundC = 0
             var found = false
             while (!found) {
-                for (c in 0..(columns - w)) {
+                for (c in 0..(safeColumns - w)) {
                     if (canPlace(foundR, c, w, h)) {
                         foundC = c
                         found = true
@@ -212,12 +217,13 @@ private fun VerticalTwoDimSpannedGrid(
             cursorRow = foundR
         }
         val totalRows = colSpans.indices.maxOfOrNull { placedRows[it] + placedRowSpans[it] } ?: 0
-        Triple(placedRows, placedCols, totalRows)
+        TwoDimPlacement(placedRows, placedCols, placedRowSpans, totalRows)
     }
 
-    val placedRows = placement.first
-    val placedCols = placement.second
-    val totalRows = placement.third
+    val placedRows = placement.placedRows
+    val placedCols = placement.placedCols
+    val placedRowSpans = placement.placedRowSpans
+    val totalRows = placement.totalRows
     val slotPositionsAndSizesCache = remember {
         object {
             var sizes = IntArray(0)
@@ -230,33 +236,35 @@ private fun VerticalTwoDimSpannedGrid(
             colSpans.indices.forEach { spanIndex ->
                 key(keys(spanIndex)) {
                     val col = placedCols[spanIndex]
-                    val colSpan = colSpans[spanIndex].coerceIn(1, columns)
+                    val row = placedRows[spanIndex]
+                    val colSpan = colSpans[spanIndex].coerceIn(1, safeColumns)
+                    val rowSpan = placedRowSpans[spanIndex]
                     Box(
                         Modifier.semantics {
-                            collectionItemInfo = CollectionItemInfo(spanIndex, 1, 0, 1)
+                            collectionItemInfo = CollectionItemInfo(row, rowSpan, col, colSpan)
                         }
                     ) {
                         composables(
                             spanIndex,
                             col,
                             col == 0,
-                            col + colSpan >= columns,
+                            col + colSpan >= safeColumns,
                         )
                     }
                 }
             }
         },
-        modifier.semantics { collectionInfo = CollectionInfo(colSpans.size, 1) },
+        modifier.semantics { collectionInfo = CollectionInfo(totalRows, safeColumns) },
     ) { measurables, constraints ->
         val crossAxisSize = constraints.maxWidth
         check(crossAxisSize != Constraints.Infinity) { "Width must be constrained" }
-        if (slotPositionsAndSizesCache.sizes.size != columns) {
-            slotPositionsAndSizesCache.sizes = IntArray(columns)
-            slotPositionsAndSizesCache.positions = IntArray(columns)
+        if (slotPositionsAndSizesCache.sizes.size != safeColumns) {
+            slotPositionsAndSizesCache.sizes = IntArray(safeColumns)
+            slotPositionsAndSizesCache.positions = IntArray(safeColumns)
         }
         calculateCellsCrossAxisSize(
             crossAxisSize,
-            columns,
+            safeColumns,
             columnSpacing.roundToPx(),
             slotPositionsAndSizesCache.sizes,
         )
@@ -273,7 +281,7 @@ private fun VerticalTwoDimSpannedGrid(
         val rowSpacingPx = rowSpacing.roundToPx()
 
         val placeables = measurables.fastMapIndexed { index, measurable ->
-            val w = colSpans[index].coerceIn(1, columns)
+            val w = colSpans[index].coerceIn(1, safeColumns)
             val widthPx = calculateWidth(cellSizes, startPositions, placedCols[index], w)
             measurable.measure(
                 Constraints(
@@ -526,3 +534,10 @@ private fun calculateCellsCrossAxisSize(
         outArray[index] = slotSize + if (index < remainingPixels) 1 else 0
     }
 }
+
+private class TwoDimPlacement(
+    val placedRows: IntArray,
+    val placedCols: IntArray,
+    val placedRowSpans: IntArray,
+    val totalRows: Int,
+)

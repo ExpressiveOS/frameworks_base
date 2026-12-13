@@ -1,6 +1,18 @@
 /*
+ * Copyright (C) 2024 The Android Open Source Project
  * SPDX-FileCopyrightText: ExpressiveOS
- * SPDX-License-Identifier: Apache-2.0
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.android.systemui.qs.panels.ui.compose
@@ -193,9 +205,12 @@ fun EosQsVolumeSliderBar(
     var ringerMode by remember(resolvedAudioManager) {
         mutableIntStateOf(AudioManager.RINGER_MODE_NORMAL)
     }
+    var initialized by remember(resolvedAudioManager) { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
 
     val safeMax = if (maxVolume > minVolume) maxVolume else minVolume + 1
+    val currentMinVolume by rememberUpdatedState(minVolume)
+    val currentSafeMax by rememberUpdatedState(safeMax)
     val floatValueRange = minVolume.toFloat()..safeMax.toFloat()
     val discreteSteps = (safeMax - minVolume - 1).coerceAtLeast(0)
 
@@ -204,7 +219,10 @@ fun EosQsVolumeSliderBar(
     }
 
     LaunchedEffect(resolvedAudioManager, ioExecutor) {
-        val am = resolvedAudioManager ?: return@LaunchedEffect
+        val am = resolvedAudioManager ?: run {
+            initialized = true
+            return@LaunchedEffect
+        }
         ioExecutor.execute {
             val minV = runCatching { am.getStreamMinVolume(streamType) }.getOrDefault(0)
             val maxV = runCatching { am.getStreamMaxVolume(streamType) }.getOrDefault(15)
@@ -212,13 +230,16 @@ fun EosQsVolumeSliderBar(
             val ringer = runCatching { am.ringerModeInternal }
                 .getOrDefault(AudioManager.RINGER_MODE_NORMAL)
             mainExecutor.execute {
+                val safeMaxV = if (maxV > minV) maxV else minV + 1
                 minVolume = minV
-                maxVolume = if (maxV > minV) maxV else minV + 1
-                systemVolume = curV.coerceIn(minV, maxVolume)
+                maxVolume = safeMaxV
+                val clampedCur = curV.coerceIn(minV, safeMaxV)
+                systemVolume = clampedCur
                 if (!dragging) {
-                    value = systemVolume
+                    value = clampedCur
                 }
                 ringerMode = ringer
+                initialized = true
             }
         }
     }
@@ -229,7 +250,7 @@ fun EosQsVolumeSliderBar(
         }
     }
 
-    DisposableEffect(context, resolvedAudioManager, bgHandler, mainExecutor) {
+    DisposableEffect(context, resolvedAudioManager, bgHandler, ioExecutor, mainExecutor) {
         val disposed = AtomicBoolean(false)
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context?, intent: Intent?) {
@@ -244,29 +265,34 @@ fun EosQsVolumeSliderBar(
                             )
                             mainExecutor.execute {
                                 if (!disposed.get()) {
-                                    systemVolume = newVol.coerceIn(minVolume, safeMax)
+                                    systemVolume = newVol.coerceIn(
+                                        currentMinVolume,
+                                        currentSafeMax,
+                                    )
                                 }
                             }
                         }
                     }
                     AudioManager.RINGER_MODE_CHANGED_ACTION,
                     AudioManager.INTERNAL_RINGER_MODE_CHANGED_ACTION -> {
+                        val am = resolvedAudioManager
                         val extraMode = intent.getIntExtra(
                             AudioManager.EXTRA_RINGER_MODE,
                             Int.MIN_VALUE,
                         )
-                        if (extraMode != Int.MIN_VALUE) {
-                            mainExecutor.execute {
-                                if (!disposed.get()) ringerMode = extraMode
-                            }
-                        } else {
+                        if (am != null) {
                             ioExecutor.execute {
-                                val polled = runCatching {
-                                    resolvedAudioManager?.ringerModeInternal
-                                }.getOrNull() ?: AudioManager.RINGER_MODE_NORMAL
+                                if (disposed.get()) return@execute
+                                val polled = runCatching { am.ringerModeInternal }.getOrNull()
+                                    ?: extraMode.takeIf { it != Int.MIN_VALUE }
+                                    ?: AudioManager.RINGER_MODE_NORMAL
                                 mainExecutor.execute {
                                     if (!disposed.get()) ringerMode = polled
                                 }
+                            }
+                        } else if (extraMode != Int.MIN_VALUE) {
+                            mainExecutor.execute {
+                                if (!disposed.get()) ringerMode = extraMode
                             }
                         }
                     }
@@ -288,7 +314,7 @@ fun EosQsVolumeSliderBar(
     val animatorsEnabled = ValueAnimator.areAnimatorsEnabled()
     val animatedValue by animateFloatAsState(
         targetValue = value.toFloat(),
-        animationSpec = if (animatorsEnabled) spring() else snap(),
+        animationSpec = if (initialized && animatorsEnabled) spring() else snap(),
         label = "EosQsVolumeSliderAnimatedValue",
     )
 
@@ -528,6 +554,7 @@ fun EosQsVolumeSliderBar(
             EosQsRingerButton(
                 audioManager = resolvedAudioManager,
                 ioExecutor = ioExecutor,
+                mainExecutor = mainExecutor,
                 ringerMode = ringerMode,
                 onRingerModeUpdated = { ringerMode = it },
                 hapticsEnabled = hapticsEnabled,
@@ -547,6 +574,7 @@ fun EosQsVolumeSliderBar(
 private fun EosQsRingerButton(
     audioManager: AudioManager?,
     ioExecutor: Executor,
+    mainExecutor: Executor,
     ringerMode: Int,
     onRingerModeUpdated: (Int) -> Unit,
     hapticsEnabled: Boolean,
@@ -631,6 +659,10 @@ private fun EosQsRingerButton(
             onRingerModeUpdated(next)
             ioExecutor.execute {
                 runCatching { audioManager?.ringerModeInternal = next }
+                val actual = runCatching { audioManager?.ringerModeInternal }.getOrNull()
+                if (actual != null && actual != next) {
+                    mainExecutor.execute { onRingerModeUpdated(actual) }
+                }
             }
         },
         modifier = Modifier

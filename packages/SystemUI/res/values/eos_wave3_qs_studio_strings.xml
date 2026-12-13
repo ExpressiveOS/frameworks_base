@@ -22,6 +22,9 @@
     <string name="eos_qs_action_paste_code">Paste code</string>
     <string name="eos_qs_action_reset">Reset</string>
     <string name="eos_qs_action_save">Save look</string>
+    <string name="eos_qs_action_save_current_look">Save current look</string>
+    <string name="eos_qs_auto_look_name">%1$s #%2$d</string>
+    <string name="eos_qs_columns_auto">Auto</string>
     <string name="eos_qs_feedback_copied">Look code copied</string>
     <string name="eos_qs_feedback_applied">Look applied</string>
     <string name="eos_qs_feedback_invalid">Invalid look code</string>

@@ -48,6 +48,7 @@ import kotlin.math.roundToInt
 data class QsBrightnessSettings(
     val sliderAtTop: Boolean,
     val showSlider: Int,
+    val volumeMode: Int = 3,
 )
 
 @Composable
@@ -78,9 +79,21 @@ fun rememberQsBrightnessSettings(): QsBrightnessSettings {
                 }
                 .getOrDefault(1)
 
+        val volumeMode =
+            runCatching {
+                    Settings.System.getIntForUser(
+                        cr,
+                        Settings.System.QS_SHOW_VOLUME_SLIDER,
+                        3,
+                        UserHandle.USER_CURRENT,
+                    )
+                }
+                .getOrDefault(3)
+
         return QsBrightnessSettings(
             sliderAtTop = position == 0,
             showSlider = showSliderValue,
+            volumeMode = volumeMode,
         )
     }
 
@@ -102,6 +115,12 @@ fun rememberQsBrightnessSettings(): QsBrightnessSettings {
         )
         cr.registerContentObserver(
             Settings.Secure.getUriFor(Settings.Secure.QS_SHOW_BRIGHTNESS_SLIDER),
+            false,
+            observer,
+            UserHandle.USER_ALL,
+        )
+        cr.registerContentObserver(
+            Settings.System.getUriFor(Settings.System.QS_SHOW_VOLUME_SLIDER),
             false,
             observer,
             UserHandle.USER_ALL,

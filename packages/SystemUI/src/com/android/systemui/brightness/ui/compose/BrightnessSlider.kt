@@ -22,7 +22,6 @@ import com.android.systemui.eos.glass.model.ExpressiveGlassSpec
 import com.android.systemui.eos.glass.ui.LocalExpressiveGlassRepository
 import com.android.systemui.qs.panels.shared.model.EosQsColorTokens
 import com.android.systemui.qs.panels.shared.model.QsFillStyle
-import com.android.systemui.qs.panels.data.repository.EosQsThemeRepository
 import com.android.systemui.qs.panels.ui.compose.EosQsVolumeSliderBar
 import com.android.systemui.qs.panels.ui.compose.rememberEosQsThemeSpec
 import androidx.compose.ui.unit.toSize
@@ -828,10 +827,9 @@ fun BrightnessSliderContainer(
     val themeSpec = rememberEosQsThemeSpec()
     val volumeSliderMode = rememberVolumeSliderMode()
     val wantsBrightness = volumeSliderMode != VolumeSliderMode.VOLUME_ONLY
-    val hasThemeRepo = EosQsThemeRepository.getOrNull() != null
     val wantsVolume = allowVolumeSlider &&
         themeSpec.showVolumeSlider &&
-        (hasThemeRepo || volumeSliderMode != VolumeSliderMode.OFF)
+        volumeSliderMode != VolumeSliderMode.OFF
 
     val gamma = viewModel.currentBrightness.value
     // Ignore initial negative value, but keep rendering the volume slider if it is the only
