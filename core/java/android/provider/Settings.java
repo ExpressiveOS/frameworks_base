@@ -15846,7 +15846,6 @@ public final class Settings {
         @Readable
         public static final String STATUS_BAR_SHOW_LYRIC = "status_bar_show_lyric";
 
-
         // Sandbox / App Lock keys, read and written only by the Sandbox and AppLocker apps,
         // SystemUI and system_server. Declared without @Readable so they stay system-only.
 

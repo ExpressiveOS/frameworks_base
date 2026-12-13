@@ -136,7 +136,14 @@ public class SystemSettings {
                 Settings.System.ACCESSIBILITY_FORCE_INVERT_COLOR_OVERRIDE_PACKAGES_TO_DISABLE,
                 Settings.System.STATUS_BAR_SCROLL_TO_TOP,
                 Settings.System.STATUS_BAR_SCROLL_TO_TOP_ZONE,
-                Settings.System.STATUS_BAR_SCROLL_TO_TOP_RESTORE
+                Settings.System.STATUS_BAR_SCROLL_TO_TOP_RESTORE,
+                Settings.System.EOS_PIE_ENABLED,
+                Settings.System.EOS_PIE_EDGES,
+                Settings.System.EOS_PIE_ZONE,
+                Settings.System.EOS_PIE_STYLE,
+                Settings.System.EOS_PIE_SHOW_STATUS,
+                Settings.System.EOS_PIE_SCALE,
+                Settings.System.EOS_PIE_ACTIONS
         ));
         return settings.toArray(new String[0]);
     }

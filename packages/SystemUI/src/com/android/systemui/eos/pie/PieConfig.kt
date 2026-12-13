@@ -62,6 +62,14 @@ enum class PieVisualStyle(val id: Int) {
     }
 }
 
+/** Pixel radii of the inner and outer concentric Pie bands, shared by rendering and hit-testing. */
+data class PieRingRadii(
+    val innerMinPx: Float,
+    val innerMaxPx: Float,
+    val outerMinPx: Float,
+    val outerMaxPx: Float,
+)
+
 /** Immutable runtime configuration and pure geometric helpers for Expressive Pie Controls. */
 data class PieConfig(
     val enabled: Boolean = false,
@@ -116,6 +124,13 @@ data class PieConfig(
         const val DEFAULT_ACTIONS_RAW =
             "back,home,recents,notifications,flashlight,screenshot,power"
 
+        private const val INNER_MIN_DP = 36f
+        private const val INNER_BASE_DEPTH_DP = 48f
+        private const val RING_GAP_DP = 4f
+        private const val OUTER_BASE_DEPTH_DP = 52f
+        private const val MIN_INNER_TOUCH_DEPTH_DP = 48f
+        private const val MIN_OUTER_TOUCH_DEPTH_DP = 44f
+
         val DEFAULT_ACTIONS: List<PieActionId> = listOf(
             PieActionId.BACK,
             PieActionId.HOME,
@@ -147,6 +162,56 @@ data class PieConfig(
 
         fun clampScale(scalePercent: Int): Int =
             scalePercent.coerceIn(MIN_SCALE_PERCENT, MAX_SCALE_PERCENT)
+
+        /**
+         * Computes concentric inner/outer band radii in pixels, preserving the baseline
+         * 36/84/88/140dp proportions at `scale >= 1.0` while maintaining ergonomic touch target
+         * depths (>= 48dp inner, >= 44dp outer) down to `60%` scale.
+         */
+        fun computeRadii(density: Float, scaleFactor: Float): PieRingRadii {
+            val safeDensity = if (density > 0f) density else 1f
+            val safeScale = scaleFactor.coerceIn(MIN_SCALE_PERCENT / 100f, MAX_SCALE_PERCENT / 100f)
+            val innerMin = INNER_MIN_DP * safeDensity * safeScale
+            val innerDepth = maxOf(
+                INNER_BASE_DEPTH_DP * safeDensity * safeScale,
+                MIN_INNER_TOUCH_DEPTH_DP * safeDensity,
+            )
+            val innerMax = innerMin + innerDepth
+            val ringGap = RING_GAP_DP * safeDensity * safeScale
+            val outerMin = innerMax + ringGap
+            val outerDepth = maxOf(
+                OUTER_BASE_DEPTH_DP * safeDensity * safeScale,
+                MIN_OUTER_TOUCH_DEPTH_DP * safeDensity,
+            )
+            val outerMax = outerMin + outerDepth
+            return PieRingRadii(
+                innerMinPx = innerMin,
+                innerMaxPx = innerMax,
+                outerMinPx = outerMin,
+                outerMaxPx = outerMax,
+            )
+        }
+
+        /**
+         * Clamps vertical pie pivot so the full outer ring stays within
+         * `[outerRadiusPx + marginPx, displayHeight - outerRadiusPx - marginPx]`
+         * (falling back to `displayHeight / 2f` if viewport height cannot fit the full ring).
+         */
+        fun clampPivotY(
+            rawY: Float,
+            outerRadiusPx: Float,
+            marginPx: Float,
+            displayHeight: Int,
+        ): Float {
+            if (displayHeight <= 0) return rawY
+            val minY = outerRadiusPx + marginPx
+            val maxY = displayHeight.toFloat() - outerRadiusPx - marginPx
+            return if (minY > maxY) {
+                displayHeight.toFloat() * 0.5f
+            } else {
+                rawY.coerceIn(minY, maxY)
+            }
+        }
 
         fun semicircleStartAngle(onRightEdge: Boolean): Float = if (onRightEdge) 90f else -90f
 

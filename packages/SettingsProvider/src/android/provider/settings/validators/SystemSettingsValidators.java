@@ -293,5 +293,18 @@ public class SystemSettingsValidators {
                 System.STATUS_BAR_SCROLL_TO_TOP_ZONE,
                 new DiscreteValueValidator(new String[] {"0", "1", "2", "3"}));
         VALIDATORS.put(System.STATUS_BAR_SCROLL_TO_TOP_RESTORE, BOOLEAN_VALIDATOR);
+        VALIDATORS.put(System.EOS_PIE_ENABLED, BOOLEAN_VALIDATOR);
+        VALIDATORS.put(
+                System.EOS_PIE_EDGES,
+                new DiscreteValueValidator(new String[] {"0", "1", "2"}));
+        VALIDATORS.put(
+                System.EOS_PIE_ZONE,
+                new DiscreteValueValidator(new String[] {"0", "1", "2"}));
+        VALIDATORS.put(
+                System.EOS_PIE_STYLE,
+                new DiscreteValueValidator(new String[] {"0", "1", "2"}));
+        VALIDATORS.put(System.EOS_PIE_SHOW_STATUS, BOOLEAN_VALIDATOR);
+        VALIDATORS.put(System.EOS_PIE_SCALE, new InclusiveIntegerRangeValidator(60, 150));
+        VALIDATORS.put(System.EOS_PIE_ACTIONS, ANY_STRING_VALIDATOR);
     }
 }

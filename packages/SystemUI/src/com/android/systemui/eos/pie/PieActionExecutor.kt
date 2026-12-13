@@ -5,7 +5,6 @@
 
 package com.android.systemui.eos.pie
 
-import android.app.StatusBarManager
 import android.content.Context
 import android.content.Intent
 import android.hardware.input.InputManager
@@ -16,12 +15,15 @@ import android.os.RemoteException
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
+import android.view.Choreographer
 import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.WindowManager
 import android.view.WindowManagerGlobal
+import androidx.annotation.VisibleForTesting
 import com.android.internal.util.ScreenshotHelper
+import com.android.systemui.LauncherProxyService
 import com.android.systemui.assist.AssistManager
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Application
@@ -41,16 +43,30 @@ open class PieActionExecutor @Inject constructor(
     private val flashlightController: FlashlightController,
     private val activityStarter: ActivityStarter,
     private val assistManager: Lazy<AssistManager>,
+    private val launcherProxyService: LauncherProxyService,
 ) {
+    @VisibleForTesting
+    internal var keyInjector: (Int) -> Unit = ::injectKeyInternal
+
+    @VisibleForTesting
+    internal var framePost: (Runnable) -> Unit = { task ->
+        Choreographer.getInstance().postFrameCallback {
+            mainHandler.postDelayed(task, SCREENSHOT_CAPTURE_DELAY_MS)
+        }
+    }
+
+    @VisibleForTesting
+    internal var screenshotHelperFactory: (Context) -> ScreenshotHelper = { ctx ->
+        ScreenshotHelper(ctx)
+    }
+
     open fun execute(action: PieActionId) {
         when (action) {
-            PieActionId.BACK -> injectKey(KeyEvent.KEYCODE_BACK)
-            PieActionId.HOME -> injectKey(KeyEvent.KEYCODE_HOME)
-            PieActionId.RECENTS -> commandQueue.toggleRecentApps()
-            PieActionId.NOTIFICATIONS ->
-                context.getSystemService(StatusBarManager::class.java)?.expandNotificationsPanel()
-            PieActionId.QS ->
-                context.getSystemService(StatusBarManager::class.java)?.expandSettingsPanel()
+            PieActionId.BACK -> keyInjector(KeyEvent.KEYCODE_BACK)
+            PieActionId.HOME -> keyInjector(KeyEvent.KEYCODE_HOME)
+            PieActionId.RECENTS -> triggerRecents()
+            PieActionId.NOTIFICATIONS -> commandQueue.animateExpandNotificationsPanel()
+            PieActionId.QS -> commandQueue.animateExpandSettingsPanel(null)
             PieActionId.FLASHLIGHT -> toggleFlashlight()
             PieActionId.SCREENSHOT -> triggerScreenshot()
             PieActionId.POWER_MENU -> showPowerMenu()
@@ -59,7 +75,16 @@ open class PieActionExecutor @Inject constructor(
         }
     }
 
-    private fun injectKey(keyCode: Int) {
+    private fun triggerRecents() {
+        val hasProxy = runCatching { launcherProxyService.proxy != null }.getOrDefault(false)
+        if (hasProxy) {
+            val handled = runCatching { commandQueue.toggleRecentApps() }.isSuccess
+            if (handled) return
+        }
+        keyInjector(KeyEvent.KEYCODE_APP_SWITCH)
+    }
+
+    private fun injectKeyInternal(keyCode: Int) {
         val downTime = SystemClock.uptimeMillis()
         val im = InputManagerGlobal.getInstance()
         val downEvent = KeyEvent(
@@ -96,9 +121,10 @@ open class PieActionExecutor @Inject constructor(
     }
 
     private fun triggerScreenshot() {
-        mainHandler.post {
+        // Wait for the next composited frame + settle delay so overlay detachment commits first.
+        framePost(Runnable {
             try {
-                ScreenshotHelper(context).takeScreenshot(
+                screenshotHelperFactory(context).takeScreenshot(
                     WindowManager.TAKE_SCREENSHOT_FULLSCREEN,
                     WindowManager.ScreenshotSource.SCREENSHOT_OTHER,
                     mainHandler,
@@ -106,9 +132,9 @@ open class PieActionExecutor @Inject constructor(
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "ScreenshotHelper failed; falling back to SYSRQ", e)
-                injectKey(KeyEvent.KEYCODE_SYSRQ)
+                keyInjector(KeyEvent.KEYCODE_SYSRQ)
             }
-        }
+        })
     }
 
     private fun showPowerMenu() {
@@ -124,7 +150,7 @@ open class PieActionExecutor @Inject constructor(
             assistManager.get().startAssist(Bundle())
         } catch (e: Exception) {
             Log.w(TAG, "AssistManager failed; falling back to KEYCODE_ASSIST", e)
-            injectKey(KeyEvent.KEYCODE_ASSIST)
+            keyInjector(KeyEvent.KEYCODE_ASSIST)
         }
     }
 
@@ -136,5 +162,6 @@ open class PieActionExecutor @Inject constructor(
 
     companion object {
         private const val TAG = "PieActionExecutor"
+        private const val SCREENSHOT_CAPTURE_DELAY_MS = 50L
     }
 }

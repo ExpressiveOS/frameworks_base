@@ -330,4 +330,14 @@
     <string name="app_volume_panel_percent"><xliff:g id="percent" example="50">%d</xliff:g> percent</string>
     <!-- Pie controls -->
     <string name="eos_pie_overlay_title">Pie controls</string>
+    <string name="eos_pie_action_back">Back</string>
+    <string name="eos_pie_action_home">Home</string>
+    <string name="eos_pie_action_recents">Recents</string>
+    <string name="eos_pie_action_notifications">Notifications</string>
+    <string name="eos_pie_action_qs">Quick Settings</string>
+    <string name="eos_pie_action_flashlight">Flashlight</string>
+    <string name="eos_pie_action_screenshot">Screenshot</string>
+    <string name="eos_pie_action_power">Power menu</string>
+    <string name="eos_pie_action_assistant">Assistant</string>
+    <string name="eos_pie_action_camera">Camera</string>
 </resources>
