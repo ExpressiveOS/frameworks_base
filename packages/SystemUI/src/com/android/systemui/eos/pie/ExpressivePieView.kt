@@ -11,7 +11,6 @@ import android.content.res.Configuration
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.CornerPathEffect
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
@@ -39,9 +38,13 @@ import java.text.NumberFormat
 import java.util.Date
 import java.util.EnumMap
 import java.util.function.Consumer
+import kotlin.math.asin
 import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Renders the dual-ring semicircular Pie overlay with Material 3 Expressive visual styles
@@ -69,28 +72,25 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
 
     private val innerRect = RectF()
     private val outerRect = RectF()
+    private val filletScratchRect = RectF()
     private val platterRect = RectF()
     private val headerPillRect = RectF()
     private val combinedRingClipPath = Path()
     private val platterPath = Path()
     private val sliceCornerRadiusPx = dp(SLICE_CORNER_RADIUS_DP)
-    private val sliceCornerPathEffect = CornerPathEffect(sliceCornerRadiusPx)
 
     private val platterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        pathEffect = sliceCornerPathEffect
     }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        pathEffect = sliceCornerPathEffect
     }
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
         maskFilter = BlurMaskFilter(dp(12f), BlurMaskFilter.Blur.OUTER)
-        pathEffect = sliceCornerPathEffect
     }
     private val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -213,16 +213,11 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
         get() = headerTextColor
 
     @VisibleForTesting
-    internal val sliceCornerEffectRadiusPxForTest: Float
-        get() = if (
-            fillPaint.pathEffect === sliceCornerPathEffect &&
-            strokePaint.pathEffect === sliceCornerPathEffect &&
-            glowPaint.pathEffect === sliceCornerPathEffect
-        ) {
-            sliceCornerRadiusPx
-        } else {
-            0f
-        }
+    internal val hasSlicePathEffectForTest: Boolean
+        get() =
+            fillPaint.pathEffect != null ||
+                strokePaint.pathEffect != null ||
+                glowPaint.pathEffect != null
 
     init {
         isClickable = false
@@ -726,25 +721,17 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
             slot.action = actions[i]
             slot.active = false
 
-            val p = slot.path
-            p.reset()
-            val startRad = Math.toRadians(sliceStart.toDouble())
-            val endRad = Math.toRadians((sliceStart + sliceSweep).toDouble())
-            p.moveTo(
-                pivotX + (rIn * cos(startRad)).toFloat(),
-                pivotY + (rIn * sin(startRad)).toFloat(),
+            buildFilletedAnnularSectorPath(
+                out = slot.path,
+                cx = pivotX,
+                cy = pivotY,
+                innerR = rIn,
+                outerR = rOut,
+                startDeg = sliceStart,
+                sweepDeg = sliceSweep,
+                cornerRadiusPx = sliceCornerRadiusPx,
+                scratchRect = filletScratchRect,
             )
-            p.lineTo(
-                pivotX + (rOut * cos(startRad)).toFloat(),
-                pivotY + (rOut * sin(startRad)).toFloat(),
-            )
-            p.arcTo(outerRect, sliceStart, sliceSweep, false)
-            p.lineTo(
-                pivotX + (rIn * cos(endRad)).toFloat(),
-                pivotY + (rIn * sin(endRad)).toFloat(),
-            )
-            p.arcTo(innerRect, sliceStart + sliceSweep, -sliceSweep, false)
-            p.close()
 
             val midRad = Math.toRadians((sliceStart + sliceSweep * 0.5f).toDouble())
             slot.iconCenterX = pivotX + (midR * cos(midRad)).toFloat()
@@ -1002,4 +989,165 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
         private const val HEADER_PILL_MAX_RIM_DP = 4f
         private const val OPEN_ANIM_DURATION_MS = 140L
     }
+}
+
+/**
+ * Builds an annular sector [Path] with true `C^1`-tangent circular corner fillets at all four
+ * radial-to-arc intersections (avoiding `CornerPathEffect`, which Skia skips on conic `arcTo`
+ * joins). Clamps outer and inner fillet radii safely against radial depth and angular span while
+ * guaranteeing `tIn <= tOut` along both radial edges.
+ */
+internal fun buildFilletedAnnularSectorPath(
+    out: Path,
+    cx: Float,
+    cy: Float,
+    innerR: Float,
+    outerR: Float,
+    startDeg: Float,
+    sweepDeg: Float,
+    cornerRadiusPx: Float,
+) {
+    buildFilletedAnnularSectorPath(
+        out = out,
+        cx = cx,
+        cy = cy,
+        innerR = innerR,
+        outerR = outerR,
+        startDeg = startDeg,
+        sweepDeg = sweepDeg,
+        cornerRadiusPx = cornerRadiusPx,
+        scratchRect = RectF(),
+    )
+}
+
+internal fun buildFilletedAnnularSectorPath(
+    out: Path,
+    cx: Float,
+    cy: Float,
+    innerR: Float,
+    outerR: Float,
+    startDeg: Float,
+    sweepDeg: Float,
+    cornerRadiusPx: Float,
+    scratchRect: RectF,
+) {
+    out.reset()
+    val radialDepth = outerR - innerR
+    if (radialDepth <= 1e-3f || outerR <= 1e-3f || sweepDeg <= 1e-3f) {
+        return
+    }
+    val safeInnerR = innerR.coerceAtLeast(0f)
+    val endDeg = startDeg + sweepDeg
+    val startRad = Math.toRadians(startDeg.toDouble())
+    val endRad = Math.toRadians(endDeg.toDouble())
+
+    if (cornerRadiusPx <= 1e-3f || safeInnerR <= 1e-3f || sweepDeg >= 359.9f) {
+        out.moveTo(
+            cx + (safeInnerR * cos(startRad)).toFloat(),
+            cy + (safeInnerR * sin(startRad)).toFloat(),
+        )
+        out.lineTo(
+            cx + (outerR * cos(startRad)).toFloat(),
+            cy + (outerR * sin(startRad)).toFloat(),
+        )
+        scratchRect.set(cx - outerR, cy - outerR, cx + outerR, cy + outerR)
+        out.arcTo(scratchRect, startDeg, sweepDeg, false)
+        out.lineTo(
+            cx + (safeInnerR * cos(endRad)).toFloat(),
+            cy + (safeInnerR * sin(endRad)).toFloat(),
+        )
+        if (safeInnerR > 1e-3f) {
+            scratchRect.set(cx - safeInnerR, cy - safeInnerR, cx + safeInnerR, cy + safeInnerR)
+            out.arcTo(scratchRect, endDeg, -sweepDeg, false)
+        }
+        out.close()
+        return
+    }
+
+    val sweepRad = Math.toRadians(sweepDeg.toDouble())
+    val s = sin(min(sweepRad * 0.42, Math.PI / 3.0)).toFloat()
+    val maxRadialFillet = 0.42f * radialDepth
+
+    val rOut = minOf(cornerRadiusPx, maxRadialFillet, outerR * s / (1f + s)).coerceAtLeast(0f)
+    val dOut = outerR - rOut
+    val alphaOutRad = if (rOut > 1e-4f && dOut > 1e-4f) {
+        asin((rOut / dOut).coerceIn(0f, 0.9999f).toDouble())
+    } else {
+        0.0
+    }
+    val alphaOutDeg = Math.toDegrees(alphaOutRad).toFloat()
+    val tOut = sqrt(max(0f, dOut * dOut - rOut * rOut))
+
+    val maxRInForOrder =
+        max(0f, (tOut * tOut - safeInnerR * safeInnerR) / max(1e-3f, 2f * safeInnerR))
+    val rIn = minOf(
+        cornerRadiusPx,
+        maxRadialFillet,
+        safeInnerR * s / max(1e-3f, 1f - s),
+        maxRInForOrder,
+    ).coerceAtLeast(0f)
+    val dIn = safeInnerR + rIn
+    val alphaInRad = if (rIn > 1e-4f && dIn > 1e-4f) {
+        asin((rIn / dIn).coerceIn(0f, 0.9999f).toDouble())
+    } else {
+        0.0
+    }
+    val alphaInDeg = Math.toDegrees(alphaInRad).toFloat()
+    val tIn = sqrt(max(0f, dIn * dIn - rIn * rIn))
+
+    out.moveTo(
+        cx + (tOut * cos(startRad)).toFloat(),
+        cy + (tOut * sin(startRad)).toFloat(),
+    )
+
+    if (rOut > 1e-4f) {
+        val cOsAngle = startRad + alphaOutRad
+        val cOsX = cx + (dOut * cos(cOsAngle)).toFloat()
+        val cOsY = cy + (dOut * sin(cOsAngle)).toFloat()
+        scratchRect.set(cOsX - rOut, cOsY - rOut, cOsX + rOut, cOsY + rOut)
+        out.arcTo(scratchRect, startDeg - 90f, 90f + alphaOutDeg, false)
+    }
+
+    val outerSweep = (sweepDeg - 2f * alphaOutDeg).coerceAtLeast(0f)
+    if (outerSweep > 1e-4f) {
+        scratchRect.set(cx - outerR, cy - outerR, cx + outerR, cy + outerR)
+        out.arcTo(scratchRect, startDeg + alphaOutDeg, outerSweep, false)
+    }
+
+    if (rOut > 1e-4f) {
+        val cOeAngle = endRad - alphaOutRad
+        val cOeX = cx + (dOut * cos(cOeAngle)).toFloat()
+        val cOeY = cy + (dOut * sin(cOeAngle)).toFloat()
+        scratchRect.set(cOeX - rOut, cOeY - rOut, cOeX + rOut, cOeY + rOut)
+        out.arcTo(scratchRect, endDeg - alphaOutDeg, 90f + alphaOutDeg, false)
+    }
+
+    out.lineTo(
+        cx + (tIn * cos(endRad)).toFloat(),
+        cy + (tIn * sin(endRad)).toFloat(),
+    )
+
+    if (rIn > 1e-4f) {
+        val cIeAngle = endRad - alphaInRad
+        val cIeX = cx + (dIn * cos(cIeAngle)).toFloat()
+        val cIeY = cy + (dIn * sin(cIeAngle)).toFloat()
+        scratchRect.set(cIeX - rIn, cIeY - rIn, cIeX + rIn, cIeY + rIn)
+        out.arcTo(scratchRect, endDeg + 90f, 90f - alphaInDeg, false)
+    }
+
+    val innerSweep = (sweepDeg - 2f * alphaInDeg).coerceAtLeast(0f)
+    if (innerSweep > 1e-4f) {
+        scratchRect.set(cx - safeInnerR, cy - safeInnerR, cx + safeInnerR, cy + safeInnerR)
+        out.arcTo(scratchRect, endDeg - alphaInDeg, -innerSweep, false)
+    }
+
+    if (rIn > 1e-4f) {
+        val cIsAngle = startRad + alphaInRad
+        val cIsX = cx + (dIn * cos(cIsAngle)).toFloat()
+        val cIsY = cy + (dIn * sin(cIsAngle)).toFloat()
+        scratchRect.set(cIsX - rIn, cIsY - rIn, cIsX + rIn, cIsY + rIn)
+        out.arcTo(scratchRect, startDeg + alphaInDeg - 180f, 90f - alphaInDeg, false)
+    }
+
+    out.close()
 }

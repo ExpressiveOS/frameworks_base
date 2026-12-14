@@ -12,7 +12,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.shape.CornerBasedShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -112,7 +112,164 @@ fun resolveQsTileGlassColor(
 
 internal const val MAX_COMPOSE_RIM_DP = 3.0f
 
-internal fun resolveShapeRadiiAndClipPath(
+/**
+ * Per-node mutable cache of resolved shape corner radii and Android clip [android.graphics.Path]
+ * so steady-state 30Hz tilt updates and touch-glow frames perform zero [Outline], [RoundRect], or
+ * [Path] allocations while still tracking animated [RoundedCornerShape] corner states.
+ */
+internal class GlassShapeClipCache {
+    val radii: FloatArray = FloatArray(4)
+    var clipPath: android.graphics.Path? = null
+        private set
+
+    internal var resolveCountForTest: Int = 0
+        private set
+
+    private val scratchComposePath: Path = Path()
+    private var hasEntry: Boolean = false
+    private var cachedIsRoundedCorner: Boolean = false
+    private var cachedShape: Shape? = null
+    private var cachedWidth: Float = Float.NaN
+    private var cachedHeight: Float = Float.NaN
+    private var cachedLayoutDirection: LayoutDirection? = null
+    private var cachedDensity: Float = Float.NaN
+    private var cachedFontScale: Float = Float.NaN
+    private var cachedFallbackPx: Float = Float.NaN
+    private var cachedRTL: Float = Float.NaN
+    private var cachedRTR: Float = Float.NaN
+    private var cachedRBR: Float = Float.NaN
+    private var cachedRBL: Float = Float.NaN
+
+    fun resolve(
+        shape: Shape,
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density,
+        cornerRadiusFallbackPx: Float,
+    ): android.graphics.Path? {
+        if (shape is RoundedCornerShape) {
+            val topStart = shape.topStart.toPx(size, density)
+            val topEnd = shape.topEnd.toPx(size, density)
+            val bottomEnd = shape.bottomEnd.toPx(size, density)
+            val bottomStart = shape.bottomStart.toPx(size, density)
+            val rTL = if (layoutDirection == LayoutDirection.Ltr) topStart else topEnd
+            val rTR = if (layoutDirection == LayoutDirection.Ltr) topEnd else topStart
+            val rBR = if (layoutDirection == LayoutDirection.Ltr) bottomEnd else bottomStart
+            val rBL = if (layoutDirection == LayoutDirection.Ltr) bottomStart else bottomEnd
+            if (
+                hasEntry &&
+                cachedIsRoundedCorner &&
+                cachedShape === shape &&
+                cachedWidth == size.width &&
+                cachedHeight == size.height &&
+                cachedRTL == rTL &&
+                cachedRTR == rTR &&
+                cachedRBR == rBR &&
+                cachedRBL == rBL
+            ) {
+                return clipPath
+            }
+            resolveCountForTest++
+            val resolved = buildRoundedCornerClipPath(
+                width = size.width,
+                height = size.height,
+                rTL = rTL,
+                rTR = rTR,
+                rBR = rBR,
+                rBL = rBL,
+                outRadii = radii,
+                scratchComposePath = scratchComposePath,
+            )
+            hasEntry = true
+            cachedIsRoundedCorner = true
+            cachedShape = shape
+            cachedWidth = size.width
+            cachedHeight = size.height
+            cachedLayoutDirection = layoutDirection
+            cachedDensity = density.density
+            cachedFontScale = density.fontScale
+            cachedFallbackPx = cornerRadiusFallbackPx
+            cachedRTL = rTL
+            cachedRTR = rTR
+            cachedRBR = rBR
+            cachedRBL = rBL
+            clipPath = resolved
+            return resolved
+        }
+
+        if (
+            hasEntry &&
+            !cachedIsRoundedCorner &&
+            cachedShape == shape &&
+            cachedWidth == size.width &&
+            cachedHeight == size.height &&
+            cachedLayoutDirection == layoutDirection &&
+            cachedDensity == density.density &&
+            cachedFontScale == density.fontScale &&
+            cachedFallbackPx == cornerRadiusFallbackPx
+        ) {
+            return clipPath
+        }
+
+        resolveCountForTest++
+        val resolved = resolveOutlineClipPath(
+            shape = shape,
+            size = size,
+            layoutDirection = layoutDirection,
+            density = density,
+            cornerRadiusFallbackPx = cornerRadiusFallbackPx,
+            outRadii = radii,
+            scratchComposePath = scratchComposePath,
+        )
+        hasEntry = true
+        cachedIsRoundedCorner = false
+        cachedShape = shape
+        cachedWidth = size.width
+        cachedHeight = size.height
+        cachedLayoutDirection = layoutDirection
+        cachedDensity = density.density
+        cachedFontScale = density.fontScale
+        cachedFallbackPx = cornerRadiusFallbackPx
+        cachedRTL = radii[0]
+        cachedRTR = radii[1]
+        cachedRBR = radii[2]
+        cachedRBL = radii[3]
+        clipPath = resolved
+        return resolved
+    }
+}
+
+private fun buildRoundedCornerClipPath(
+    width: Float,
+    height: Float,
+    rTL: Float,
+    rTR: Float,
+    rBR: Float,
+    rBL: Float,
+    outRadii: FloatArray,
+    scratchComposePath: Path,
+): android.graphics.Path {
+    outRadii[0] = rTL
+    outRadii[1] = rTR
+    outRadii[2] = rBR
+    outRadii[3] = rBL
+    scratchComposePath.reset()
+    scratchComposePath.addRoundRect(
+        RoundRect(
+            left = 0f,
+            top = 0f,
+            right = width,
+            bottom = height,
+            topLeftCornerRadius = CornerRadius(rTL, rTL),
+            topRightCornerRadius = CornerRadius(rTR, rTR),
+            bottomRightCornerRadius = CornerRadius(rBR, rBR),
+            bottomLeftCornerRadius = CornerRadius(rBL, rBL),
+        )
+    )
+    return scratchComposePath.asAndroidPath()
+}
+
+private fun resolveOutlineClipPath(
     shape: Shape,
     size: Size,
     layoutDirection: LayoutDirection,
@@ -120,36 +277,8 @@ internal fun resolveShapeRadiiAndClipPath(
     cornerRadiusFallbackPx: Float,
     outRadii: FloatArray,
     scratchComposePath: Path,
-): android.graphics.Path? {
-    if (shape is CornerBasedShape) {
-        val topStart = shape.topStart.toPx(size, density)
-        val topEnd = shape.topEnd.toPx(size, density)
-        val bottomEnd = shape.bottomEnd.toPx(size, density)
-        val bottomStart = shape.bottomStart.toPx(size, density)
-        val rTL = if (layoutDirection == LayoutDirection.Ltr) topStart else topEnd
-        val rTR = if (layoutDirection == LayoutDirection.Ltr) topEnd else topStart
-        val rBR = if (layoutDirection == LayoutDirection.Ltr) bottomEnd else bottomStart
-        val rBL = if (layoutDirection == LayoutDirection.Ltr) bottomStart else bottomEnd
-        outRadii[0] = rTL
-        outRadii[1] = rTR
-        outRadii[2] = rBR
-        outRadii[3] = rBL
-        scratchComposePath.reset()
-        scratchComposePath.addRoundRect(
-            RoundRect(
-                left = 0f,
-                top = 0f,
-                right = size.width,
-                bottom = size.height,
-                topLeftCornerRadius = CornerRadius(rTL, rTL),
-                topRightCornerRadius = CornerRadius(rTR, rTR),
-                bottomRightCornerRadius = CornerRadius(rBR, rBR),
-                bottomLeftCornerRadius = CornerRadius(rBL, rBL),
-            )
-        )
-        return scratchComposePath.asAndroidPath()
-    }
-    return when (val outline = shape.createOutline(size, layoutDirection, density)) {
+): android.graphics.Path? =
+    when (val outline = shape.createOutline(size, layoutDirection, density)) {
         is Outline.Rounded -> {
             outRadii[0] = outline.roundRect.topLeftCornerRadius.x
             outRadii[1] = outline.roundRect.topRightCornerRadius.x
@@ -187,9 +316,50 @@ internal fun resolveShapeRadiiAndClipPath(
             outRadii[1] = autoR
             outRadii[2] = autoR
             outRadii[3] = autoR
-            outline.path.asAndroidPath()
+            scratchComposePath.reset()
+            scratchComposePath.addPath(outline.path)
+            scratchComposePath.asAndroidPath()
         }
     }
+
+internal fun resolveShapeRadiiAndClipPath(
+    shape: Shape,
+    size: Size,
+    layoutDirection: LayoutDirection,
+    density: Density,
+    cornerRadiusFallbackPx: Float,
+    outRadii: FloatArray,
+    scratchComposePath: Path,
+): android.graphics.Path? {
+    if (shape is RoundedCornerShape) {
+        val topStart = shape.topStart.toPx(size, density)
+        val topEnd = shape.topEnd.toPx(size, density)
+        val bottomEnd = shape.bottomEnd.toPx(size, density)
+        val bottomStart = shape.bottomStart.toPx(size, density)
+        val rTL = if (layoutDirection == LayoutDirection.Ltr) topStart else topEnd
+        val rTR = if (layoutDirection == LayoutDirection.Ltr) topEnd else topStart
+        val rBR = if (layoutDirection == LayoutDirection.Ltr) bottomEnd else bottomStart
+        val rBL = if (layoutDirection == LayoutDirection.Ltr) bottomStart else bottomEnd
+        return buildRoundedCornerClipPath(
+            width = size.width,
+            height = size.height,
+            rTL = rTL,
+            rTR = rTR,
+            rBR = rBR,
+            rBL = rBL,
+            outRadii = outRadii,
+            scratchComposePath = scratchComposePath,
+        )
+    }
+    return resolveOutlineClipPath(
+        shape = shape,
+        size = size,
+        layoutDirection = layoutDirection,
+        density = density,
+        cornerRadiusFallbackPx = cornerRadiusFallbackPx,
+        outRadii = outRadii,
+        scratchComposePath = scratchComposePath,
+    )
 }
 
 internal fun resolveComposeGlassBackTintAlpha(
@@ -313,8 +483,7 @@ fun Modifier.expressiveGlass(
     val renderer = remember { GlassShaderRenderer() }
     val backdropTintPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
     val backdropRectF = remember { RectF() }
-    val scratchRadii = remember { FloatArray(4) }
-    val scratchComposePath = remember { Path() }
+    val shapeClipCache = remember { GlassShapeClipCache() }
 
     val touchModifier = if (spec.touchGlowEnabled) {
         Modifier.pointerInput(surface, spec.animationsEnabled) {
@@ -356,15 +525,18 @@ fun Modifier.expressiveGlass(
     return this
         .then(touchModifier)
         .drawWithContent {
-            val clipPath = resolveShapeRadiiAndClipPath(
+            if (!active) {
+                drawContent()
+                return@drawWithContent
+            }
+            val clipPath = shapeClipCache.resolve(
                 shape = shape,
                 size = size,
                 layoutDirection = layoutDirection,
                 density = this,
                 cornerRadiusFallbackPx = cornerRadiusFallbackPx,
-                outRadii = scratchRadii,
-                scratchComposePath = scratchComposePath,
             )
+            val radii = shapeClipCache.radii
 
             val lightDir = lightDirState?.value ?: ExpressiveGlassShader.DEFAULT_LIGHT_DIR
             val currentTouchAlpha = if (spec.touchGlowEnabled) touchAlphaAnim.value else 0f
@@ -379,10 +551,10 @@ fun Modifier.expressiveGlass(
                         canvas = nativeCanvas,
                         width = size.width,
                         height = size.height,
-                        radiusTopLeft = scratchRadii[0],
-                        radiusTopRight = scratchRadii[1],
-                        radiusBottomRight = scratchRadii[2],
-                        radiusBottomLeft = scratchRadii[3],
+                        radiusTopLeft = radii[0],
+                        radiusTopRight = radii[1],
+                        radiusBottomRight = radii[2],
+                        radiusBottomLeft = radii[3],
                         surface = surface,
                         spec = spec,
                         density = density,

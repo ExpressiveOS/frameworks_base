@@ -153,6 +153,9 @@ class NotificationBackgroundGlassTest : SysuiTestCase() {
             bgView.setDrawableAlpha(255)
             assertThat(bgView.lastBackdropEffect).isNotNull()
             val density = mContext.resources.displayMetrics.density
+            val outline = android.graphics.Outline()
+            bgView.outlineProvider.getOutline(bgView, outline)
+            assertThat(outline.radius).isAtLeast(6f * density - 1e-3f)
             val expandedBmp = Bitmap.createBitmap(320, 140, Bitmap.Config.ARGB_8888)
             val expandedCanvas = Canvas(expandedBmp)
             bgView.draw(expandedCanvas)

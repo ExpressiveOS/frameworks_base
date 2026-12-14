@@ -143,6 +143,7 @@ public class NotificationBackgroundView extends View implements Dumpable,
     private boolean mSavedClipToOutline = false;
     private final Rect mGlassOutlineBounds = new Rect();
     private final Path mGlassOutlinePath = new Path();
+    private final float[] mFlooredGlassRadii = new float[8];
     private final ViewOutlineProvider mGlassOutlineProvider = new ViewOutlineProvider() {
         @Override
         public void getOutline(View view, Outline outline) {
@@ -150,18 +151,24 @@ public class NotificationBackgroundView extends View implements Dumpable,
                 outline.setEmpty();
                 return;
             }
-            float topR = mCornerRadii[0];
-            float bottomR = mCornerRadii[4];
+            float minCornerPx =
+                    MIN_POSITIVE_GLASS_CORNER_DP * view.getResources().getDisplayMetrics().density;
+            float topR = floorPositiveCornerRadius(mCornerRadii[0], minCornerPx);
+            float bottomR = floorPositiveCornerRadius(mCornerRadii[4], minCornerPx);
             if (Math.abs(topR - bottomR) <= 0.5f) {
                 outline.setRoundRect(mGlassOutlineBounds, Math.max(0f, topR));
             } else {
+                for (int i = 0; i < 8; i++) {
+                    mFlooredGlassRadii[i] =
+                            floorPositiveCornerRadius(mCornerRadii[i], minCornerPx);
+                }
                 mGlassOutlinePath.reset();
                 mGlassOutlinePath.addRoundRect(
                         mGlassOutlineBounds.left,
                         mGlassOutlineBounds.top,
                         mGlassOutlineBounds.right,
                         mGlassOutlineBounds.bottom,
-                        mCornerRadii,
+                        mFlooredGlassRadii,
                         Path.Direction.CW);
                 outline.setPath(mGlassOutlinePath);
             }
@@ -475,6 +482,9 @@ public class NotificationBackgroundView extends View implements Dumpable,
         float rBL = floorPositiveCornerRadius(mCornerRadii[6], minCornerPx);
         boolean lightTheme = (getResources().getConfiguration().uiMode
                 & Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES;
+        // setDrawableAlpha() mutates only mBackground.setAlpha() and mBlurDrawable alpha (via
+        // mAlphaPropagationHelper.setSelfAlpha), never View.setAlpha() or RenderNode alpha, so
+        // saveLayerAlpha attenuates the glass rim overlay strictly once (linear alpha, no alpha^2).
         int save = (alpha < 255)
                 ? canvas.saveLayerAlpha(
                         bounds.left, bounds.top, bounds.right, bounds.bottom, alpha)

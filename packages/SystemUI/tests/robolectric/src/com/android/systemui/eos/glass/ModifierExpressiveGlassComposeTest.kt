@@ -19,6 +19,7 @@ import android.view.WindowManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -37,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SmallTest
 import com.android.systemui.SysuiTestCase
+import com.android.systemui.eos.EosCompatShadowNativeSystemFonts
 import com.android.systemui.eos.EosCompatShadowWindowManagerGlobal
 import com.android.systemui.eos.EosSameThreadWatchdogRule
 import com.android.systemui.eos.eosComposeActivityThemeRule
@@ -46,6 +48,7 @@ import com.android.systemui.eos.glass.model.ExpressiveGlassSpec
 import com.android.systemui.eos.glass.model.GlassMaterial
 import com.android.systemui.eos.glass.model.GlassSurface
 import com.android.systemui.eos.glass.ui.GlassShaderRenderer
+import com.android.systemui.eos.glass.ui.GlassShapeClipCache
 import com.android.systemui.eos.glass.ui.LocalExpressiveGlassRepository
 import com.android.systemui.eos.glass.ui.LocalGlassLightTiltTracker
 import com.android.systemui.eos.glass.ui.MAX_COMPOSE_RIM_DP
@@ -72,6 +75,7 @@ import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.mockito.kotlin.any
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
@@ -80,7 +84,13 @@ import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 
 @SmallTest
-@Config(shadows = [EosCompatShadowWindowManagerGlobal::class])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(
+    shadows = [
+        EosCompatShadowWindowManagerGlobal::class,
+        EosCompatShadowNativeSystemFonts::class,
+    ]
+)
 @RunWith(AndroidJUnit4::class)
 class ModifierExpressiveGlassComposeTest : SysuiTestCase() {
 
@@ -510,5 +520,116 @@ class ModifierExpressiveGlassComposeTest : SysuiTestCase() {
         )
         assertThat(genericExplicitClip).isNotNull()
         assertThat(radii.toList()).containsExactly(26f, 26f, 26f, 26f).inOrder()
+    }
+
+    @Test
+    fun cutCornerShape_routesThroughOutlineGenericClipPathInsteadOfRoundedRect() {
+        val density = androidx.compose.ui.unit.Density(2f)
+        val size = androidx.compose.ui.geometry.Size(120f, 120f)
+        val radii = FloatArray(4)
+        val scratch = androidx.compose.ui.graphics.Path()
+        val cutClip = resolveShapeRadiiAndClipPath(
+            shape = CutCornerShape(20.dp),
+            size = size,
+            layoutDirection = androidx.compose.ui.unit.LayoutDirection.Ltr,
+            density = density,
+            cornerRadiusFallbackPx = 0f,
+            outRadii = radii,
+            scratchComposePath = scratch,
+        )
+        assertThat(cutClip).isNotNull()
+
+        val bmp = android.graphics.Bitmap.createBitmap(
+            120,
+            120,
+            android.graphics.Bitmap.Config.ARGB_8888,
+        )
+        val canvas = android.graphics.Canvas(bmp)
+        canvas.save()
+        canvas.clipPath(cutClip!!)
+        canvas.drawColor(android.graphics.Color.WHITE)
+        canvas.restore()
+
+        // CutCornerShape(40px) bevel diagonal is x + y = 40; (14, 14) has x + y = 28 < 40 (outside),
+        // whereas RoundedCornerShape(40px) includes (14, 14) since dist((14,14),(40,40)) = 36.8 < 40.
+        assertThat(android.graphics.Color.alpha(bmp.getPixel(14, 14))).isEqualTo(0)
+        assertThat(android.graphics.Color.alpha(bmp.getPixel(60, 60))).isEqualTo(255)
+        bmp.recycle()
+
+        // Verify steady-state GlassShapeClipCache hits without calling createOutline again.
+        val cache = GlassShapeClipCache()
+        var outlineCalls = 0
+        val countingGeneric = object : androidx.compose.ui.graphics.Shape {
+            override fun createOutline(
+                size: androidx.compose.ui.geometry.Size,
+                layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+                density: androidx.compose.ui.unit.Density,
+            ): androidx.compose.ui.graphics.Outline {
+                outlineCalls++
+                return CutCornerShape(20.dp).createOutline(size, layoutDirection, density)
+            }
+        }
+        val firstPath = cache.resolve(
+            shape = countingGeneric,
+            size = size,
+            layoutDirection = androidx.compose.ui.unit.LayoutDirection.Ltr,
+            density = density,
+            cornerRadiusFallbackPx = 0f,
+        )
+        val secondPath = cache.resolve(
+            shape = countingGeneric,
+            size = size,
+            layoutDirection = androidx.compose.ui.unit.LayoutDirection.Ltr,
+            density = density,
+            cornerRadiusFallbackPx = 0f,
+        )
+        assertThat(firstPath).isSameInstanceAs(secondPath)
+        assertThat(outlineCalls).isEqualTo(1)
+        assertThat(cache.resolveCountForTest).isEqualTo(1)
+
+        // Changing size invalidates the cache once, then steady-state hits again.
+        cache.resolve(
+            shape = countingGeneric,
+            size = androidx.compose.ui.geometry.Size(140f, 120f),
+            layoutDirection = androidx.compose.ui.unit.LayoutDirection.Ltr,
+            density = density,
+            cornerRadiusFallbackPx = 0f,
+        )
+        assertThat(outlineCalls).isEqualTo(2)
+        assertThat(cache.resolveCountForTest).isEqualTo(2)
+
+        // Compose Modifier.expressiveGlass integration with CutCornerShape + steady-state redraws.
+        var createOutlineDuringComposeDraws = 0
+        val composeCountingCutShape = object : androidx.compose.ui.graphics.Shape {
+            override fun createOutline(
+                size: androidx.compose.ui.geometry.Size,
+                layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+                density: androidx.compose.ui.unit.Density,
+            ): androidx.compose.ui.graphics.Outline {
+                createOutlineDuringComposeDraws++
+                return CutCornerShape(16.dp).createOutline(size, layoutDirection, density)
+            }
+        }
+        var activeSpec by mutableStateOf(ExpressiveGlassSpec(material = GlassMaterial.LIQUID))
+        composeRule.setContent {
+            Box(
+                modifier = Modifier
+                    .size(96.dp)
+                    .expressiveGlass(
+                        surface = GlassSurface.DIALOGS,
+                        shape = composeCountingCutShape,
+                        isLightTheme = false,
+                        specOverride = activeSpec,
+                    )
+                    .testTag("cut_glass_box")
+            )
+        }
+        composeRule.waitForIdle()
+        assertThat(createOutlineDuringComposeDraws).isEqualTo(1)
+
+        // Press/release redraws with unchanged size/shape hit the remembered GlassShapeClipCache.
+        composeRule.onNodeWithTag("cut_glass_box").performTouchInput { click() }
+        composeRule.waitForIdle()
+        assertThat(createOutlineDuringComposeDraws).isEqualTo(1)
     }
 }

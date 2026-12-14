@@ -32,6 +32,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SmallTest
 import com.android.systemui.SysuiTestCase
 import com.android.systemui.deviceentry.domain.interactor.DeviceEntryInteractor
+import com.android.systemui.eos.EosCompatShadowNativeSystemFonts
+import com.android.systemui.eos.EosCompatShadowWindowManagerGlobal
 import com.android.systemui.eos.EosSameThreadWatchdogRule
 import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
 import com.android.systemui.eos.glass.domain.GlassLightTiltTracker
@@ -60,7 +62,10 @@ import com.google.common.truth.Truth.assertThat
 import dagger.Lazy
 import java.io.PrintWriter
 import java.io.StringWriter
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -71,6 +76,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestRule
 import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.clearInvocations
@@ -84,6 +91,13 @@ import org.mockito.kotlin.whenever
 import org.robolectric.Shadows.shadowOf
 
 @SmallTest
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(
+    shadows = [
+        EosCompatShadowWindowManagerGlobal::class,
+        EosCompatShadowNativeSystemFonts::class,
+    ]
+)
 @RunWith(AndroidJUnit4::class)
 @TestableLooper.RunWithLooper(setAsMainLooper = true)
 class ExpressivePieControllerTest : SysuiTestCase() {
@@ -1524,84 +1538,179 @@ class ExpressivePieControllerTest : SysuiTestCase() {
     }
 
     @Test
-    fun pieView_roundsRadialSliceCornersAndDrawsFrostedSemicirclePlatterTint() {
-        val frostedCfg = PieConfig(
-            enabled = true,
-            style = PieVisualStyle.FROSTED_GLASS,
-            showStatus = true,
-            actions = PieConfig.DEFAULT_ACTIONS,
-        )
-        val lightConfig = android.content.res.Configuration(mContext.resources.configuration).apply {
-            uiMode = (uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK.inv()) or
-                android.content.res.Configuration.UI_MODE_NIGHT_NO
-        }
-        val darkConfig = android.content.res.Configuration(mContext.resources.configuration).apply {
-            uiMode = (uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK.inv()) or
-                android.content.res.Configuration.UI_MODE_NIGHT_YES
-        }
+    fun pieView_roundsRadialSliceCornersInRasterizedPixelsAndDrawsFrostedPlatterTint() {
+        val prevScale = android.animation.ValueAnimator.getDurationScale()
+        android.animation.ValueAnimator.setDurationScale(0f)
+        try {
+            val classicThreeSliceCfg = PieConfig(
+                enabled = true,
+                style = PieVisualStyle.CLASSIC,
+                showStatus = false,
+                actions = listOf(PieActionId.BACK, PieActionId.HOME, PieActionId.RECENTS),
+            )
+            val xxhdpiCfg =
+                Configuration(mContext.resources.configuration).apply { densityDpi = 480 }
+            val geomView = ExpressivePieView(mContext.createConfigurationContext(xxhdpiCfg))
+            assertThat(ExpressivePieView.SLICE_CORNER_RADIUS_DP).isEqualTo(9f)
+            assertThat(geomView.hasSlicePathEffectForTest).isFalse()
 
-        val lightView = ExpressivePieView(mContext.createConfigurationContext(lightConfig))
-        assertThat(ExpressivePieView.SLICE_CORNER_RADIUS_DP).isEqualTo(9f)
-        assertThat(lightView.sliceCornerEffectRadiusPxForTest)
-            .isWithin(1e-3f)
-            .of(9f * lightView.resources.displayMetrics.density)
-        lightView.hardwareBlurAvailableOverrideForTest = true
-        lightView.show(frostedCfg, 0f, 1200f, false, 1080, 2400, 92, powerSaveMode = false)
-        lightView.measure(
-            View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.EXACTLY),
-        )
-        lightView.layout(0, 0, 1080, 2400)
+            // Direct rasterization of buildFilletedAnnularSectorPath onto ARGB_8888 Bitmap.
+            val helperBmp = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888)
+            val helperCanvas = Canvas(helperBmp)
+            val helperPath = android.graphics.Path()
+            val helperPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                style = android.graphics.Paint.Style.FILL
+                color = Color.WHITE
+            }
+            val hCx = 80f
+            val hCy = 200f
+            val hIn = 90f
+            val hOut = 150f
+            val hStartDeg = -32f
+            val hSweepDeg = 64f
+            buildFilletedAnnularSectorPath(
+                out = helperPath,
+                cx = hCx,
+                cy = hCy,
+                innerR = hIn,
+                outerR = hOut,
+                startDeg = hStartDeg,
+                sweepDeg = hSweepDeg,
+                cornerRadiusPx = 27f,
+            )
+            helperCanvas.drawPath(helperPath, helperPaint)
+            val hStartRad = Math.toRadians(hStartDeg.toDouble())
+            val hEndRad = Math.toRadians((hStartDeg + hSweepDeg).toDouble())
+            val hEpsOut = 1.5 / hOut.toDouble()
+            val hEpsIn = 1.5 / hIn.toDouble()
+            fun sampleHelperAlpha(r: Float, angleRad: Double): Int {
+                val px = kotlin.math.floor(hCx + r * cos(angleRad).toFloat()).toInt()
+                val py = kotlin.math.floor(hCy + r * sin(angleRad).toFloat()).toInt()
+                return Color.alpha(helperBmp.getPixel(px, py))
+            }
+            assertThat(sampleHelperAlpha((hIn + hOut) * 0.5f, 0.0)).isGreaterThan(0)
+            assertThat(sampleHelperAlpha(hOut - 3f, 0.0)).isGreaterThan(0)
+            assertThat(sampleHelperAlpha(hOut - 1.5f, hStartRad + hEpsOut)).isEqualTo(0)
+            assertThat(sampleHelperAlpha(hOut - 1.5f, hEndRad - hEpsOut)).isEqualTo(0)
+            assertThat(sampleHelperAlpha(hIn + 1.5f, hStartRad + hEpsIn)).isEqualTo(0)
+            assertThat(sampleHelperAlpha(hIn + 1.5f, hEndRad - hEpsIn)).isEqualTo(0)
+            helperBmp.recycle()
+            val pivotX = 120f
+            val pivotY = 400f
+            geomView.show(
+                config = classicThreeSliceCfg,
+                pivotX = pivotX,
+                pivotY = pivotY,
+                onRightEdge = false,
+                viewportWidth = 800,
+                viewportHeight = 800,
+                batteryPercent = 90,
+                powerSaveMode = false,
+            )
+            geomView.measure(
+                View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
+            )
+            geomView.layout(0, 0, 800, 800)
 
-        val lightDrawnColors = mutableListOf<Int>()
-        var cornerEffectFillDraws = 0
-        var cornerEffectStrokeDraws = 0
-        val bmp = Bitmap.createBitmap(1080, 2400, Bitmap.Config.ARGB_8888)
-        val lightCanvas = object : Canvas(bmp) {
-            override fun drawPath(
-                path: android.graphics.Path,
-                paint: android.graphics.Paint,
-            ) {
-                lightDrawnColors.add(paint.color)
-                if (paint.pathEffect is android.graphics.CornerPathEffect) {
-                    if (paint.style == android.graphics.Paint.Style.FILL) {
-                        cornerEffectFillDraws++
-                    } else if (paint.style == android.graphics.Paint.Style.STROKE) {
-                        cornerEffectStrokeDraws++
-                    }
+            val geomBmp = Bitmap.createBitmap(800, 800, Bitmap.Config.ARGB_8888)
+            val geomCanvas = Canvas(geomBmp)
+            geomView.draw(geomCanvas)
+
+            // Middle slice (index 1 of 3 on left edge): [-28.8 deg, +28.8 deg] across inner ring.
+            val rIn = geomView.currentRadii.innerMinPx
+            val rOut = geomView.currentRadii.innerMaxPx
+            val startRad = Math.toRadians(-28.8)
+            val endRad = Math.toRadians(28.8)
+            val epsOuter = 1.5 / rOut.toDouble()
+            val epsInner = 1.5 / rIn.toDouble()
+
+            fun sampleAlpha(r: Float, angleRad: Double): Int {
+                val x = kotlin.math.floor(pivotX + r * cos(angleRad).toFloat()).toInt()
+                val y = kotlin.math.floor(pivotY + r * sin(angleRad).toFloat()).toInt()
+                return Color.alpha(geomBmp.getPixel(x, y))
+            }
+
+            // Slice center and mid-outer-arc interior must be rendered opaque/non-zero.
+            assertThat(sampleAlpha((rIn + rOut) * 0.5f, 0.0)).isGreaterThan(0)
+            assertThat(sampleAlpha(rOut - 3f, 0.0)).isGreaterThan(0)
+
+            // All 4 sharp corner tips (~1.5px inside unfilleted corners) must be transparent (0).
+            assertThat(sampleAlpha(rOut - 1.5f, startRad + epsOuter)).isEqualTo(0)
+            assertThat(sampleAlpha(rOut - 1.5f, endRad - epsOuter)).isEqualTo(0)
+            assertThat(sampleAlpha(rIn + 1.5f, startRad + epsInner)).isEqualTo(0)
+            assertThat(sampleAlpha(rIn + 1.5f, endRad - epsInner)).isEqualTo(0)
+            geomView.dismissImmediate()
+            geomBmp.recycle()
+
+            // Frosted platter tint verification in light (0x22FFFFFF) and dark (0x18FFFFFF) themes.
+            val frostedCfg = PieConfig(
+                enabled = true,
+                style = PieVisualStyle.FROSTED_GLASS,
+                showStatus = true,
+                actions = PieConfig.DEFAULT_ACTIONS,
+            )
+            val lightConfig =
+                android.content.res.Configuration(mContext.resources.configuration).apply {
+                    uiMode =
+                        (uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                            android.content.res.Configuration.UI_MODE_NIGHT_NO
                 }
-                super.drawPath(path, paint)
-            }
-        }
-        lightView.draw(lightCanvas)
-        assertThat(cornerEffectFillDraws).isAtLeast(PieConfig.DEFAULT_ACTIONS.size)
-        assertThat(cornerEffectStrokeDraws).isAtLeast(PieConfig.DEFAULT_ACTIONS.size)
-        assertThat(lightDrawnColors.first()).isEqualTo(0x22FFFFFF)
-        lightView.dismissImmediate()
+            val darkConfig =
+                android.content.res.Configuration(mContext.resources.configuration).apply {
+                    uiMode =
+                        (uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                            android.content.res.Configuration.UI_MODE_NIGHT_YES
+                }
 
-        val darkView = ExpressivePieView(mContext.createConfigurationContext(darkConfig))
-        darkView.hardwareBlurAvailableOverrideForTest = true
-        darkView.show(frostedCfg, 0f, 1200f, false, 1080, 2400, 92, powerSaveMode = false)
-        darkView.measure(
-            View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.EXACTLY),
-        )
-        darkView.layout(0, 0, 1080, 2400)
-
-        val darkDrawnColors = mutableListOf<Int>()
-        val darkCanvas = object : Canvas(bmp) {
-            override fun drawPath(
-                path: android.graphics.Path,
-                paint: android.graphics.Paint,
-            ) {
-                darkDrawnColors.add(paint.color)
-                super.drawPath(path, paint)
+            val bmp = Bitmap.createBitmap(1080, 2400, Bitmap.Config.ARGB_8888)
+            val lightView = ExpressivePieView(mContext.createConfigurationContext(lightConfig))
+            lightView.hardwareBlurAvailableOverrideForTest = true
+            lightView.show(frostedCfg, 0f, 1200f, false, 1080, 2400, 92, powerSaveMode = false)
+            lightView.measure(
+                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.EXACTLY),
+            )
+            lightView.layout(0, 0, 1080, 2400)
+            val lightDrawnColors = mutableListOf<Int>()
+            val lightCanvas = object : Canvas(bmp) {
+                override fun drawPath(
+                    path: android.graphics.Path,
+                    paint: android.graphics.Paint,
+                ) {
+                    lightDrawnColors.add(paint.color)
+                    super.drawPath(path, paint)
+                }
             }
+            lightView.draw(lightCanvas)
+            assertThat(lightDrawnColors.first()).isEqualTo(0x22FFFFFF)
+            lightView.dismissImmediate()
+
+            val darkView = ExpressivePieView(mContext.createConfigurationContext(darkConfig))
+            darkView.hardwareBlurAvailableOverrideForTest = true
+            darkView.show(frostedCfg, 0f, 1200f, false, 1080, 2400, 92, powerSaveMode = false)
+            darkView.measure(
+                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.EXACTLY),
+            )
+            darkView.layout(0, 0, 1080, 2400)
+            val darkDrawnColors = mutableListOf<Int>()
+            val darkCanvas = object : Canvas(bmp) {
+                override fun drawPath(
+                    path: android.graphics.Path,
+                    paint: android.graphics.Paint,
+                ) {
+                    darkDrawnColors.add(paint.color)
+                    super.drawPath(path, paint)
+                }
+            }
+            darkView.draw(darkCanvas)
+            assertThat(darkDrawnColors.first()).isEqualTo(0x18FFFFFF)
+            darkView.dismissImmediate()
+            bmp.recycle()
+        } finally {
+            android.animation.ValueAnimator.setDurationScale(prevScale)
         }
-        darkView.draw(darkCanvas)
-        assertThat(darkDrawnColors.first()).isEqualTo(0x18FFFFFF)
-        darkView.dismissImmediate()
-        bmp.recycle()
     }
 
     private fun assertWorstCaseContrast(fg: Int, bg: Int, minContrast: Double) {

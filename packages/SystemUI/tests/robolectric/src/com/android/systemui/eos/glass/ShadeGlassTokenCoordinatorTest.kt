@@ -368,4 +368,95 @@ class ShadeGlassTokenCoordinatorTest : SysuiTestCase() {
         executor.runAllReady()
         assertThat(tracker.activeTokenCountForTest).isEqualTo(0)
     }
+
+    @Test
+    fun twentySixMountedNotificationBackgroundViews_acquireOneTokenOnExpandAndZeroWithin1500msOfCollapse() {
+        systemSettings.putIntForUser(Settings.System.EOS_GLASS_MATERIAL, 2, UserHandle.USER_SYSTEM)
+        repository.start()
+        tracker.start()
+        coordinator.start()
+        executor.runAllReady()
+
+        class MountedNotifBgView :
+            com.android.systemui.statusbar.notification.row.NotificationBackgroundView(
+                mContext,
+                null,
+            ) {
+            private var attached = true
+            override fun isAttachedToWindow(): Boolean = attached
+            override fun isShown(): Boolean = true
+            override fun getWindowVisibility(): Int = android.view.View.VISIBLE
+            fun attach() = super.onAttachedToWindow()
+            fun detach() {
+                attached = false
+                super.onDetachedFromWindow()
+            }
+        }
+
+        val rows = List(26) { idx ->
+            MountedNotifBgView().apply {
+                setCustomBackground(
+                    android.graphics.drawable.LayerDrawable(
+                        arrayOf(
+                            android.graphics.drawable.GradientDrawable(),
+                            android.graphics.drawable.GradientDrawable(),
+                        )
+                    )
+                )
+                setRadius(24f, 24f)
+                setActualHeight(132)
+                setDrawableAlpha(if (idx % 6 == 5) 0 else 255)
+                measure(
+                    android.view.View.MeasureSpec.makeMeasureSpec(
+                        320,
+                        android.view.View.MeasureSpec.EXACTLY,
+                    ),
+                    android.view.View.MeasureSpec.makeMeasureSpec(
+                        132,
+                        android.view.View.MeasureSpec.EXACTLY,
+                    ),
+                )
+                layout(0, 0, 320, 132)
+                attach()
+                onVisibilityAggregated(true)
+            }
+        }
+
+        try {
+            // Confirm mounted rows actively bind to Liquid + SHADE_NOTIFICATIONS glass state,
+            // while owning 0 TYPE_GRAVITY tokens while the shade is collapsed.
+            assertThat(rows.first().shouldDrawNotificationGlassForTest()).isTrue()
+            assertThat(tracker.activeTokenCountForTest).isEqualTo(0)
+            verify(sensorManager, never()).registerListener(
+                any<SensorEventListener>(),
+                any<Sensor>(),
+                any<Int>(),
+                any<Int>(),
+                any<Handler>(),
+            )
+
+            // Expanding shade acquires strictly 1 shared token and registers TYPE_GRAVITY once.
+            isAnyExpanded.value = true
+            executor.runAllReady()
+            assertThat(tracker.activeTokenCountForTest).isEqualTo(1)
+            verify(sensorManager, times(1)).registerListener(
+                any<SensorEventListener>(),
+                any<Sensor>(),
+                any<Int>(),
+                any<Int>(),
+                any<Handler>(),
+            )
+
+            // Collapsing shade drops active tokens to 0 and unregisters TYPE_GRAVITY within <= 1.5s.
+            isAnyExpanded.value = false
+            executor.runAllReady()
+            clock.advanceTime(1_500L)
+            executor.runAllReady()
+            org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertThat(tracker.activeTokenCountForTest).isEqualTo(0)
+            verify(sensorManager, times(1)).unregisterListener(any<SensorEventListener>())
+        } finally {
+            rows.forEach { it.detach() }
+        }
+    }
 }

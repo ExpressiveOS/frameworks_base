@@ -653,4 +653,83 @@ class ExpressiveGlassSpecTest : SysuiTestCase() {
         assertThat(agsl).contains("primaryFresnel")
         assertThat(agsl).contains("microEdge")
     }
+
+    @Test
+    fun agslShaderAppliesSmoothRimWin_eliminatingInnerHairlineCutoff() {
+        val agsl = ExpressiveGlassShader.AGSL_SOURCE
+        assertThat(agsl).contains("float rimWin = 1.0 - smoothstep(0.55 * rimW, rimW, depth);")
+        assertThat(agsl).contains("* rimWin")
+
+        for (density in listOf(3.5f, 4.0f)) {
+            for (isLightTheme in listOf(false, true)) {
+                for (suppressTint in listOf(true, false)) {
+                    for (rimWidthDp in 1..6) {
+                        val spec = ExpressiveGlassSpec(
+                            material = GlassMaterial.LIQUID,
+                            rimWidthDp = rimWidthDp,
+                        )
+                        val rimW = rimWidthDp * density
+                        val alphaInside = ExpressiveGlassShader.evaluateRimAlphaForTest(
+                            depthPx = rimW - 0.5f,
+                            rimWidthPx = rimW,
+                            density = density,
+                            nDotL = 0.5f,
+                            spec = spec,
+                            isLightTheme = isLightTheme,
+                            suppressInteriorTint = suppressTint,
+                            planeSheenDot = 0.35f,
+                        )
+                        val alphaOutside = ExpressiveGlassShader.evaluateRimAlphaForTest(
+                            depthPx = rimW + 0.5f,
+                            rimWidthPx = rimW,
+                            density = density,
+                            nDotL = 0.5f,
+                            spec = spec,
+                            isLightTheme = isLightTheme,
+                            suppressInteriorTint = suppressTint,
+                            planeSheenDot = 0.35f,
+                        )
+                        val alphaOuterPeak = ExpressiveGlassShader.evaluateRimAlphaForTest(
+                            depthPx = 0.5f,
+                            rimWidthPx = rimW,
+                            density = density,
+                            nDotL = 0.5f,
+                            spec = spec,
+                            isLightTheme = isLightTheme,
+                            suppressInteriorTint = suppressTint,
+                            planeSheenDot = 0.35f,
+                        )
+                        assertThat(kotlin.math.abs(alphaInside - alphaOutside)).isLessThan(0.01f)
+                        assertThat(alphaOuterPeak).isGreaterThan(alphaOutside + 0.10f)
+
+                        // Touch-alpha early-out boundary must also show zero rim-band jump.
+                        val touchOff = ExpressiveGlassShader.evaluateRimAlphaForTest(
+                            depthPx = rimW + 0.5f,
+                            rimWidthPx = rimW,
+                            density = density,
+                            nDotL = 0.8f,
+                            spec = spec,
+                            isLightTheme = isLightTheme,
+                            suppressInteriorTint = suppressTint,
+                            touchAlpha = 0f,
+                            touchGaussian = 0.5f,
+                        )
+                        val touchJustAboveThreshold = ExpressiveGlassShader.evaluateRimAlphaForTest(
+                            depthPx = rimW + 0.5f,
+                            rimWidthPx = rimW,
+                            density = density,
+                            nDotL = 0.8f,
+                            spec = spec,
+                            isLightTheme = isLightTheme,
+                            suppressInteriorTint = suppressTint,
+                            touchAlpha = 0.002f,
+                            touchGaussian = 0.5f,
+                        )
+                        assertThat(kotlin.math.abs(touchJustAboveThreshold - touchOff))
+                            .isLessThan(0.002f)
+                    }
+                }
+            }
+        }
+    }
 }

@@ -19,9 +19,11 @@ import android.graphics.Shader
 import androidx.compose.ui.geometry.Offset
 import com.android.systemui.eos.glass.model.ExpressiveGlassSpec
 import com.android.systemui.eos.glass.model.GlassMaterial
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 
 /** Clamped geometric and lighting uniforms passed to the clean-room AGSL glass shader. */
 data class ClampedGlassUniforms(
@@ -122,13 +124,15 @@ object ExpressiveGlassShader {
             }
 
             float safeDensity = max(1.0, uDensity);
-            float hairline = exp(-depth / max(1.0, 1.15 * safeDensity));
+            float rimWin = 1.0 - smoothstep(0.55 * rimW, rimW, depth);
+            rimWin *= rimWin;
+            float hairline = exp(-depth / max(1.0, 1.15 * safeDensity)) * rimWin;
             float nDotL = dot(normal, uLightDir);
             float primaryFresnel = pow(max(0.0, nDotL), 1.55);
             float grazingBounce = pow(max(0.0, -nDotL), 2.35) * 0.18;
             float specularGlint = pow(max(0.0, nDotL), 6.0) * (0.30 + 0.45 * uRefraction);
 
-            float microEdge = exp(-depth / max(1.0, rimW * 0.55));
+            float microEdge = exp(-depth / max(1.0, rimW * 0.55)) * rimWin;
             float rimEnergy = (
                 (0.22 + 0.78 * (primaryFresnel + grazingBounce)) * hairline
                     + specularGlint * hairline
@@ -136,8 +140,8 @@ object ExpressiveGlassShader {
             ) * uRimLight;
 
             float dispShift = 0.85 * safeDensity * uDispersion;
-            float edgeR = exp(-max(0.0, depth - dispShift * 0.5) / max(1.0, rimW * 0.55));
-            float edgeB = exp(-(depth + dispShift * 0.5) / max(1.0, rimW * 0.55));
+            float edgeR = exp(-max(0.0, depth - dispShift * 0.5) / max(1.0, rimW * 0.55)) * rimWin;
+            float edgeB = exp(-(depth + dispShift * 0.5) / max(1.0, rimW * 0.55)) * rimWin;
             float dispMix = microEdge * uDispersion * (0.30 + 0.70 * (primaryFresnel + grazingBounce));
             float3 dispTint = float3(
                 mix(1.0, 1.0 + 0.24 * (edgeR - microEdge + 0.06), dispMix),
@@ -310,6 +314,92 @@ object ExpressiveGlassShader {
                 saturated
             }
         }.getOrNull()
+    }
+
+    /**
+     * Exact Kotlin scalar mirror of [AGSL_SOURCE] output alpha across the inner `depth == rimW`
+     * boundary so Robolectric tests can verify smooth `rimWin` continuity without GPU execution.
+     */
+    internal fun evaluateRimAlphaForTest(
+        depthPx: Float,
+        rimWidthPx: Float,
+        density: Float,
+        nDotL: Float,
+        spec: ExpressiveGlassSpec,
+        isLightTheme: Boolean = false,
+        suppressInteriorTint: Boolean = true,
+        planeSheenDot: Float = 0f,
+        touchAlpha: Float = 0f,
+        touchGaussian: Float = 1f,
+    ): Float {
+        val dist = -depthPx
+        val tInside = ((dist - (-0.75f)) / 1.5f).coerceIn(0f, 1f)
+        val insideMask = 1f - (tInside * tInside * (3f - 2f * tInside))
+        if (insideMask <= 0.001f) return 0f
+
+        val depth = max(0f, depthPx)
+        val rimW = max(1f, rimWidthPx)
+        val safeTouchAlpha = if (spec.touchGlowEnabled && touchAlpha.isFinite()) {
+            touchAlpha.coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val tintAlpha = (spec.effectiveTintFraction * 0.24f).coerceIn(0f, 0.72f)
+        val planeSheen = 0.024f * planeSheenDot.coerceIn(-1f, 1f)
+
+        if (depth > rimW && safeTouchAlpha <= 0.001f) {
+            if (suppressInteriorTint) return 0f
+            val sheetA = (tintAlpha + max(0f, planeSheen)).coerceIn(0f, 1f) * insideMask
+            return if (sheetA <= 0.0001f) 0f else sheetA
+        }
+
+        val safeDensity = max(1f, density)
+        val tWin = ((depth - 0.55f * rimW) / max(1e-5f, 0.45f * rimW)).coerceIn(0f, 1f)
+        var rimWin = 1f - (tWin * tWin * (3f - 2f * tWin))
+        rimWin *= rimWin
+
+        val hairline = exp(-depth / max(1f, 1.15f * safeDensity)) * rimWin
+        val primaryFresnel = max(0f, nDotL).pow(1.55f)
+        val grazingBounce = max(0f, -nDotL).pow(2.35f) * 0.18f
+        val uRefraction = spec.effectiveRefraction
+        val uDispersion = spec.effectiveDispersion
+        val uRimLight = spec.effectiveRimLight
+        val specularGlint = max(0f, nDotL).pow(6.0f) * (0.30f + 0.45f * uRefraction)
+
+        val microEdge = exp(-depth / max(1f, rimW * 0.55f)) * rimWin
+        val rimEnergy = (
+            (0.22f + 0.78f * (primaryFresnel + grazingBounce)) * hairline
+                + specularGlint * hairline
+                + microEdge * uRefraction * 0.22f * (0.35f + 0.65f * primaryFresnel)
+            ) * uRimLight
+
+        val dispShift = 0.85f * safeDensity * uDispersion
+        val edgeR = exp(-max(0f, depth - dispShift * 0.5f) / max(1f, rimW * 0.55f)) * rimWin
+        val edgeB = exp(-(depth + dispShift * 0.5f) / max(1f, rimW * 0.55f)) * rimWin
+        val dispMix = microEdge * uDispersion * (0.30f + 0.70f * (primaryFresnel + grazingBounce))
+        fun mixScalar(a: Float, b: Float, m: Float): Float = a + (b - a) * m
+        val dispR = mixScalar(1f, 1f + 0.24f * (edgeR - microEdge + 0.06f), dispMix)
+        val dispG = mixScalar(1f, 1f + 0.04f * (microEdge - edgeB), dispMix)
+        val dispB = mixScalar(1f, 1f + 0.28f * (edgeB - edgeR + 0.08f), dispMix)
+
+        val baseR = if (isLightTheme) 1.0f else 0.96f
+        val baseG = if (isLightTheme) 1.0f else 0.98f
+        val baseB = 1.0f
+        val lightThemeAtten = if (isLightTheme) 0.84f else 1.0f
+        val touchEnergy = touchGaussian * (0.14f + 0.34f * microEdge) * safeTouchAlpha
+        val scale = rimEnergy * lightThemeAtten + touchEnergy
+
+        val glowR = (baseR * dispR * scale).coerceIn(0f, 1f) * insideMask
+        val glowG = (baseG * dispG * scale).coerceIn(0f, 1f) * insideMask
+        val glowB = (baseB * dispB * scale).coerceIn(0f, 1f) * insideMask
+        val glowA = maxOf(glowR, glowG, glowB).coerceIn(0f, 1f)
+
+        val tintA = if (suppressInteriorTint) {
+            0f
+        } else {
+            (tintAlpha + max(0f, planeSheen)).coerceIn(0f, 1f) * insideMask
+        }
+        return (glowA + tintA * (1f - glowA)).coerceIn(0f, 1f)
     }
 }
 
