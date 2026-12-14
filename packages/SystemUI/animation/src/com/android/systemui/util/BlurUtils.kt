@@ -34,7 +34,7 @@ class BlurUtils(
 ) {
     val minBlurRadius = resources.getDimensionPixelSize(R.dimen.min_window_blur_radius)
     val maxBlurRadius = resources.getDimensionPixelSize(R.dimen.max_window_blur_radius)
-    private val blurEnabledByDefault = SystemProperties.getBoolean("ro.custom.blur.enable", false)
+    private val blurEnabledByDefault = SystemProperties.getBoolean("ro.custom.blur.enable", true)
     private var cachedBlursSupported: Boolean? = null
     private var lastAppliedBlur = 0
     private var earlyWakeupEnabled = false
