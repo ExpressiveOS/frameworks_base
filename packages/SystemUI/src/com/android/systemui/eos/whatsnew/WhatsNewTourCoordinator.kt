@@ -13,6 +13,7 @@ import android.database.ContentObserver
 import android.os.Build
 import android.os.SystemProperties
 import android.os.UserHandle
+import android.os.UserManager
 import android.provider.Settings
 import android.telecom.TelecomManager
 import android.telephony.TelephonyCallback
@@ -56,6 +57,18 @@ class WhatsNewTourCoordinator @VisibleForTesting constructor(
         } catch (_: Throwable) {
             false
         }
+    },
+    private val existingUserIdsProvider: () -> Collection<Int> = {
+        val ids = LinkedHashSet<Int>()
+        try {
+            userTracker.userProfiles.forEach { ids.add(it.id) }
+        } catch (_: Throwable) {}
+        try {
+            context.getSystemService(UserManager::class.java)
+                ?.aliveUsers
+                ?.forEach { ids.add(it.id) }
+        } catch (_: Throwable) {}
+        ids
     },
     private val activityStarter: (Intent, UserHandle) -> Unit,
 ) : CoreStartable,
@@ -162,6 +175,14 @@ class WhatsNewTourCoordinator @VisibleForTesting constructor(
         }
     }
 
+    private val bootCountObserver = object : ContentObserver(null) {
+        override fun onChange(selfChange: Boolean) {
+            mainExecutor.execute {
+                restampLaunchedUsersForCurrentBoot()
+            }
+        }
+    }
+
     private val userTrackerCallback = object : UserTracker.Callback {
         override fun onUserChanged(newUser: Int, userContext: Context) {
             if (!isStarted) return
@@ -176,6 +197,7 @@ class WhatsNewTourCoordinator @VisibleForTesting constructor(
         if (isStarted) return
         isStarted = true
 
+        preclassifyExistingUsersOnUpgradeBoot()
         observeUser(userTracker.userId)
         deviceProvisionedController.addCallback(this)
         keyguardStateController.addCallback(this)
@@ -185,6 +207,10 @@ class WhatsNewTourCoordinator @VisibleForTesting constructor(
             Settings.Secure.EOS_WHATS_NEW_SEEN_REV,
             seenRevObserver,
             UserHandle.USER_ALL,
+        )
+        globalSettings.registerContentObserverAsync(
+            Settings.Global.BOOT_COUNT,
+            bootCountObserver,
         )
 
         evaluateLaunch()
@@ -201,6 +227,7 @@ class WhatsNewTourCoordinator @VisibleForTesting constructor(
         wakefulnessLifecycle.removeObserver(this)
         userTracker.removeCallback(userTrackerCallback)
         secureSettings.unregisterContentObserverAsync(seenRevObserver)
+        globalSettings.unregisterContentObserverAsync(bootCountObserver)
     }
 
     override fun onDeviceProvisionedChanged() {
@@ -253,12 +280,58 @@ class WhatsNewTourCoordinator @VisibleForTesting constructor(
     override fun dump(pw: PrintWriter, args: Array<out String>) {
         val userId = userTracker.userId
         val seenRev = readSeenRev(userId)
-        val mode = resolveInstallMode(userId, seenRev)
+        val mode = peekInstallModeForDump(userId, seenRev)
         val launched = hasLaunchedThisBoot(userId)
         pw.println(
             "WhatsNewTourCoordinator: latestRev=${WhatsNewTourContract.LATEST_CATALOG_REV} " +
                 "userId=$userId seenRev=$seenRev mode=$mode launchedThisBoot=$launched"
         )
+    }
+
+    private fun preclassifyExistingUsersOnUpgradeBoot() {
+        if (!isDeviceUpgradingSafe()) return
+        val candidateIds = LinkedHashSet<Int>()
+        candidateIds.add(userTracker.userId)
+        runCatching { userTracker.userProfiles.forEach { candidateIds.add(it.id) } }
+        runCatching { existingUserIdsProvider().forEach { candidateIds.add(it) } }
+        for (uid in candidateIds) {
+            if (uid < 0) continue
+            val seenRev = readSeenRev(uid)
+            if (seenRev < WhatsNewTourContract.LATEST_CATALOG_REV) {
+                val persisted = readPersistedInstallMode(uid)
+                if (persisted.isNullOrEmpty()) {
+                    writePersistedInstallModeIfChanged(
+                        uid,
+                        persisted,
+                        WhatsNewTourContract.MODE_UPDATE,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun restampLaunchedUsersForCurrentBoot() {
+        if (!isStarted || launchedThisBootUsers.isEmpty()) return
+        val currentBootCount = readCurrentBootCount()
+        if (currentBootCount <= 0) return
+        for (uid in launchedThisBootUsers) {
+            val lastBoot = runCatching {
+                secureSettings.getIntForUser(
+                    Settings.Secure.EOS_WHATS_NEW_LAST_BOOT_COUNT,
+                    -1,
+                    uid,
+                )
+            }.getOrDefault(-1)
+            if (lastBoot != currentBootCount) {
+                runCatching {
+                    secureSettings.putIntForUser(
+                        Settings.Secure.EOS_WHATS_NEW_LAST_BOOT_COUNT,
+                        currentBootCount,
+                        uid,
+                    )
+                }
+            }
+        }
     }
 
     private fun observeUser(userId: Int) {
@@ -283,7 +356,8 @@ class WhatsNewTourCoordinator @VisibleForTesting constructor(
 
         val firstObservation = observedUsers.add(userId)
         val setupDone = deviceProvisionedController.isUserSetup(userId)
-        if (!setupDone) {
+        val upgrading = isDeviceUpgradingSafe()
+        if (!setupDone && !upgrading) {
             cleanInstallUsers.add(userId)
             writePersistedInstallModeIfChanged(
                 userId,
@@ -304,14 +378,14 @@ class WhatsNewTourCoordinator @VisibleForTesting constructor(
             )
             return
         }
-        if (persisted.isNullOrEmpty() && firstObservation) {
-            if (isDeviceUpgradingSafe()) {
+        if (persisted.isNullOrEmpty() && (firstObservation || upgrading)) {
+            if (upgrading) {
                 writePersistedInstallModeIfChanged(
                     userId,
                     persisted,
                     WhatsNewTourContract.MODE_UPDATE,
                 )
-            } else if (readSeenBuild(userId).isNullOrEmpty()) {
+            } else if (setupDone && readSeenBuild(userId).isNullOrEmpty()) {
                 cleanInstallUsers.add(userId)
                 writePersistedInstallModeIfChanged(
                     userId,
@@ -358,6 +432,7 @@ class WhatsNewTourCoordinator @VisibleForTesting constructor(
         }.getOrDefault(-1)
 
     private fun hasLaunchedThisBoot(userId: Int): Boolean {
+        if (userId in launchedThisBootUsers) return true
         val currentBootCount = readCurrentBootCount()
         if (currentBootCount > 0) {
             val lastBoot = runCatching {
@@ -367,10 +442,25 @@ class WhatsNewTourCoordinator @VisibleForTesting constructor(
                     userId,
                 )
             }.getOrDefault(-1)
-            if (lastBoot == currentBootCount) return true
-            if (lastBoot > 0) return false
+            return lastBoot == currentBootCount
         }
-        return userId in launchedThisBootUsers
+        return false
+    }
+
+    @VisibleForTesting
+    internal fun peekInstallModeForDump(userId: Int, seenRev: Int = readSeenRev(userId)): String {
+        if (seenRev > 0) {
+            return WhatsNewTourContract.MODE_UPDATE
+        }
+        val persisted = readPersistedInstallMode(userId)
+        return if (
+            userId in cleanInstallUsers ||
+            persisted == WhatsNewTourContract.MODE_CLEAN_INSTALL
+        ) {
+            WhatsNewTourContract.MODE_CLEAN_INSTALL
+        } else {
+            WhatsNewTourContract.MODE_UPDATE
+        }
     }
 
     @VisibleForTesting

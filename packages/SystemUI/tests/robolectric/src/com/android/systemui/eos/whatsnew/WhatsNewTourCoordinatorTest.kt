@@ -224,6 +224,7 @@ class WhatsNewTourCoordinatorTest : SysuiTestCase() {
 
     @Test
     fun cleanInstallZeroToOneSetupTransition_persistsCleanInstallModeAndRecoversAcrossRestart() {
+        deviceUpgrading = false
         deviceProvisioned = false
         userSetupByUser[0] = false
         keyguardShowing = false
@@ -332,6 +333,7 @@ class WhatsNewTourCoordinatorTest : SysuiTestCase() {
 
     @Test
     fun secondaryUserIsolationAndMissingActivitySafety_doNotCrashOrLeakAcrossUsers() {
+        deviceUpgrading = false
         // User 0 already saw rev 1; secondary user 10 is brand new (userSetup=false).
         secureSettings.putIntForUser(
             Settings.Secure.EOS_WHATS_NEW_SEEN_REV,
@@ -549,5 +551,111 @@ class WhatsNewTourCoordinatorTest : SysuiTestCase() {
         assertThat(launchedTours).isEmpty()
         advanceTime(WhatsNewTourContract.LAUNCH_SETTLE_DELAY_MS)
         assertThat(launchedTours).hasSize(1)
+    }
+
+    @Test
+    fun bootCountIncrementAfterEarlyLaunch_doesNotRelaunchInSameProcessAndRestampsBootCount() {
+        globalSettings.putInt(Settings.Global.BOOT_COUNT, 4)
+        val first = createCoordinator()
+        first.start()
+        advanceTime(WhatsNewTourContract.LAUNCH_SETTLE_DELAY_MS)
+
+        assertThat(launchedTours).hasSize(1)
+        assertThat(
+            secureSettings.getIntForUser(Settings.Secure.EOS_WHATS_NEW_LAST_BOOT_COUNT, -1, 0)
+        ).isEqualTo(4)
+
+        // ActivityManagerService.finishBooting() bumps BOOT_COUNT from 4 -> 5 after SystemUI.start().
+        globalSettings.putInt(Settings.Global.BOOT_COUNT, 5)
+        executor.runAllReady()
+
+        // Subsequent lock -> unlock -> wake in the same SystemUI process must NOT relaunch.
+        keyguardShowing = true
+        keyguardCallbacks.toList().forEach { it.onKeyguardShowingChanged() }
+        keyguardShowing = false
+        keyguardCallbacks.toList().forEach { it.onKeyguardShowingChanged() }
+        wakeObservers.toList().forEach { it.onFinishedWakingUp() }
+        advanceTime(WhatsNewTourContract.LAUNCH_SETTLE_DELAY_MS + 1_000L)
+        assertThat(launchedTours).hasSize(1)
+
+        // BOOT_COUNT observer must have re-stamped EOS_WHATS_NEW_LAST_BOOT_COUNT = 5 so a later
+        // SystemUI crash/restart within boot 5 also skips duplicate launching.
+        assertThat(
+            secureSettings.getIntForUser(Settings.Secure.EOS_WHATS_NEW_LAST_BOOT_COUNT, -1, 0)
+        ).isEqualTo(5)
+        first.stop()
+
+        val restartedInBoot5 = createCoordinator()
+        restartedInBoot5.start()
+        advanceTime(WhatsNewTourContract.LAUNCH_SETTLE_DELAY_MS + 1_000L)
+        assertThat(launchedTours).hasSize(1)
+    }
+
+    @Test
+    fun dump_isStrictlyReadOnly_andUpgradeBootPreclassifiesSecondaryUsers() {
+        // 1. dump() must report mode=update when seen_rev > 0 WITHOUT mutating SecureSettings.
+        keyguardShowing = true
+        val coordinator = createCoordinator()
+        coordinator.start()
+        executor.runAllReady()
+
+        // Inject stale state directly without running evaluateLaunch(), then call dump().
+        secureSettings.putIntForUser(Settings.Secure.EOS_WHATS_NEW_SEEN_REV, 1, 0)
+        secureSettings.putStringForUser(
+            Settings.Secure.EOS_WHATS_NEW_INSTALL_MODE,
+            WhatsNewTourContract.MODE_CLEAN_INSTALL,
+            0,
+        )
+        val sw = StringWriter()
+        coordinator.dump(PrintWriter(sw), emptyArray())
+        assertThat(sw.toString()).contains("seenRev=1 mode=update")
+        assertThat(
+            secureSettings.getStringForUser(Settings.Secure.EOS_WHATS_NEW_INSTALL_MODE, 0)
+        ).isEqualTo(WhatsNewTourContract.MODE_CLEAN_INSTALL)
+        coordinator.stop()
+
+        // 2. OTA upgrade boot pre-classifies all existing users (0 and secondary user 10) as
+        // "update" and never misclassifies transient !isUserSetup during upgrade boot as clean_install.
+        launchedTours.clear()
+        secureSettings = FakeSettings()
+        globalSettings.putInt(Settings.Global.BOOT_COUNT, 30)
+        deviceUpgrading = true
+        keyguardShowing = true
+        userSetupByUser[0] = false // transient uninitialized DeviceProvisionedController at boot
+        userSetupByUser[10] = true
+        userTracker.set(
+            listOf(UserInfo(0, "Owner", 0), UserInfo(10, "Secondary", 0)),
+            0,
+        )
+
+        val otaBoot = createCoordinator()
+        otaBoot.start()
+        executor.runAllReady()
+
+        assertThat(
+            secureSettings.getStringForUser(Settings.Secure.EOS_WHATS_NEW_INSTALL_MODE, 0)
+        ).isEqualTo(WhatsNewTourContract.MODE_UPDATE)
+        assertThat(
+            secureSettings.getStringForUser(Settings.Secure.EOS_WHATS_NEW_INSTALL_MODE, 10)
+        ).isEqualTo(WhatsNewTourContract.MODE_UPDATE)
+        otaBoot.stop()
+
+        // Subsequent boot (deviceUpgrading = false): switching to secondary user 10 launches "update".
+        globalSettings.putInt(Settings.Global.BOOT_COUNT, 31)
+        deviceUpgrading = false
+        keyguardShowing = false
+        userSetupByUser[0] = true
+        userTracker.set(
+            listOf(UserInfo(0, "Owner", 0), UserInfo(10, "Secondary", 0)),
+            1,
+        )
+        val laterBoot = createCoordinator()
+        laterBoot.start()
+        advanceTime(WhatsNewTourContract.LAUNCH_SETTLE_DELAY_MS)
+
+        assertThat(launchedTours).hasSize(1)
+        assertThat(launchedTours.single().user).isEqualTo(UserHandle.of(10))
+        assertThat(launchedTours.single().intent.getStringExtra(WhatsNewTourContract.EXTRA_TOUR_MODE))
+            .isEqualTo(WhatsNewTourContract.MODE_UPDATE)
     }
 }
