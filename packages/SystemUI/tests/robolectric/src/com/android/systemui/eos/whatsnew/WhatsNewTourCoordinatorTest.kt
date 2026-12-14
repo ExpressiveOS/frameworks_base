@@ -20,11 +20,13 @@ import com.android.systemui.settings.FakeUserTracker
 import com.android.systemui.statusbar.policy.DeviceProvisionedController
 import com.android.systemui.statusbar.policy.KeyguardStateController
 import com.android.systemui.util.concurrency.FakeExecutor
+import com.android.systemui.util.settings.FakeGlobalSettings
 import com.android.systemui.util.settings.FakeSettings
 import com.android.systemui.util.time.FakeSystemClock
 import com.google.common.truth.Truth.assertThat
 import java.io.PrintWriter
 import java.io.StringWriter
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -47,6 +49,7 @@ class WhatsNewTourCoordinatorTest : SysuiTestCase() {
     private lateinit var clock: FakeSystemClock
     private lateinit var executor: FakeExecutor
     private lateinit var secureSettings: FakeSettings
+    private lateinit var globalSettings: FakeGlobalSettings
     private lateinit var userTracker: FakeUserTracker
     private lateinit var deviceProvisionedController: DeviceProvisionedController
     private lateinit var keyguardStateController: KeyguardStateController
@@ -64,6 +67,7 @@ class WhatsNewTourCoordinatorTest : SysuiTestCase() {
     private var keyguardOccluded = false
     private var wakefulness = WakefulnessLifecycle.WAKEFULNESS_AWAKE
     private var inCall = false
+    private var deviceUpgrading = true
     private var buildVersion = "ExpressiveOS-17.0-20261213-kodiak-2.0"
     private var throwOnStart: RuntimeException? = null
 
@@ -74,6 +78,8 @@ class WhatsNewTourCoordinatorTest : SysuiTestCase() {
         clock = FakeSystemClock()
         executor = FakeExecutor(clock)
         secureSettings = FakeSettings()
+        globalSettings = FakeGlobalSettings(UnconfinedTestDispatcher())
+        globalSettings.putInt(Settings.Global.BOOT_COUNT, 7)
         userTracker = FakeUserTracker()
         userTracker.set(listOf(UserInfo(0, "Owner", 0)), 0)
 
@@ -90,6 +96,7 @@ class WhatsNewTourCoordinatorTest : SysuiTestCase() {
         keyguardOccluded = false
         wakefulness = WakefulnessLifecycle.WAKEFULNESS_AWAKE
         inCall = false
+        deviceUpgrading = true
         buildVersion = "ExpressiveOS-17.0-20261213-kodiak-2.0"
         throwOnStart = null
 
@@ -151,9 +158,11 @@ class WhatsNewTourCoordinatorTest : SysuiTestCase() {
             wakefulnessLifecycle = wakefulnessLifecycle,
             userTracker = userTracker,
             secureSettings = secureSettings,
+            globalSettings = globalSettings,
             telecomManager = null,
             buildVersionProvider = { buildVersion },
             inCallProvider = { inCall },
+            isDeviceUpgradingProvider = { deviceUpgrading },
             activityStarter = { intent, user ->
                 throwOnStart?.let { throw it }
                 launchedTours.add(LaunchedTour(intent, user))
@@ -368,5 +377,177 @@ class WhatsNewTourCoordinatorTest : SysuiTestCase() {
         assertThat(launched10.user).isEqualTo(UserHandle.of(10))
         assertThat(launched10.intent.getStringExtra(WhatsNewTourContract.EXTRA_TOUR_MODE))
             .isEqualTo(WhatsNewTourContract.MODE_CLEAN_INSTALL)
+    }
+
+    @Test
+    fun backupRestoredSeenRevWithStaleCleanInstall_clearsPersistedInstallMode() {
+        secureSettings.putIntForUser(
+            Settings.Secure.EOS_WHATS_NEW_SEEN_REV,
+            WhatsNewTourContract.LATEST_CATALOG_REV,
+            0,
+        )
+        secureSettings.putStringForUser(
+            Settings.Secure.EOS_WHATS_NEW_INSTALL_MODE,
+            WhatsNewTourContract.MODE_CLEAN_INSTALL,
+            0,
+        )
+
+        val coordinator = createCoordinator()
+        coordinator.start()
+        advanceTime(1_000L)
+
+        assertThat(launchedTours).isEmpty()
+        assertThat(
+            secureSettings.getStringForUser(Settings.Secure.EOS_WHATS_NEW_INSTALL_MODE, 0)
+        ).isEmpty()
+
+        // Even if a stale clean_install string exists when seen_rev > 0, resolveInstallMode
+        // always returns update and clears the stale clean_install marker.
+        secureSettings.putStringForUser(
+            Settings.Secure.EOS_WHATS_NEW_INSTALL_MODE,
+            WhatsNewTourContract.MODE_CLEAN_INSTALL,
+            0,
+        )
+        assertThat(coordinator.resolveInstallMode(userId = 0, seenRev = 1))
+            .isEqualTo(WhatsNewTourContract.MODE_UPDATE)
+        assertThat(
+            secureSettings.getStringForUser(Settings.Secure.EOS_WHATS_NEW_INSTALL_MODE, 0)
+        ).isEmpty()
+    }
+
+    @Test
+    fun bootCountGuard_suppressesDuplicateLaunchAcrossSystemUiProcessRestart_andRelaunchesOnNextBoot() {
+        globalSettings.putInt(Settings.Global.BOOT_COUNT, 12)
+        val first = createCoordinator()
+        first.start()
+        advanceTime(WhatsNewTourContract.LAUNCH_SETTLE_DELAY_MS)
+
+        assertThat(launchedTours).hasSize(1)
+        assertThat(
+            secureSettings.getIntForUser(Settings.Secure.EOS_WHATS_NEW_LAST_BOOT_COUNT, -1, 0)
+        ).isEqualTo(12)
+        first.stop()
+
+        // Simulated SystemUI crash/restart on the SAME boot (BOOT_COUNT == 12) must NOT relaunch.
+        val restartedSameBoot = createCoordinator()
+        restartedSameBoot.start()
+        advanceTime(WhatsNewTourContract.LAUNCH_SETTLE_DELAY_MS + 2_000L)
+        assertThat(launchedTours).hasSize(1)
+        restartedSameBoot.stop()
+
+        // Next device reboot (BOOT_COUNT == 13) while tour still incomplete (seen_rev == 0)
+        // DOES relaunch and updates EOS_WHATS_NEW_LAST_BOOT_COUNT to 13.
+        globalSettings.putInt(Settings.Global.BOOT_COUNT, 13)
+        val nextBoot = createCoordinator()
+        nextBoot.start()
+        advanceTime(WhatsNewTourContract.LAUNCH_SETTLE_DELAY_MS)
+        assertThat(launchedTours).hasSize(2)
+        assertThat(
+            secureSettings.getIntForUser(Settings.Secure.EOS_WHATS_NEW_LAST_BOOT_COUNT, -1, 0)
+        ).isEqualTo(13)
+    }
+
+    @Test
+    fun preProvisionedCleanFlashVsOtaUpgrade_usesIsDeviceUpgradingAndPersistsDurably() {
+        // Case 1: Minimal/provisioned clean flash (setupDone == true, seenRev == 0, seenBuild == null,
+        // isDeviceUpgrading == false) classifies and persists clean_install.
+        deviceUpgrading = false
+        val cleanCoord = createCoordinator()
+        cleanCoord.start()
+        advanceTime(WhatsNewTourContract.LAUNCH_SETTLE_DELAY_MS)
+
+        assertThat(
+            secureSettings.getStringForUser(Settings.Secure.EOS_WHATS_NEW_INSTALL_MODE, 0)
+        ).isEqualTo(WhatsNewTourContract.MODE_CLEAN_INSTALL)
+        assertThat(launchedTours).hasSize(1)
+        assertThat(launchedTours.single().intent.getStringExtra(WhatsNewTourContract.EXTRA_TOUR_MODE))
+            .isEqualTo(WhatsNewTourContract.MODE_CLEAN_INSTALL)
+        cleanCoord.stop()
+
+        // Case 2: OTA upgrade (isDeviceUpgrading == true) persists "update" immediately at boot
+        // even while locked, so a reboot before first unlock (where isDeviceUpgrading flips false)
+        // still launches in "update" mode.
+        launchedTours.clear()
+        secureSettings = FakeSettings()
+        globalSettings.putInt(Settings.Global.BOOT_COUNT, 20)
+        keyguardShowing = true
+        deviceUpgrading = true
+
+        val otaFirstBoot = createCoordinator()
+        otaFirstBoot.start()
+        executor.runAllReady()
+        assertThat(
+            secureSettings.getStringForUser(Settings.Secure.EOS_WHATS_NEW_INSTALL_MODE, 0)
+        ).isEqualTo(WhatsNewTourContract.MODE_UPDATE)
+        assertThat(launchedTours).isEmpty()
+        otaFirstBoot.stop()
+
+        // Reboot before unlocking -> BOOT_COUNT=21, isDeviceUpgrading=false, then unlock.
+        globalSettings.putInt(Settings.Global.BOOT_COUNT, 21)
+        deviceUpgrading = false
+        keyguardShowing = false
+        val otaSecondBoot = createCoordinator()
+        otaSecondBoot.start()
+        advanceTime(WhatsNewTourContract.LAUNCH_SETTLE_DELAY_MS)
+
+        assertThat(launchedTours).hasSize(1)
+        assertThat(launchedTours.single().intent.getStringExtra(WhatsNewTourContract.EXTRA_TOUR_MODE))
+            .isEqualTo(WhatsNewTourContract.MODE_UPDATE)
+    }
+
+    @Test
+    fun activeCallPolling_backsOffFrom2sTo10sTo30s() {
+        assertThat(WhatsNewTourCoordinator.pollDelayMsForAttempt(0)).isEqualTo(2_000L)
+        assertThat(WhatsNewTourCoordinator.pollDelayMsForAttempt(1)).isEqualTo(10_000L)
+        assertThat(WhatsNewTourCoordinator.pollDelayMsForAttempt(2)).isEqualTo(30_000L)
+        assertThat(WhatsNewTourCoordinator.pollDelayMsForAttempt(15)).isEqualTo(30_000L)
+
+        var callChecks = 0
+        inCall = true
+        val coordinator = WhatsNewTourCoordinator(
+            context = mContext,
+            mainExecutor = executor,
+            deviceProvisionedController = deviceProvisionedController,
+            keyguardStateController = keyguardStateController,
+            wakefulnessLifecycle = wakefulnessLifecycle,
+            userTracker = userTracker,
+            secureSettings = secureSettings,
+            globalSettings = globalSettings,
+            telecomManager = null,
+            buildVersionProvider = { buildVersion },
+            inCallProvider = {
+                callChecks++
+                inCall
+            },
+            isDeviceUpgradingProvider = { true },
+            activityStarter = { intent, user ->
+                launchedTours.add(LaunchedTour(intent, user))
+            },
+        ).also { activeCoordinator = it }
+
+        coordinator.start()
+        assertThat(callChecks).isEqualTo(1)
+
+        // Attempt 0 fires at +2s (not +1.9s).
+        advanceTime(1_900L)
+        assertThat(callChecks).isEqualTo(1)
+        advanceTime(100L)
+        assertThat(callChecks).isEqualTo(2)
+
+        // Attempt 1 backs off to +10s (does not wake at +2s).
+        advanceTime(9_900L)
+        assertThat(callChecks).isEqualTo(2)
+        advanceTime(100L)
+        assertThat(callChecks).isEqualTo(3)
+
+        // Attempt 2+ backs off to +30s; hanging up before +30s launches after that poll + settle.
+        advanceTime(29_900L)
+        assertThat(callChecks).isEqualTo(3)
+        inCall = false
+        advanceTime(100L)
+        assertThat(callChecks).isEqualTo(4)
+        assertThat(launchedTours).isEmpty()
+        advanceTime(WhatsNewTourContract.LAUNCH_SETTLE_DELAY_MS)
+        assertThat(launchedTours).hasSize(1)
     }
 }

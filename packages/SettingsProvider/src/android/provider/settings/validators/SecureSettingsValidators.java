@@ -605,5 +605,6 @@ public class SecureSettingsValidators {
         VALIDATORS.put(
                 Secure.EOS_WHATS_NEW_INSTALL_MODE,
                 new DiscreteValueValidator(new String[] {"", "update", "clean_install"}));
+        VALIDATORS.put(Secure.EOS_WHATS_NEW_LAST_BOOT_COUNT, NON_NEGATIVE_INTEGER_VALIDATOR);
     }
 }

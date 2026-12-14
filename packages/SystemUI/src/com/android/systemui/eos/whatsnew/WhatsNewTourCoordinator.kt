@@ -28,6 +28,7 @@ import com.android.systemui.settings.UserTracker
 import com.android.systemui.statusbar.policy.DeviceProvisionedController
 import com.android.systemui.statusbar.policy.KeyguardStateController
 import com.android.systemui.util.concurrency.DelayableExecutor
+import com.android.systemui.util.settings.GlobalSettings
 import com.android.systemui.util.settings.SecureSettings
 import java.io.PrintWriter
 import javax.inject.Inject
@@ -45,9 +46,17 @@ class WhatsNewTourCoordinator @VisibleForTesting constructor(
     private val wakefulnessLifecycle: WakefulnessLifecycle,
     private val userTracker: UserTracker,
     private val secureSettings: SecureSettings,
+    private val globalSettings: GlobalSettings,
     @Nullable private val telecomManager: TelecomManager?,
     private val buildVersionProvider: () -> String,
     private val inCallProvider: () -> Boolean,
+    private val isDeviceUpgradingProvider: () -> Boolean = {
+        try {
+            context.packageManager.isDeviceUpgrading
+        } catch (_: Throwable) {
+            false
+        }
+    },
     private val activityStarter: (Intent, UserHandle) -> Unit,
 ) : CoreStartable,
     DeviceProvisionedController.DeviceProvisionedListener,
@@ -63,6 +72,7 @@ class WhatsNewTourCoordinator @VisibleForTesting constructor(
         wakefulnessLifecycle: WakefulnessLifecycle,
         userTracker: UserTracker,
         secureSettings: SecureSettings,
+        globalSettings: GlobalSettings,
         @Nullable telecomManager: TelecomManager?,
     ) : this(
         context = context,
@@ -72,6 +82,7 @@ class WhatsNewTourCoordinator @VisibleForTesting constructor(
         wakefulnessLifecycle = wakefulnessLifecycle,
         userTracker = userTracker,
         secureSettings = secureSettings,
+        globalSettings = globalSettings,
         telecomManager = telecomManager,
         buildVersionProvider = {
             SystemProperties.get(PROP_EOS_BUILD_VERSION, Build.DISPLAY)
@@ -79,6 +90,13 @@ class WhatsNewTourCoordinator @VisibleForTesting constructor(
         inCallProvider = {
             try {
                 telecomManager?.isInCall == true
+            } catch (_: Throwable) {
+                false
+            }
+        },
+        isDeviceUpgradingProvider = {
+            try {
+                context.packageManager.isDeviceUpgrading
             } catch (_: Throwable) {
                 false
             }
@@ -91,8 +109,18 @@ class WhatsNewTourCoordinator @VisibleForTesting constructor(
     companion object {
         private const val TAG = "WhatsNewTourCoordinator"
         private const val PROP_EOS_BUILD_VERSION = "ro.expressiveos.build.version"
-        private const val IN_CALL_RETRY_POLL_MS = 2_000L
+        private const val IN_CALL_POLL_STEP_0_MS = 2_000L
+        private const val IN_CALL_POLL_STEP_1_MS = 10_000L
+        private const val IN_CALL_POLL_STEP_STEADY_MS = 30_000L
         private const val MAX_IN_CALL_POLL_ATTEMPTS = 900
+
+        @VisibleForTesting
+        internal fun pollDelayMsForAttempt(attemptIndexZeroBased: Int): Long =
+            when (attemptIndexZeroBased) {
+                0 -> IN_CALL_POLL_STEP_0_MS
+                1 -> IN_CALL_POLL_STEP_1_MS
+                else -> IN_CALL_POLL_STEP_STEADY_MS
+            }
     }
 
     private val observedUsers: MutableSet<Int> = LinkedHashSet()
@@ -105,6 +133,7 @@ class WhatsNewTourCoordinator @VisibleForTesting constructor(
     private var cancelPendingCallPoll: Runnable? = null
     private var inCallPollAttempts: Int = 0
     private var telephonyCallbackRegistered: Boolean = false
+    private var sawActiveTelephonyCallState: Boolean = false
 
     private val telephonyManager: TelephonyManager? by lazy {
         runCatching { context.getSystemService(TelephonyManager::class.java) }.getOrNull()
@@ -113,7 +142,11 @@ class WhatsNewTourCoordinator @VisibleForTesting constructor(
     private val callStateCallback =
         object : TelephonyCallback(), TelephonyCallback.CallStateListener {
             override fun onCallStateChanged(state: Int) {
-                if (isStarted && state == TelephonyManager.CALL_STATE_IDLE) {
+                if (!isStarted) return
+                if (state != TelephonyManager.CALL_STATE_IDLE) {
+                    sawActiveTelephonyCallState = true
+                } else if (sawActiveTelephonyCallState) {
+                    sawActiveTelephonyCallState = false
                     evaluateLaunch()
                 }
             }
@@ -178,12 +211,7 @@ class WhatsNewTourCoordinator @VisibleForTesting constructor(
 
     override fun onUserSetupChanged() {
         if (!isStarted) return
-        val userId = userTracker.userId
-        if (userId in cleanInstallUsers && deviceProvisionedController.isUserSetup(userId)) {
-            persistCleanInstallMode(userId)
-        } else {
-            observeUser(userId)
-        }
+        observeUser(userTracker.userId)
         evaluateLaunch()
     }
 
@@ -225,8 +253,8 @@ class WhatsNewTourCoordinator @VisibleForTesting constructor(
     override fun dump(pw: PrintWriter, args: Array<out String>) {
         val userId = userTracker.userId
         val seenRev = readSeenRev(userId)
-        val mode = resolveInstallMode(userId)
-        val launched = userId in launchedThisBootUsers
+        val mode = resolveInstallMode(userId, seenRev)
+        val launched = hasLaunchedThisBoot(userId)
         pw.println(
             "WhatsNewTourCoordinator: latestRev=${WhatsNewTourContract.LATEST_CATALOG_REV} " +
                 "userId=$userId seenRev=$seenRev mode=$mode launchedThisBoot=$launched"
@@ -234,26 +262,76 @@ class WhatsNewTourCoordinator @VisibleForTesting constructor(
     }
 
     private fun observeUser(userId: Int) {
-        val persistedClean = readPersistedInstallMode(userId) ==
-            WhatsNewTourContract.MODE_CLEAN_INSTALL
-        if (persistedClean) {
-            cleanInstallUsers.add(userId)
+        val seenRev = readSeenRev(userId)
+        val persisted = readPersistedInstallMode(userId)
+        if (seenRev >= WhatsNewTourContract.LATEST_CATALOG_REV) {
+            cleanInstallUsers.remove(userId)
+            if (!persisted.isNullOrEmpty()) {
+                writePersistedInstallModeIfChanged(userId, persisted, "")
+            }
+            observedUsers.add(userId)
+            return
         }
+        if (seenRev > 0) {
+            cleanInstallUsers.remove(userId)
+            if (persisted == WhatsNewTourContract.MODE_CLEAN_INSTALL) {
+                writePersistedInstallModeIfChanged(userId, persisted, "")
+            }
+            observedUsers.add(userId)
+            return
+        }
+
         val firstObservation = observedUsers.add(userId)
         val setupDone = deviceProvisionedController.isUserSetup(userId)
-        if (!setupDone && (firstObservation || userId !in cleanInstallUsers)) {
+        if (!setupDone) {
             cleanInstallUsers.add(userId)
-            persistCleanInstallMode(userId)
-        } else if (!setupDone) {
-            persistCleanInstallMode(userId)
+            writePersistedInstallModeIfChanged(
+                userId,
+                persisted,
+                WhatsNewTourContract.MODE_CLEAN_INSTALL,
+            )
+            return
+        }
+        if (persisted == WhatsNewTourContract.MODE_CLEAN_INSTALL) {
+            cleanInstallUsers.add(userId)
+            return
+        }
+        if (userId in cleanInstallUsers) {
+            writePersistedInstallModeIfChanged(
+                userId,
+                persisted,
+                WhatsNewTourContract.MODE_CLEAN_INSTALL,
+            )
+            return
+        }
+        if (persisted.isNullOrEmpty() && firstObservation) {
+            if (isDeviceUpgradingSafe()) {
+                writePersistedInstallModeIfChanged(
+                    userId,
+                    persisted,
+                    WhatsNewTourContract.MODE_UPDATE,
+                )
+            } else if (readSeenBuild(userId).isNullOrEmpty()) {
+                cleanInstallUsers.add(userId)
+                writePersistedInstallModeIfChanged(
+                    userId,
+                    persisted,
+                    WhatsNewTourContract.MODE_CLEAN_INSTALL,
+                )
+            }
         }
     }
 
-    private fun persistCleanInstallMode(userId: Int) {
+    private fun writePersistedInstallModeIfChanged(
+        userId: Int,
+        currentPersisted: String?,
+        nextValue: String,
+    ) {
+        if (currentPersisted == nextValue) return
         runCatching {
             secureSettings.putStringForUser(
                 Settings.Secure.EOS_WHATS_NEW_INSTALL_MODE,
-                WhatsNewTourContract.MODE_CLEAN_INSTALL,
+                nextValue,
                 userId,
             )
         }
@@ -264,21 +342,59 @@ class WhatsNewTourCoordinator @VisibleForTesting constructor(
             secureSettings.getStringForUser(Settings.Secure.EOS_WHATS_NEW_INSTALL_MODE, userId)
         }.getOrNull()
 
+    private fun readSeenBuild(userId: Int): String? =
+        runCatching {
+            secureSettings.getStringForUser(Settings.Secure.EOS_WHATS_NEW_SEEN_BUILD, userId)
+        }.getOrNull()
+
     private fun readSeenRev(userId: Int): Int =
         runCatching {
             secureSettings.getIntForUser(Settings.Secure.EOS_WHATS_NEW_SEEN_REV, 0, userId)
         }.getOrDefault(0)
 
-    private fun resolveInstallMode(userId: Int): String {
+    private fun readCurrentBootCount(): Int =
+        runCatching {
+            globalSettings.getInt(Settings.Global.BOOT_COUNT, -1)
+        }.getOrDefault(-1)
+
+    private fun hasLaunchedThisBoot(userId: Int): Boolean {
+        val currentBootCount = readCurrentBootCount()
+        if (currentBootCount > 0) {
+            val lastBoot = runCatching {
+                secureSettings.getIntForUser(
+                    Settings.Secure.EOS_WHATS_NEW_LAST_BOOT_COUNT,
+                    -1,
+                    userId,
+                )
+            }.getOrDefault(-1)
+            if (lastBoot == currentBootCount) return true
+            if (lastBoot > 0) return false
+        }
+        return userId in launchedThisBootUsers
+    }
+
+    @VisibleForTesting
+    internal fun resolveInstallMode(userId: Int, seenRev: Int = readSeenRev(userId)): String {
+        val persisted = readPersistedInstallMode(userId)
+        if (seenRev > 0) {
+            cleanInstallUsers.remove(userId)
+            if (persisted == WhatsNewTourContract.MODE_CLEAN_INSTALL) {
+                writePersistedInstallModeIfChanged(userId, persisted, "")
+            }
+            return WhatsNewTourContract.MODE_UPDATE
+        }
         return if (
             userId in cleanInstallUsers ||
-            readPersistedInstallMode(userId) == WhatsNewTourContract.MODE_CLEAN_INSTALL
+            persisted == WhatsNewTourContract.MODE_CLEAN_INSTALL
         ) {
             WhatsNewTourContract.MODE_CLEAN_INSTALL
         } else {
             WhatsNewTourContract.MODE_UPDATE
         }
     }
+
+    private fun isDeviceUpgradingSafe(): Boolean =
+        runCatching { isDeviceUpgradingProvider() }.getOrDefault(false)
 
     private fun isDeviceAwake(): Boolean {
         val w = wakefulnessLifecycle.wakefulness
@@ -299,7 +415,7 @@ class WhatsNewTourCoordinator @VisibleForTesting constructor(
         observeUser(userId)
 
         val nonCallGatesReady =
-            userId !in launchedThisBootUsers &&
+            !hasLaunchedThisBoot(userId) &&
                 deviceProvisionedController.isDeviceProvisioned &&
                 deviceProvisionedController.isUserSetup(userId) &&
                 !keyguardStateController.isShowing &&
@@ -344,7 +460,7 @@ class WhatsNewTourCoordinator @VisibleForTesting constructor(
         }
         val seenRev = readSeenRev(userId)
         val readyExceptCall =
-            userId !in launchedThisBootUsers &&
+            !hasLaunchedThisBoot(userId) &&
                 deviceProvisionedController.isDeviceProvisioned &&
                 deviceProvisionedController.isUserSetup(userId) &&
                 !keyguardStateController.isShowing &&
@@ -360,8 +476,7 @@ class WhatsNewTourCoordinator @VisibleForTesting constructor(
             return
         }
 
-        launchedThisBootUsers.add(userId)
-        val mode = resolveInstallMode(userId)
+        val mode = resolveInstallMode(userId, seenRev)
         val buildVersion = runCatching { buildVersionProvider() }
             .getOrDefault("")
             .ifBlank { Build.DISPLAY.orEmpty() }
@@ -379,40 +494,50 @@ class WhatsNewTourCoordinator @VisibleForTesting constructor(
             .putExtra(WhatsNewTourContract.EXTRA_FROM_REV, seenRev)
             .putExtra(WhatsNewTourContract.EXTRA_BUILD_VERSION, buildVersion)
 
+        val currentBootCount = readCurrentBootCount()
         try {
             activityStarter(intent, UserHandle.of(userId))
+            launchedThisBootUsers.add(userId)
+            if (currentBootCount > 0) {
+                runCatching {
+                    secureSettings.putIntForUser(
+                        Settings.Secure.EOS_WHATS_NEW_LAST_BOOT_COUNT,
+                        currentBootCount,
+                        userId,
+                    )
+                }
+            }
         } catch (e: ActivityNotFoundException) {
-            launchedThisBootUsers.remove(userId)
             Log.w(TAG, "WhatsNewTourActivity not found for user $userId", e)
         } catch (e: SecurityException) {
-            launchedThisBootUsers.remove(userId)
             Log.w(TAG, "SecurityException starting WhatsNewTourActivity for user $userId", e)
         } catch (t: Throwable) {
-            launchedThisBootUsers.remove(userId)
             Log.w(TAG, "Failed to launch WhatsNewTourActivity for user $userId", t)
         }
     }
 
     private fun scheduleCallDeferralWatch() {
         if (!telephonyCallbackRegistered) {
-            telephonyCallbackRegistered = runCatching {
-                val tm = telephonyManager
-                if (tm != null) {
+            val tm = telephonyManager
+            if (tm != null) {
+                telephonyCallbackRegistered = true
+                sawActiveTelephonyCallState = false
+                try {
                     tm.registerTelephonyCallback(mainExecutor, callStateCallback)
-                    true
-                } else {
-                    false
+                } catch (_: Throwable) {
+                    telephonyCallbackRegistered = false
                 }
-            }.getOrDefault(false)
+            }
         }
         if (cancelPendingCallPoll == null && inCallPollAttempts < MAX_IN_CALL_POLL_ATTEMPTS) {
+            val delayMs = pollDelayMsForAttempt(inCallPollAttempts)
             inCallPollAttempts++
             cancelPendingCallPoll = mainExecutor.executeDelayed(
                 {
                     cancelPendingCallPoll = null
                     evaluateLaunch()
                 },
-                IN_CALL_RETRY_POLL_MS,
+                delayMs,
             )
         }
     }
@@ -421,6 +546,7 @@ class WhatsNewTourCoordinator @VisibleForTesting constructor(
         cancelPendingCallPoll?.run()
         cancelPendingCallPoll = null
         inCallPollAttempts = 0
+        sawActiveTelephonyCallState = false
         if (telephonyCallbackRegistered) {
             runCatching { telephonyManager?.unregisterTelephonyCallback(callStateCallback) }
             telephonyCallbackRegistered = false

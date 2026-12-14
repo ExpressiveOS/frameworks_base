@@ -15926,6 +15926,16 @@ public final class Settings {
         @Hide
         @Readable
         public static final String EOS_WHATS_NEW_INSTALL_MODE = "eos_whats_new_install_mode";
+
+        /**
+         * Last {@link Global#BOOT_COUNT} on which SystemUI launched the ExpressiveOS What's New
+         * onboarding tour for this user, preventing duplicate auto-launches across SystemUI
+         * process restarts within the same boot.
+         */
+        @Hide
+        @Readable
+        public static final String EOS_WHATS_NEW_LAST_BOOT_COUNT =
+                "eos_whats_new_last_boot_count";
         @Hide
         @Readable
         public static final String QS_SHOW_BRIGHTNESS_SLIDER = "qs_show_brightness_slider";
