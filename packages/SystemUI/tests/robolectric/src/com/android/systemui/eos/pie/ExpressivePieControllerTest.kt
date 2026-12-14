@@ -1643,6 +1643,38 @@ class ExpressivePieControllerTest : SysuiTestCase() {
             geomView.dismissImmediate()
             geomBmp.recycle()
 
+            // Runtime density update (1.0f -> 3.0f after construction) must dynamically scale the
+            // 9dp fillet radius from 9px to 27px so (rOut - 6px, startRad + 6px/rOut) is filleted out.
+            val mdpiCfg =
+                Configuration(mContext.resources.configuration).apply { densityDpi = 160 }
+            val dynDensityView = ExpressivePieView(mContext.createConfigurationContext(mdpiCfg))
+            dynDensityView.resources.displayMetrics.density = 3.0f
+            dynDensityView.resources.displayMetrics.densityDpi = 480
+            dynDensityView.show(
+                config = classicThreeSliceCfg,
+                pivotX = pivotX,
+                pivotY = pivotY,
+                onRightEdge = false,
+                viewportWidth = 800,
+                viewportHeight = 800,
+                batteryPercent = 90,
+                powerSaveMode = false,
+            )
+            dynDensityView.measure(
+                View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
+            )
+            dynDensityView.layout(0, 0, 800, 800)
+            val dynBmp = Bitmap.createBitmap(800, 800, Bitmap.Config.ARGB_8888)
+            dynDensityView.draw(Canvas(dynBmp))
+            val dynROut = dynDensityView.currentRadii.innerMaxPx
+            val dynAngle = startRad + (6.0 / dynROut.toDouble())
+            val dynX = kotlin.math.floor(pivotX + (dynROut - 6f) * cos(dynAngle).toFloat()).toInt()
+            val dynY = kotlin.math.floor(pivotY + (dynROut - 6f) * sin(dynAngle).toFloat()).toInt()
+            assertThat(Color.alpha(dynBmp.getPixel(dynX, dynY))).isEqualTo(0)
+            dynDensityView.dismissImmediate()
+            dynBmp.recycle()
+
             // Frosted platter tint verification in light (0x22FFFFFF) and dark (0x18FFFFFF) themes.
             val frostedCfg = PieConfig(
                 enabled = true,

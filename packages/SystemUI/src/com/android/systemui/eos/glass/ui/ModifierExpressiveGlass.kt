@@ -12,6 +12,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -307,10 +308,11 @@ private fun resolveOutlineClipPath(
         }
         is Outline.Generic -> {
             val b = outline.path.getBounds()
-            val autoR = if (cornerRadiusFallbackPx > 0f) {
-                cornerRadiusFallbackPx
-            } else {
-                (minOf(b.width, b.height) * 0.5f).coerceAtLeast(0f)
+            val minor = minOf(b.width, b.height).coerceAtLeast(0f)
+            val autoR = when {
+                cornerRadiusFallbackPx > 0f -> cornerRadiusFallbackPx
+                shape is CutCornerShape -> minOf(2f * density.density, minor * 0.1f)
+                else -> minor * 0.5f
             }
             outRadii[0] = autoR
             outRadii[1] = autoR
@@ -448,6 +450,7 @@ fun Modifier.expressiveGlass(
     cornerRadiusFallbackPx: Float = 0f,
     applyBackdropTint: Boolean = surface != GlassSurface.QS_TILES,
     specOverride: ExpressiveGlassSpec? = null,
+    cornerRadiusFallbackProvider: (() -> Float)? = null,
 ): Modifier {
     if (repository == null && specOverride == null) return this
     val repoSpec = repository?.spec?.collectAsState()?.value
@@ -529,12 +532,19 @@ fun Modifier.expressiveGlass(
                 drawContent()
                 return@drawWithContent
             }
+            val effectiveFallbackPx = if (
+                shape !is RoundedCornerShape && cornerRadiusFallbackProvider != null
+            ) {
+                cornerRadiusFallbackProvider()
+            } else {
+                cornerRadiusFallbackPx
+            }
             val clipPath = shapeClipCache.resolve(
                 shape = shape,
                 size = size,
                 layoutDirection = layoutDirection,
                 density = this,
-                cornerRadiusFallbackPx = cornerRadiusFallbackPx,
+                cornerRadiusFallbackPx = effectiveFallbackPx,
             )
             val radii = shapeClipCache.radii
 

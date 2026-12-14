@@ -331,14 +331,17 @@ object ExpressiveGlassShader {
         planeSheenDot: Float = 0f,
         touchAlpha: Float = 0f,
         touchGaussian: Float = 1f,
+        surfaceWidthPx: Float = 200f,
+        surfaceHeightPx: Float = 200f,
     ): Float {
+        if (surfaceWidthPx <= 1f || surfaceHeightPx <= 1f) return 0f
         val dist = -depthPx
         val tInside = ((dist - (-0.75f)) / 1.5f).coerceIn(0f, 1f)
         val insideMask = 1f - (tInside * tInside * (3f - 2f * tInside))
         if (insideMask <= 0.001f) return 0f
 
         val depth = max(0f, depthPx)
-        val rimW = max(1f, rimWidthPx)
+        val rimW = max(1f, min(rimWidthPx, 0.35f * min(surfaceWidthPx, surfaceHeightPx)))
         val safeTouchAlpha = if (spec.touchGlowEnabled && touchAlpha.isFinite()) {
             touchAlpha.coerceIn(0f, 1f)
         } else {

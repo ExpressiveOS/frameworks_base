@@ -156,6 +156,11 @@ class NotificationBackgroundGlassTest : SysuiTestCase() {
             val outline = android.graphics.Outline()
             bgView.outlineProvider.getOutline(bgView, outline)
             assertThat(outline.radius).isAtLeast(6f * density - 1e-3f)
+            // Base GradientDrawable layer 0 must also use the >= 6dp floored corner radii while
+            // glass is active so mBackground, blur outline, and glass rim match 1:1.
+            val baseGradient = bgView.baseBackgroundLayer as GradientDrawable
+            assertThat(baseGradient.cornerRadii).isNotNull()
+            assertThat(baseGradient.cornerRadii!![0]).isAtLeast(6f * density - 1e-3f)
             val expandedBmp = Bitmap.createBitmap(320, 140, Bitmap.Config.ARGB_8888)
             val expandedCanvas = Canvas(expandedBmp)
             bgView.draw(expandedCanvas)
@@ -198,6 +203,19 @@ class NotificationBackgroundGlassTest : SysuiTestCase() {
             bgView.draw(tinyCanvas)
             assertThat(shadowOf(tinyCanvas).roundRectPaintHistoryCount).isEqualTo(0)
             tinyBmp.recycle()
+
+            // Restoring height and switching material back to SOLID restores raw 4px corner radii.
+            bgView.setActualHeight(140)
+            bgView.setDrawableAlpha(255)
+            systemSettings.putIntForUser(
+                Settings.System.EOS_GLASS_MATERIAL,
+                0,
+                UserHandle.USER_SYSTEM,
+            )
+            executor.runAllReady()
+            assertThat((bgView.baseBackgroundLayer as GradientDrawable).cornerRadii!![0])
+                .isWithin(1e-3f)
+                .of(4f)
         } finally {
             bgView.detachForTest()
         }

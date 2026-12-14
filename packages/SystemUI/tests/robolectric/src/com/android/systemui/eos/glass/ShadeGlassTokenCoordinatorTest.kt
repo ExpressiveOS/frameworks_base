@@ -447,10 +447,23 @@ class ShadeGlassTokenCoordinatorTest : SysuiTestCase() {
                 any<Handler>(),
             )
 
-            // Collapsing shade drops active tokens to 0 and unregisters TYPE_GRAVITY within <= 1.5s.
+            // Collapsing shade immediately releases the shared token at +0ms while keeping sensor
+            // registered through the 1,000ms idle debounce, unregistering within <= 1.5s.
             isAnyExpanded.value = false
             executor.runAllReady()
-            clock.advanceTime(1_500L)
+            assertThat(tracker.activeTokenCountForTest).isEqualTo(0)
+            verify(sensorManager, never()).unregisterListener(any<SensorEventListener>())
+
+            clock.advanceTime(GlassLightTiltTracker.IDLE_UNREGISTER_DELAY_MS - 1L)
+            executor.runAllReady()
+            verify(sensorManager, never()).unregisterListener(any<SensorEventListener>())
+
+            clock.advanceTime(1L)
+            executor.runAllReady()
+            assertThat(tracker.activeTokenCountForTest).isEqualTo(0)
+            verify(sensorManager, times(1)).unregisterListener(any<SensorEventListener>())
+
+            clock.advanceTime(1_500L - GlassLightTiltTracker.IDLE_UNREGISTER_DELAY_MS)
             executor.runAllReady()
             org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle()
             assertThat(tracker.activeTokenCountForTest).isEqualTo(0)

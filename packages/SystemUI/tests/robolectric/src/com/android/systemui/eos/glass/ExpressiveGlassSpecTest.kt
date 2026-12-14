@@ -657,7 +657,12 @@ class ExpressiveGlassSpecTest : SysuiTestCase() {
     @Test
     fun agslShaderAppliesSmoothRimWin_eliminatingInnerHairlineCutoff() {
         val agsl = ExpressiveGlassShader.AGSL_SOURCE
+        assertThat(agsl).contains("0.35 * min(uResolution.x, uResolution.y)")
         assertThat(agsl).contains("float rimWin = 1.0 - smoothstep(0.55 * rimW, rimW, depth);")
+        assertThat(agsl).contains("1.15 * safeDensity")
+        assertThat(agsl).contains("rimW * 0.55")
+        assertThat(agsl).contains("0.85 * safeDensity * uDispersion")
+        assertThat(agsl).contains("mix(1.0, 0.84, uIsLightTheme)")
         assertThat(agsl).contains("* rimWin")
 
         for (density in listOf(3.5f, 4.0f)) {
@@ -731,5 +736,19 @@ class ExpressiveGlassSpecTest : SysuiTestCase() {
                 }
             }
         }
+
+        // Verify 0.35 * min(uResolution.x, uResolution.y) rim clamp parity in evaluateRimAlphaForTest:
+        // on a 20x20 surface, rimW clamps to 0.35 * 20 = 7px even when rimWidthPx = 40px.
+        val clampedSmallSurface = ExpressiveGlassShader.evaluateRimAlphaForTest(
+            depthPx = 7.5f,
+            rimWidthPx = 40f,
+            density = 4f,
+            nDotL = 0.8f,
+            spec = ExpressiveGlassSpec(material = GlassMaterial.LIQUID, rimWidthDp = 6),
+            suppressInteriorTint = true,
+            surfaceWidthPx = 20f,
+            surfaceHeightPx = 20f,
+        )
+        assertThat(clampedSmallSurface).isEqualTo(0f)
     }
 }

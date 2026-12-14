@@ -62,8 +62,9 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
         var active: Boolean = false
     }
 
-    private val density = context.resources.displayMetrics.density
-    private val cappedFontScale = context.resources.configuration.fontScale.coerceIn(0.85f, 1.3f)
+    private var density: Float = context.resources.displayMetrics.density
+    private var cappedFontScale: Float =
+        context.resources.configuration.fontScale.coerceIn(0.85f, 1.3f)
     private val powerManager = context.getSystemService(PowerManager::class.java)
 
     private val iconCache = EnumMap<PieActionId, Drawable>(PieActionId::class.java)
@@ -77,7 +78,7 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
     private val headerPillRect = RectF()
     private val combinedRingClipPath = Path()
     private val platterPath = Path()
-    private val sliceCornerRadiusPx = dp(SLICE_CORNER_RADIUS_DP)
+    private var sliceCornerRadiusPx: Float = dp(SLICE_CORNER_RADIUS_DP)
 
     private val platterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -250,6 +251,7 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
         glassSpec: ExpressiveGlassSpec = ExpressiveGlassSpec(),
         glassLightDir: Offset = ExpressiveGlassShader.DEFAULT_LIGHT_DIR,
     ) {
+        refreshMetricsFromResources()
         this.config = config
         this.currentRadii = PieConfig.computeRadii(density, config.scaleFactor)
         this.pivotX = pivotX
@@ -343,6 +345,30 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
         clearBackdropBlur()
         backgroundBlurDrawable = null
         super.onDetachedFromWindow()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        refreshMetricsFromResources()
+        currentRadii = PieConfig.computeRadii(density, config.scaleFactor)
+        resolveColors()
+        if (activeSliceCount > 0 && width > 0 && height > 0) {
+            rebuildGeometry(width, height)
+        }
+        updateBackdropBlur()
+        canvasView.invalidate()
+    }
+
+    private fun refreshMetricsFromResources() {
+        density = resources.displayMetrics.density
+        cappedFontScale = resources.configuration.fontScale.coerceIn(0.85f, 1.3f)
+        sliceCornerRadiusPx = dp(SLICE_CORNER_RADIUS_DP)
+        pillStrokePaint.strokeWidth = dp(1f)
+        headerTextPaint.textSize = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            HEADER_TEXT_SP,
+            resources.displayMetrics,
+        ) * cappedFontScale
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {

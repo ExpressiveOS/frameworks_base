@@ -538,6 +538,9 @@ class ModifierExpressiveGlassComposeTest : SysuiTestCase() {
             scratchComposePath = scratch,
         )
         assertThat(cutClip).isNotNull()
+        // CutCornerShape with 0f fallback uses tight bevel radius min(2dp, 0.1 * minor) = 4px,
+        // not an inscribed pill (60px).
+        assertThat(radii[0]).isWithin(1e-3f).of(4f)
 
         val bmp = android.graphics.Bitmap.createBitmap(
             120,
@@ -631,5 +634,64 @@ class ModifierExpressiveGlassComposeTest : SysuiTestCase() {
         composeRule.onNodeWithTag("cut_glass_box").performTouchInput { click() }
         composeRule.waitForIdle()
         assertThat(createOutlineDuringComposeDraws).isEqualTo(1)
+    }
+
+    @Test
+    fun cornerRadiusFallbackProvider_readsStrictlyInDrawPhase_withZeroSolidOrMorphRecompositions() {
+        val animatedFallbackPx = androidx.compose.runtime.mutableFloatStateOf(16f)
+        var solidCompositions = 0
+        var liquidCompositions = 0
+        var providerCallsInSolid = 0
+        var providerCallsInLiquid = 0
+        var currentSpec by mutableStateOf(ExpressiveGlassSpec(material = GlassMaterial.SOLID))
+
+        val genericOval = GenericShape { s, _ ->
+            addOval(androidx.compose.ui.geometry.Rect(0f, 0f, s.width, s.height))
+        }
+
+        composeRule.setContent {
+            val isSolid = !currentSpec.isEffectiveActive
+            if (isSolid) {
+                solidCompositions++
+            } else {
+                liquidCompositions++
+            }
+            Box(
+                modifier = Modifier
+                    .size(100.dp)
+                    .expressiveGlass(
+                        surface = GlassSurface.QS_TILES,
+                        shape = genericOval,
+                        isLightTheme = false,
+                        specOverride = currentSpec,
+                        cornerRadiusFallbackProvider = {
+                            if (isSolid) providerCallsInSolid++ else providerCallsInLiquid++
+                            animatedFallbackPx.floatValue
+                        },
+                    )
+            )
+        }
+        composeRule.waitForIdle()
+        assertThat(solidCompositions).isEqualTo(1)
+        assertThat(providerCallsInSolid).isEqualTo(0)
+
+        // Animating fallback state in SOLID mode causes ZERO recompositions and ZERO provider reads.
+        animatedFallbackPx.floatValue = 28f
+        composeRule.waitForIdle()
+        assertThat(solidCompositions).isEqualTo(1)
+        assertThat(providerCallsInSolid).isEqualTo(0)
+
+        // Switching to LIQUID reads cornerRadiusFallbackProvider in Draw phase, so animating the
+        // fallback state across frames causes ZERO recompositions while redrawing with the new radius.
+        currentSpec = ExpressiveGlassSpec(material = GlassMaterial.LIQUID)
+        composeRule.waitForIdle()
+        assertThat(liquidCompositions).isEqualTo(1)
+        val drawsAfterLiquid = providerCallsInLiquid
+        assertThat(drawsAfterLiquid).isAtLeast(1)
+
+        animatedFallbackPx.floatValue = 36f
+        composeRule.waitForIdle()
+        assertThat(liquidCompositions).isEqualTo(1)
+        assertThat(providerCallsInLiquid).isGreaterThan(drawsAfterLiquid)
     }
 }

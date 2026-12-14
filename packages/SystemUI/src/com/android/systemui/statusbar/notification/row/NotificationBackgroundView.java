@@ -144,6 +144,8 @@ public class NotificationBackgroundView extends View implements Dumpable,
     private final Rect mGlassOutlineBounds = new Rect();
     private final Path mGlassOutlinePath = new Path();
     private final float[] mFlooredGlassRadii = new float[8];
+    private final float[] mFlooredBackgroundRadii = new float[8];
+    private boolean mAppliedFlooredBackgroundRadii = false;
     private final ViewOutlineProvider mGlassOutlineProvider = new ViewOutlineProvider() {
         @Override
         public void getOutline(View view, Outline outline) {
@@ -375,6 +377,12 @@ public class NotificationBackgroundView extends View implements Dumpable,
                 || (isLockscreenBlurForNotificationsEnabled()
                         && mBlurDrawable != null
                         && mShouldBlurBehind);
+        boolean wantFlooredRadii = active
+                && !mExpandAnimationRunning
+                && isBackgroundDrawableVisible();
+        if (wantFlooredRadii != mAppliedFlooredBackgroundRadii) {
+            updateBackgroundRadii();
+        }
         boolean focusActive = mFocused || isFocused();
         boolean wantIntraBackdrop = visibleGlass
                 && !mExpandAnimationRunning
@@ -1007,10 +1015,27 @@ public class NotificationBackgroundView extends View implements Dumpable,
         return mBlurDrawable != null;
     }
 
+    private float[] resolveEffectiveBackgroundRadii(boolean floorForGlass) {
+        if (!floorForGlass) {
+            return mCornerRadii;
+        }
+        float minCornerPx =
+                MIN_POSITIVE_GLASS_CORNER_DP * getResources().getDisplayMetrics().density;
+        for (int i = 0; i < 8; i++) {
+            mFlooredBackgroundRadii[i] = floorPositiveCornerRadius(mCornerRadii[i], minCornerPx);
+        }
+        return mFlooredBackgroundRadii;
+    }
+
     private void updateBackgroundRadii() {
         if (mDontModifyCorners) {
             return;
         }
+        boolean floorForGlass = isNotifGlassActive()
+                && !mExpandAnimationRunning
+                && isBackgroundDrawableVisible();
+        mAppliedFlooredBackgroundRadii = floorForGlass;
+        float[] targetRadii = resolveEffectiveBackgroundRadii(floorForGlass);
         if (mBackground instanceof LayerDrawable layerDrawable) {
             int numberOfLayers = layerDrawable.getNumberOfLayers();
             for (int i = 0; i < numberOfLayers; i++) {
@@ -1020,7 +1045,7 @@ public class NotificationBackgroundView extends View implements Dumpable,
                                 ? ((DrawableWrapper) layer).getDrawable()
                                 : layer;
                 if (drawable instanceof GradientDrawable gradient) {
-                    gradient.setCornerRadii(mCornerRadii);
+                    gradient.setCornerRadii(targetRadii);
                     if (layer instanceof FocusRingDrawable focusRingDrawable) {
                         updateFocusRingAppearanceIfFocused(focusRingDrawable);
                     }
@@ -1035,9 +1060,8 @@ public class NotificationBackgroundView extends View implements Dumpable,
 
     private void updateBlurDrawableCornerRadii() {
         if (mBlurDrawable != null && mShouldBlurBehind) {
-            mBlurDrawable.setCornerRadius(mCornerRadii[0], mCornerRadii[1],
-                    mCornerRadii[2], mCornerRadii[3], mCornerRadii[4], mCornerRadii[5],
-                    mCornerRadii[6], mCornerRadii[7]);
+            float[] r = resolveEffectiveBackgroundRadii(mAppliedFlooredBackgroundRadii);
+            mBlurDrawable.setCornerRadius(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]);
         }
     }
 

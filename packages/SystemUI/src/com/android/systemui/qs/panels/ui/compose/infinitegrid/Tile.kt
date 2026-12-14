@@ -801,17 +801,22 @@ fun ContentScope.Tile(
                         }
                     }
                 } else {
-                    val tileCornerFallbackPx = with(LocalDensity.current) {
-                        (eosCornerState?.value ?: (baseTileHeight * 0.5f)).toPx()
-                    }
                     val tileGlassModifier = if (glassTilesActive) {
+                        val localDensity = LocalDensity.current
+                        val defaultFallbackPx = with(localDensity) {
+                            (baseTileHeight * 0.5f).toPx()
+                        }
+                        val fallbackProvider = eosCornerState?.let { state ->
+                            { with(localDensity) { state.value.toPx() } }
+                        }
                         Modifier.expressiveGlass(
                             surface = GlassSurface.QS_TILES,
                             shape = tileShape,
                             repository = glassRepo,
                             isLightTheme = isLightTheme,
-                            cornerRadiusFallbackPx = tileCornerFallbackPx,
+                            cornerRadiusFallbackPx = defaultFallbackPx,
                             specOverride = effectiveGlassSpec,
+                            cornerRadiusFallbackProvider = fallbackProvider,
                         )
                     } else {
                         Modifier
