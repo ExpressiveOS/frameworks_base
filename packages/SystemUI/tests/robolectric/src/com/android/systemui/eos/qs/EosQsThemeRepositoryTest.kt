@@ -29,8 +29,12 @@ import com.android.systemui.util.settings.FakeSettings
 import com.android.systemui.util.settings.SystemSettings
 import com.android.systemui.util.time.FakeSystemClock
 import com.android.systemui.qs.panels.shared.model.TileSpan
+import com.android.systemui.qs.panels.shared.model.SizedTileImpl
+import com.android.systemui.qs.panels.shared.model.splitInRowsSequence
 import com.android.systemui.qs.panels.ui.viewmodel.InfiniteGridViewModel
+import com.android.systemui.qs.panels.ui.viewmodel.QuickQuickSettingsViewModel
 import com.android.systemui.qs.panels.ui.viewmodel.TileViewModel
+import com.android.systemui.qs.pipeline.shared.TileSpec
 import com.google.common.truth.Truth.assertThat
 import org.mockito.kotlin.any
 import org.mockito.kotlin.mock
@@ -833,5 +837,63 @@ class EosQsThemeRepositoryTest : SysuiTestCase() {
             .containsExactly("Daytime Glass", "My Night Look")
             .inOrder()
         directBootRepo.stop()
+    }
+
+    @Test
+    fun userSwitchBeforeBackgroundReload_saveCurrentThemeIsolatesPerUserSavedLooks() {
+        repository.start()
+        bgExecutor.runAllReady()
+        mainExecutor.runAllReady()
+
+        assertThat(repository.saveCurrentTheme("User0 Look")).isTrue()
+        bgExecutor.runAllReady()
+
+        // Switch to user 10 and save a user-10-only look.
+        userTracker.set(listOf(UserInfo(10, "Work", 0)), 0)
+        mainExecutor.runAllReady()
+        bgExecutor.runAllReady()
+        assertThat(repository.savedThemes.value).isEmpty()
+        assertThat(repository.saveCurrentTheme("User10 Look")).isTrue()
+        bgExecutor.runAllReady()
+        assertThat(repository.savedThemes.value.map { it.name }).containsExactly("User10 Look")
+
+        // Switch back to user 0 and immediately save BEFORE bgExecutor runs reloadAll(0).
+        userTracker.set(listOf(UserInfo(UserHandle.USER_SYSTEM, "Owner", 0)), 0)
+        mainExecutor.runAllReady()
+        assertThat(repository.savedThemes.value).isEmpty()
+        assertThat(repository.saveCurrentTheme("User0 Immediate")).isTrue()
+        bgExecutor.runAllReady()
+
+        assertThat(repository.savedThemes.value.map { it.name })
+            .containsExactly("User0 Immediate", "User0 Look")
+            .inOrder()
+        val user0Prefs = userFileManager
+            .getSharedPreferences(
+                EosQsThemeRepository.PREFS_SAVED_LOOKS,
+                Context.MODE_PRIVATE,
+                UserHandle.USER_SYSTEM,
+            )
+            .getString(EosQsThemeRepository.KEY_SAVED_LOOKS_JSON, null)
+        assertThat(user0Prefs).contains("User0 Immediate")
+        assertThat(user0Prefs).contains("User0 Look")
+        assertThat(user0Prefs).doesNotContain("User10 Look")
+    }
+
+    @Test
+    fun quickQuickSettingsViewModel_oneColumnWithDefaultLargeTile_clampsWidthWithoutThrowing() {
+        val wifi = TileSpec.create("wifi")
+        for (cols in listOf(1, 0)) {
+            val safeCols = cols.coerceAtLeast(1)
+            val width = QuickQuickSettingsViewModel.resolveQqsTileWidth(
+                spec = wifi,
+                columns = cols,
+                largeTilesSpan = 2,
+                largeTiles = setOf(wifi),
+                themeSpec = EosQsThemeSpec(),
+            )
+            assertThat(width).isEqualTo(1)
+            val rows = splitInRowsSequence(listOf(SizedTileImpl(wifi, width)), safeCols).toList()
+            assertThat(rows).hasSize(1)
+        }
     }
 }

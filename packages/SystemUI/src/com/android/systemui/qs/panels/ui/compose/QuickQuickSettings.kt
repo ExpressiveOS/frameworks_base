@@ -47,7 +47,7 @@ fun ContentScope.QuickQuickSettings(
     listening: () -> Boolean,
     enableRevealEffect: Boolean = false,
 ) {
-    val columns = viewModel.columns
+    val columns = viewModel.columns.coerceAtLeast(1)
     val sizedTiles = viewModel.tileViewModels
     val tiles = sizedTiles.fastMap { it.tile }
     val squishiness by viewModel.squishinessViewModel.squishiness.collectAsStateWithLifecycle()

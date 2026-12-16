@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import com.android.systemui.haptics.msdl.qs.TileHapticsViewModel
 import com.android.systemui.qs.panels.data.repository.EosQsThemeRepository
 import com.android.systemui.qs.panels.shared.model.EosQsPreset
+import com.android.systemui.qs.panels.shared.model.EosQsThemeSpec
 import com.android.systemui.qs.panels.shared.model.QsLabelMode
 import com.android.systemui.lifecycle.HydratedActivatable
 import com.android.systemui.media.controls.ui.controller.MediaHierarchyManager.Companion.LOCATION_QQS
@@ -82,9 +83,15 @@ constructor(
     private val currentTiles by tilesInteractor.currentTiles.hydratedStateOf()
 
     val tileViewModels by derivedStateOf {
+        val safeCols = columns.coerceAtLeast(1)
         currentTiles
-            .map { SizedTileImpl(TileViewModel(it.tile, it.spec, it.expandable), it.spec.width()) }
-            .let { splitInRowsSequence(it, columns).take(rows).toList().flatten() }
+            .map {
+                SizedTileImpl(
+                    TileViewModel(it.tile, it.spec, it.expandable),
+                    it.spec.width(safeCols),
+                )
+            }
+            .let { splitInRowsSequence(it, safeCols).take(rows).toList().flatten() }
     }
 
     override suspend fun onActivated() {
@@ -99,18 +106,35 @@ constructor(
         fun create(): QuickQuickSettingsViewModel
     }
 
-    private fun TileSpec.width(): Int {
-        val classic =
-            themeSpec.preset == EosQsPreset.CLASSIC || themeSpec.labelMode == QsLabelMode.BELOW
-        if (!classic) {
-            val safeCols = columns.coerceAtLeast(1)
-            val custom = themeSpec.spanFor(this.spec, safeCols)?.width
-            if (custom != null) return custom.coerceIn(1, safeCols)
-        }
-        return if (largeTiles.contains(this)) largeTilesSpan else 1
-    }
+    private fun TileSpec.width(safeCols: Int): Int =
+        resolveQqsTileWidth(
+            spec = this,
+            columns = safeCols,
+            largeTilesSpan = largeTilesSpan,
+            largeTiles = largeTiles,
+            themeSpec = themeSpec,
+        )
 
     companion object {
+        @VisibleForTesting
+        internal fun resolveQqsTileWidth(
+            spec: TileSpec,
+            columns: Int,
+            largeTilesSpan: Int,
+            largeTiles: Set<TileSpec>,
+            themeSpec: EosQsThemeSpec,
+        ): Int {
+            val safeCols = columns.coerceAtLeast(1)
+            val classic =
+                themeSpec.preset == EosQsPreset.CLASSIC || themeSpec.labelMode == QsLabelMode.BELOW
+            if (!classic) {
+                val custom = themeSpec.spanFor(spec.spec, safeCols)?.width
+                if (custom != null) return custom.coerceIn(1, safeCols)
+            }
+            val fallback = if (largeTiles.contains(spec)) largeTilesSpan else 1
+            return fallback.coerceIn(1, safeCols)
+        }
+
         /** Behavior of the media carousel in quick quick settings */
         @VisibleForTesting
         val mediaUiBehavior: MediaUiBehavior

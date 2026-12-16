@@ -75,8 +75,6 @@ constructor(
         val inFlightWrites = AtomicInteger(0)
         var pendingWriteCancel: Runnable? = null
         val pendingExternalKeys = LinkedHashSet<String>()
-        @Volatile
-        var savedThemesLoadedFromCe: Boolean = false
     }
 
     companion object {
@@ -128,6 +126,11 @@ constructor(
 
     private val _savedThemes = MutableStateFlow<List<SavedQsTheme>>(emptyList())
     val savedThemes: StateFlow<List<SavedQsTheme>> = _savedThemes.asStateFlow()
+    private val savedThemesLock = Any()
+    private val savedThemesPersistDiskLock = Any()
+    private var loadedSavedThemesUserId: Int = UserHandle.USER_NULL
+    private var savedThemesMutationGeneration: Long = 0L
+    private val latestSavedThemesPersistGenByUser = HashMap<Int, Long>()
 
     private val userStates = ConcurrentHashMap<Int, UserWriteState>()
     // Accessed exclusively on backgroundExecutor.
@@ -141,9 +144,13 @@ constructor(
         override fun onReceive(context: Context?, intent: Intent?) {
             if (!isStarted || intent?.action != Intent.ACTION_USER_UNLOCKED) return
             val unlockedUser = intent.getIntExtra(Intent.EXTRA_USER_HANDLE, userTracker.userId)
+            val expectedGen = synchronized(savedThemesLock) {
+                if (loadedSavedThemesUserId == unlockedUser) return
+                savedThemesMutationGeneration
+            }
             backgroundExecutor.execute {
                 if (isStarted && userTracker.userId == unlockedUser) {
-                    reloadSavedThemes(unlockedUser)
+                    reloadSavedThemes(unlockedUser, expectedGen)
                 }
             }
         }
@@ -171,9 +178,17 @@ constructor(
         override fun onUserChanged(newUser: Int, userContext: Context) {
             if (!isStarted) return
             cancelPendingDebouncedWrite(newUser)
+            val expectedGen = synchronized(savedThemesLock) {
+                if (loadedSavedThemesUserId != newUser) {
+                    loadedSavedThemesUserId = UserHandle.USER_NULL
+                    savedThemesMutationGeneration++
+                    _savedThemes.value = emptyList()
+                }
+                savedThemesMutationGeneration
+            }
             backgroundExecutor.execute {
-                if (isStarted) {
-                    reloadAll(newUser)
+                if (isStarted && userTracker.userId == newUser) {
+                    reloadAll(newUser, expectedGen)
                 }
             }
         }
@@ -215,9 +230,14 @@ constructor(
             true
         }.getOrDefault(false)
         val initialUser = userTracker.userId
+        val expectedGen = synchronized(savedThemesLock) {
+            loadedSavedThemesUserId = UserHandle.USER_NULL
+            savedThemesMutationGeneration++
+            savedThemesMutationGeneration
+        }
         backgroundExecutor.execute {
-            if (isStarted) {
-                reloadAll(initialUser)
+            if (isStarted && userTracker.userId == initialUser) {
+                reloadAll(initialUser, expectedGen)
             }
         }
     }
@@ -225,6 +245,10 @@ constructor(
     fun stop() {
         if (!isStarted) return
         isStarted = false
+        synchronized(savedThemesLock) {
+            loadedSavedThemesUserId = UserHandle.USER_NULL
+            savedThemesMutationGeneration++
+        }
         for (uState in userStates.values) {
             synchronized(uState.lock) {
                 uState.pendingWriteCancel?.run()
@@ -422,21 +446,30 @@ constructor(
     private fun saveSpecUnderName(spec: EosQsThemeSpec, name: String): Boolean {
         val cleanName = EosQsThemeCodec.sanitizeThemeName(name) ?: return false
         val userId = userTracker.userId
-        if (!ensureCeSavedThemesLoaded(userId)) return false
         val entry = SavedQsTheme(
             name = cleanName,
             shareCode = EosQsThemeCodec.exportShareCode(spec),
             presetId = spec.preset.id,
         )
-        lateinit var updated: List<SavedQsTheme>
-        _savedThemes.update { cur ->
-            val filtered = cur.filterNot { it.name.equals(cleanName, ignoreCase = true) }
-            updated = (listOf(entry) + filtered).take(EosQsThemeCodec.MAX_SAVED_THEMES)
-            updated
+        val encoded: String
+        val persistGen: Long
+        synchronized(savedThemesLock) {
+            val baseList = if (loadedSavedThemesUserId == userId) {
+                _savedThemes.value
+            } else {
+                loadSavedThemesSnapshotForUserLocked(userId) ?: return false
+            }
+            val filtered = baseList.filterNot { it.name.equals(cleanName, ignoreCase = true) }
+            val updated = (listOf(entry) + filtered).take(EosQsThemeCodec.MAX_SAVED_THEMES)
+            _savedThemes.value = updated
+            loadedSavedThemesUserId = userId
+            savedThemesMutationGeneration++
+            persistGen = savedThemesMutationGeneration
+            latestSavedThemesPersistGenByUser[userId] = persistGen
+            encoded = EosQsThemeCodec.encodeSavedThemesCompact(updated)
         }
-        val encoded = EosQsThemeCodec.encodeSavedThemesCompact(updated)
         backgroundExecutor.execute {
-            persistSavedThemesPrefs(userId, encoded)
+            persistSavedThemesPrefs(userId, encoded, persistGen)
         }
         return true
     }
@@ -445,19 +478,29 @@ constructor(
 
     fun deleteSavedTheme(name: String): Boolean {
         val userId = userTracker.userId
-        if (!ensureCeSavedThemesLoaded(userId)) return false
-        var removed = false
-        lateinit var updated: List<SavedQsTheme>
-        _savedThemes.update { cur ->
-            val nextList = cur.filterNot { it.name.equals(name, ignoreCase = true) }
-            removed = nextList.size != cur.size
-            updated = nextList
-            nextList
+        val encoded: String
+        val persistGen: Long
+        synchronized(savedThemesLock) {
+            val baseList = if (loadedSavedThemesUserId == userId) {
+                _savedThemes.value
+            } else {
+                loadSavedThemesSnapshotForUserLocked(userId) ?: return false
+            }
+            val updated = baseList.filterNot { it.name.equals(name, ignoreCase = true) }
+            if (updated.size == baseList.size) {
+                loadedSavedThemesUserId = userId
+                _savedThemes.value = baseList
+                return false
+            }
+            _savedThemes.value = updated
+            loadedSavedThemesUserId = userId
+            savedThemesMutationGeneration++
+            persistGen = savedThemesMutationGeneration
+            latestSavedThemesPersistGenByUser[userId] = persistGen
+            encoded = EosQsThemeCodec.encodeSavedThemesCompact(updated)
         }
-        if (!removed) return false
-        val encoded = EosQsThemeCodec.encodeSavedThemesCompact(updated)
         backgroundExecutor.execute {
-            persistSavedThemesPrefs(userId, encoded)
+            persistSavedThemesPrefs(userId, encoded, persistGen)
         }
         return true
     }
@@ -763,61 +806,106 @@ constructor(
         reloadSpec(userId, changedKeys)
     }
 
-    private fun reloadAll(userId: Int) {
+    private fun reloadAll(userId: Int, expectedSavedThemesGen: Long) {
         reloadSpec(userId, emptySet())
-        reloadSavedThemes(userId)
+        reloadSavedThemes(userId, expectedSavedThemesGen)
     }
 
-    private fun ensureCeSavedThemesLoaded(userId: Int): Boolean {
-        val uState = stateForUser(userId)
-        if (uState.savedThemesLoadedFromCe) return true
-        reloadSavedThemes(userId)
-        return uState.savedThemesLoadedFromCe
-    }
-
-    private fun reloadSavedThemes(userId: Int) {
+    private fun loadSavedThemesSnapshotForUserLocked(userId: Int): List<SavedQsTheme>? {
         val prefs = runCatching {
             userFileManager.getSharedPreferences(PREFS_SAVED_LOOKS, Context.MODE_PRIVATE, userId)
-        }.getOrNull()
-        val uState = stateForUser(userId)
-        uState.savedThemesLoadedFromCe = prefs != null
-        val storedJson = prefs?.getString(KEY_SAVED_LOOKS_JSON, null)
+        }.getOrNull() ?: return null
+        val storedJson = prefs.getString(KEY_SAVED_LOOKS_JSON, null)
         if (!storedJson.isNullOrBlank()) {
-            _savedThemes.value = EosQsThemeCodec.decodeSavedThemes(storedJson)
-            return
+            return EosQsThemeCodec.decodeSavedThemes(storedJson)
         }
         val legacyRaw = readSystemString(Settings.System.EOS_QS_SAVED_THEMES, userId)
         if (!legacyRaw.isNullOrBlank()) {
-            val migrated = EosQsThemeCodec.decodeSavedThemes(legacyRaw)
-            _savedThemes.value = migrated
-            val committed = if (prefs != null && migrated.isNotEmpty()) {
-                prefs.edit()
-                    .putString(
-                        KEY_SAVED_LOOKS_JSON,
-                        EosQsThemeCodec.encodeSavedThemesCompact(migrated),
-                    )
-                    .commit()
-            } else {
-                false
-            }
-            if (committed) {
-                putSystemStringSafe(Settings.System.EOS_QS_SAVED_THEMES, null, userId)
-            }
-            return
+            return EosQsThemeCodec.decodeSavedThemes(legacyRaw)
         }
-        _savedThemes.value = emptyList()
+        return emptyList()
     }
 
-    private fun persistSavedThemesPrefs(userId: Int, encoded: String) {
-        runCatching {
-            val prefs = userFileManager.getSharedPreferences(
-                PREFS_SAVED_LOOKS,
-                Context.MODE_PRIVATE,
-                userId,
-            )
-            prefs.edit().putString(KEY_SAVED_LOOKS_JSON, encoded).apply()
-        }.onFailure {
-            Log.w(TAG, "Failed persisting saved looks for user $userId", it)
+    private fun reloadSavedThemes(userId: Int, expectedGen: Long) {
+        synchronized(savedThemesLock) {
+            if (!isStarted ||
+                userTracker.userId != userId ||
+                savedThemesMutationGeneration != expectedGen
+            ) {
+                return
+            }
+        }
+        val prefs = runCatching {
+            userFileManager.getSharedPreferences(PREFS_SAVED_LOOKS, Context.MODE_PRIVATE, userId)
+        }.getOrNull()
+        val storedJson = prefs?.getString(KEY_SAVED_LOOKS_JSON, null)
+        val loadedList: List<SavedQsTheme>
+        var migratedLegacyToCommit: List<SavedQsTheme>? = null
+        if (!storedJson.isNullOrBlank()) {
+            loadedList = EosQsThemeCodec.decodeSavedThemes(storedJson)
+        } else {
+            val legacyRaw = readSystemString(Settings.System.EOS_QS_SAVED_THEMES, userId)
+            if (!legacyRaw.isNullOrBlank()) {
+                loadedList = EosQsThemeCodec.decodeSavedThemes(legacyRaw)
+                migratedLegacyToCommit = loadedList
+            } else {
+                loadedList = emptyList()
+            }
+        }
+
+        if (migratedLegacyToCommit != null && prefs != null && migratedLegacyToCommit.isNotEmpty()) {
+            val stillCurrent = synchronized(savedThemesLock) {
+                isStarted &&
+                    userTracker.userId == userId &&
+                    savedThemesMutationGeneration == expectedGen
+            }
+            if (stillCurrent) {
+                val committed = synchronized(savedThemesPersistDiskLock) {
+                    runCatching {
+                        prefs.edit()
+                            .putString(
+                                KEY_SAVED_LOOKS_JSON,
+                                EosQsThemeCodec.encodeSavedThemesCompact(migratedLegacyToCommit),
+                            )
+                            .commit()
+                    }.getOrDefault(false)
+                }
+                if (committed) {
+                    putSystemStringSafe(Settings.System.EOS_QS_SAVED_THEMES, null, userId)
+                }
+            }
+        } else if (migratedLegacyToCommit != null && prefs != null) {
+            putSystemStringSafe(Settings.System.EOS_QS_SAVED_THEMES, null, userId)
+        }
+
+        synchronized(savedThemesLock) {
+            if (!isStarted ||
+                userTracker.userId != userId ||
+                savedThemesMutationGeneration != expectedGen
+            ) {
+                return
+            }
+            _savedThemes.value = loadedList
+            loadedSavedThemesUserId = if (prefs != null) userId else UserHandle.USER_NULL
+        }
+    }
+
+    private fun persistSavedThemesPrefs(userId: Int, encoded: String, persistGen: Long) {
+        synchronized(savedThemesPersistDiskLock) {
+            val isLatestForUser = synchronized(savedThemesLock) {
+                latestSavedThemesPersistGenByUser[userId] == persistGen
+            }
+            if (!isLatestForUser) return
+            runCatching {
+                val prefs = userFileManager.getSharedPreferences(
+                    PREFS_SAVED_LOOKS,
+                    Context.MODE_PRIVATE,
+                    userId,
+                )
+                prefs.edit().putString(KEY_SAVED_LOOKS_JSON, encoded).apply()
+            }.onFailure {
+                Log.w(TAG, "Failed persisting saved looks for user $userId", it)
+            }
         }
     }
 
