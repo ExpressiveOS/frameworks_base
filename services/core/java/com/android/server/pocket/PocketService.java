@@ -544,9 +544,13 @@ public class PocketService extends SystemService implements IBinder.DeathRecipie
         if (!mSupportedByDevice){
             return;
         }
+        final boolean wasInPocket = isDeviceInPocket();
         stopListeningForVendorSensor();
         stopListeningForProximity();
         stopListeningForLight();
+        if (wasInPocket || mPocketLockVisible) {
+            dispatchCallbacks();
+        }
     }
 
     private void startListeningForVendorSensor() {
@@ -836,9 +840,7 @@ public class PocketService extends SystemService implements IBinder.DeathRecipie
             Log.e(TAG, "Event: something went wrong, exception caught, e = " + e);
             mVendorSensorState = VENDOR_SENSOR_UNKNOWN;
         } finally {
-            if (isDeviceInPocket != isDeviceInPocket()) {
-                dispatchCallbacks();
-            }
+            dispatchIfPocketStateChangedOrLockStuck(isDeviceInPocket);
         }
    }
 
@@ -874,9 +876,7 @@ public class PocketService extends SystemService implements IBinder.DeathRecipie
             Log.e(TAG, "Event: something went wrong, exception caught, e = " + e);
             mLightState = LIGHT_UNKNOWN;
         } finally {
-            if (isDeviceInPocket != isDeviceInPocket()) {
-                dispatchCallbacks();
-            }
+            dispatchIfPocketStateChangedOrLockStuck(isDeviceInPocket);
         }
     }
 
@@ -911,9 +911,7 @@ public class PocketService extends SystemService implements IBinder.DeathRecipie
             Log.e(TAG, "Event: something went wrong, exception caught, e = " + e);
             mProximityState = PROXIMITY_UNKNOWN;
         } finally {
-            if (isDeviceInPocket != isDeviceInPocket()) {
-                dispatchCallbacks();
-            }
+            dispatchIfPocketStateChangedOrLockStuck(isDeviceInPocket);
         }
     }
 
@@ -929,6 +927,13 @@ public class PocketService extends SystemService implements IBinder.DeathRecipie
             }
         }
         return null;
+    }
+
+    private void dispatchIfPocketStateChangedOrLockStuck(boolean wasInPocket) {
+        final boolean nowInPocket = isDeviceInPocket();
+        if (wasInPocket != nowInPocket || (!nowInPocket && mPocketLockVisible)) {
+            dispatchCallbacks();
+        }
     }
 
     private void dispatchCallbacks() {
