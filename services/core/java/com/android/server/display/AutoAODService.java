@@ -24,7 +24,6 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.database.ContentObserver;
-import android.hardware.display.AmbientDisplayConfiguration;
 import android.net.Uri;
 import android.os.Environment;
 import android.os.Handler;
@@ -82,7 +81,6 @@ public class AutoAODService extends SystemService {
     private TwilightManager mTwilightManager;
     private TwilightState mTwilightState;
     private SharedPreferences mSharedPreferences;
-    private AmbientDisplayConfiguration mAmbientConfig;
 
     /**
      * Current operation mode
@@ -510,32 +508,21 @@ public class AutoAODService extends SystemService {
                 Settings.Secure.DOZE_ALWAYS_ON, active ? 1 : 0,
                 UserHandle.USER_CURRENT);
 
-        // update the screen state without forcibly turning the screen ON
+        // Update the screen state without forcibly turning the screen ON: a pulse makes
+        // a dozing display re-read the always-on setting when it ends. It is sent whatever
+        // the pulse-on-notification setting says; with no doze service running nothing
+        // receives it.
         PowerManager powerManager = (PowerManager) mContext.getSystemService(Context.POWER_SERVICE);
         if (powerManager == null || powerManager.isInteractive()) return;
-        if (isDozeEnabled()) {
-            WakeLock wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, TAG);
-            wakeLock.acquire(WAKELOCK_TIMEOUT_MS);
-            try {
-                final Intent intent = new Intent(PULSE_ACTION);
-                mContext.sendBroadcastAsUser(intent, UserHandle.CURRENT);
-            } finally {
-                if (wakeLock.isHeld()) {
-                    wakeLock.release();
-                }
+        WakeLock wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, TAG);
+        wakeLock.acquire(WAKELOCK_TIMEOUT_MS);
+        try {
+            final Intent intent = new Intent(PULSE_ACTION);
+            mContext.sendBroadcastAsUser(intent, UserHandle.CURRENT);
+        } finally {
+            if (wakeLock.isHeld()) {
+                wakeLock.release();
             }
         }
-    }
-
-    private boolean isDozeEnabled() {
-        return getAmbientConfig().pulseOnNotificationEnabled(UserHandle.USER_CURRENT);
-    }
-
-    private AmbientDisplayConfiguration getAmbientConfig() {
-        if (mAmbientConfig == null) {
-            mAmbientConfig = new AmbientDisplayConfiguration(mContext);
-        }
-
-        return mAmbientConfig;
     }
 }
