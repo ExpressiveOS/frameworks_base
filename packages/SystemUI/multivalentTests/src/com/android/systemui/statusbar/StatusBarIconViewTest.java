@@ -580,6 +580,26 @@ public class StatusBarIconViewTest extends SysuiTestCase {
         assertEquals(baselineLegacyView.getIconScale(), nfcView.getIconScale(), 0.01f);
     }
 
+    @Test
+    public void testShowCount_updatesOverlayWhenToggledWithoutForce() {
+        StatusBarIconView notifView = new StatusBarIconView(mContext, "notif", getMockSbn());
+        notifView.setShowCount(false);
+        StatusBarIcon iconWithCount = new StatusBarIcon(UserHandle.ALL, "mockPackage",
+                Icon.createWithResource(mContext, R.drawable.ic_android), 0, 3, "",
+                StatusBarIcon.Type.NotifSmallIcon);
+
+        assertTrue(notifView.set(iconWithCount));
+        assertNull(notifView.mNumberText);
+
+        // Re-applying with showCount=true and force=false (as in IconManager) must show the count.
+        notifView.setShowCount(true);
+        assertTrue(notifView.set(iconWithCount));
+        assertEquals("3", notifView.mNumberText);
+
+        notifView.setShowCount(false);
+        assertNull(notifView.mNumberText);
+    }
+
     private static StatusBarNotification getMockSbn() {
         StatusBarNotification sbn = mock(StatusBarNotification.class);
         when(sbn.getNotification()).thenReturn(mock(Notification.class));

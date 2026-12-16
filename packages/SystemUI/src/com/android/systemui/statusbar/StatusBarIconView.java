@@ -169,7 +169,7 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
     private Paint mNumberPain;
     private int mNumberX;
     private int mNumberY;
-    private String mNumberText;
+    @VisibleForTesting String mNumberText;
     @Nullable private StatusBarNotification mNotification;
     @Nullable private BundleEntry mBundleEntry;
     private final boolean mBlocked;
@@ -513,7 +513,11 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
     }
 
     public void setShowCount(boolean showCount) {
+        if (mShowNotificationCount == showCount) return;
         mShowNotificationCount = showCount;
+        if (mIcon != null) {
+            updateNumberOverlay();
+        }
     }
 
     // STATUSBAR_COLORED_ICONS of the current user. It is checked for every icon on each icon
@@ -619,22 +623,26 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
             setScaleType(ScaleType.FIT_CENTER);
         }
         if (!numberEquals || force) {
-            if (icon.number > 0 && mShowNotificationCount) {
-                if (mNumberBackground == null) {
-                    mNumberBackground = getContext().getResources().getDrawable(
-                            R.drawable.ic_notification_overlay);
-                }
-                placeNumber();
-            } else {
-                mNumberBackground = null;
-                mNumberText = null;
-            }
-            invalidate();
+            updateNumberOverlay();
         }
         if (!visibilityEquals || force) {
             setVisibility(icon.visible && !mBlocked ? VISIBLE : GONE);
         }
         return true;
+    }
+
+    private void updateNumberOverlay() {
+        if (mIcon != null && mIcon.number > 0 && mShowNotificationCount) {
+            if (mNumberBackground == null) {
+                mNumberBackground = getContext().getResources().getDrawable(
+                        R.drawable.ic_notification_overlay);
+            }
+            placeNumber();
+        } else {
+            mNumberBackground = null;
+            mNumberText = null;
+        }
+        invalidate();
     }
 
     public void updateDrawable() {

@@ -212,7 +212,10 @@ constructor(
                 Settings.System.STATUSBAR_NOTIF_COUNT, 0, UserHandle.USER_CURRENT) == 1
 
             try {
-                setIcon(entry, normalIconDescriptor, sbIcon, false, false, false)
+                // Initialize sbIcon once with the active style/count flags before the hide check
+                // so mNumberBackground is populated on initial creation (numberEquals == false)
+                // and EXTRA_HIDE_STATUS_BAR_NOTIFICATION visibility is not overwritten.
+                setIcon(entry, normalIconDescriptor, sbIcon, iconStyle, showCount, false)
 
                 if (
                     entry.sbn.notification.extras?.getBoolean(
@@ -222,7 +225,6 @@ constructor(
                     Log.i(TAG, "EXTRA_HIDE_STATUS_BAR_NOTIFICATION set, hiding the icon.")
                     sbIcon.visibility = View.GONE
                 }
-                setIcon(entry, normalIconDescriptor, sbIcon, iconStyle, showCount, false)
                 setIcon(entry, sensitiveIconDescriptor, shelfIcon, iconStyle, false, false)
                 setIcon(entry, sensitiveIconDescriptor, aodIcon, false, false, false)
                 entry.icons =
