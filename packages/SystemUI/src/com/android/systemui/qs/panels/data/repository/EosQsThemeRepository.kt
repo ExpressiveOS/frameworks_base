@@ -5,9 +5,12 @@
 
 package com.android.systemui.qs.panels.data.repository
 
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.database.ContentObserver
 import android.net.Uri
 import android.os.UserHandle
@@ -72,6 +75,8 @@ constructor(
         val inFlightWrites = AtomicInteger(0)
         var pendingWriteCancel: Runnable? = null
         val pendingExternalKeys = LinkedHashSet<String>()
+        @Volatile
+        var savedThemesLoadedFromCe: Boolean = false
     }
 
     companion object {
@@ -130,6 +135,19 @@ constructor(
 
     @Volatile
     private var isStarted: Boolean = false
+    private var unlockReceiverRegistered: Boolean = false
+
+    private val userUnlockedReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (!isStarted || intent?.action != Intent.ACTION_USER_UNLOCKED) return
+            val unlockedUser = intent.getIntExtra(Intent.EXTRA_USER_HANDLE, userTracker.userId)
+            backgroundExecutor.execute {
+                if (isStarted && userTracker.userId == unlockedUser) {
+                    reloadSavedThemes(unlockedUser)
+                }
+            }
+        }
+    }
 
     private val settingsObserver = object : ContentObserver(null) {
         override fun onChange(
@@ -186,6 +204,16 @@ constructor(
             )
         }
         userTracker.addCallback(userTrackerCallback, mainExecutor)
+        unlockReceiverRegistered = runCatching {
+            context.registerReceiverAsUser(
+                userUnlockedReceiver,
+                UserHandle.ALL,
+                IntentFilter(Intent.ACTION_USER_UNLOCKED),
+                null,
+                null,
+            )
+            true
+        }.getOrDefault(false)
         val initialUser = userTracker.userId
         backgroundExecutor.execute {
             if (isStarted) {
@@ -211,6 +239,10 @@ constructor(
         systemSettings.unregisterContentObserverAsync(settingsObserver)
         secureSettings.unregisterContentObserverAsync(settingsObserver)
         userTracker.removeCallback(userTrackerCallback)
+        if (unlockReceiverRegistered) {
+            unlockReceiverRegistered = false
+            runCatching { context.unregisterReceiver(userUnlockedReceiver) }
+        }
     }
 
     @VisibleForTesting
@@ -389,6 +421,8 @@ constructor(
 
     private fun saveSpecUnderName(spec: EosQsThemeSpec, name: String): Boolean {
         val cleanName = EosQsThemeCodec.sanitizeThemeName(name) ?: return false
+        val userId = userTracker.userId
+        if (!ensureCeSavedThemesLoaded(userId)) return false
         val entry = SavedQsTheme(
             name = cleanName,
             shareCode = EosQsThemeCodec.exportShareCode(spec),
@@ -400,7 +434,6 @@ constructor(
             updated = (listOf(entry) + filtered).take(EosQsThemeCodec.MAX_SAVED_THEMES)
             updated
         }
-        val userId = userTracker.userId
         val encoded = EosQsThemeCodec.encodeSavedThemesCompact(updated)
         backgroundExecutor.execute {
             persistSavedThemesPrefs(userId, encoded)
@@ -411,6 +444,8 @@ constructor(
     fun applySavedTheme(theme: SavedQsTheme): Boolean = applyShareCode(theme.shareCode)
 
     fun deleteSavedTheme(name: String): Boolean {
+        val userId = userTracker.userId
+        if (!ensureCeSavedThemesLoaded(userId)) return false
         var removed = false
         lateinit var updated: List<SavedQsTheme>
         _savedThemes.update { cur ->
@@ -420,7 +455,6 @@ constructor(
             nextList
         }
         if (!removed) return false
-        val userId = userTracker.userId
         val encoded = EosQsThemeCodec.encodeSavedThemesCompact(updated)
         backgroundExecutor.execute {
             persistSavedThemesPrefs(userId, encoded)
@@ -734,10 +768,19 @@ constructor(
         reloadSavedThemes(userId)
     }
 
+    private fun ensureCeSavedThemesLoaded(userId: Int): Boolean {
+        val uState = stateForUser(userId)
+        if (uState.savedThemesLoadedFromCe) return true
+        reloadSavedThemes(userId)
+        return uState.savedThemesLoadedFromCe
+    }
+
     private fun reloadSavedThemes(userId: Int) {
         val prefs = runCatching {
             userFileManager.getSharedPreferences(PREFS_SAVED_LOOKS, Context.MODE_PRIVATE, userId)
         }.getOrNull()
+        val uState = stateForUser(userId)
+        uState.savedThemesLoadedFromCe = prefs != null
         val storedJson = prefs?.getString(KEY_SAVED_LOOKS_JSON, null)
         if (!storedJson.isNullOrBlank()) {
             _savedThemes.value = EosQsThemeCodec.decodeSavedThemes(storedJson)

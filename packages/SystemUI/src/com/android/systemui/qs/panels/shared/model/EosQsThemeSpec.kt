@@ -70,6 +70,14 @@ data class TileSpan(
             height = height.coerceIn(1, EosQsThemeSpec.MAX_TILE_HEIGHT_SPAN),
         )
     }
+
+    fun clampedToGrid(columns: Int): TileSpan {
+        val safeCols = columns.coerceIn(1, EosQsThemeSpec.MAX_COLUMNS)
+        return TileSpan(
+            width = width.coerceIn(1, safeCols),
+            height = height.coerceIn(1, EosQsThemeSpec.MAX_TILE_HEIGHT_SPAN),
+        )
+    }
 }
 
 /** User-saved named look entry persisted per-user in SharedPreferences. */
@@ -136,8 +144,10 @@ data class EosQsThemeSpec(
 
     fun spanFor(tileSpec: String, effectiveColumns: Int? = null): TileSpan? {
         val raw = tileSpans[tileSpec] ?: return null
-        val clampCols = (effectiveColumns ?: columnsOverride ?: MAX_COLUMNS)
-            .coerceIn(MIN_COLUMNS, MAX_COLUMNS)
+        if (effectiveColumns != null) {
+            return raw.clampedToGrid(effectiveColumns)
+        }
+        val clampCols = (columnsOverride ?: MAX_COLUMNS).coerceIn(MIN_COLUMNS, MAX_COLUMNS)
         return raw.clamped(clampCols)
     }
 

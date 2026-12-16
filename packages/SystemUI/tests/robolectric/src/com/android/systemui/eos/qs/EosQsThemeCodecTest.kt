@@ -295,4 +295,11 @@ class EosQsThemeCodecTest : SysuiTestCase() {
         assertThat(decodedEntries).hasSize(24)
         assertThat(decodedEntries.first().name).isEqualTo("Look 1")
     }
+
+    @Test
+    fun spanFor_withSingleColumnGrid_clampsWidthToOne() {
+        val spec = EosQsThemeSpec(tileSpans = mapOf("wifi" to TileSpan(2, 2)))
+        val clamped1Col = spec.spanFor("wifi", effectiveColumns = 1)
+        assertThat(clamped1Col).isEqualTo(TileSpan(1, 2))
+    }
 }

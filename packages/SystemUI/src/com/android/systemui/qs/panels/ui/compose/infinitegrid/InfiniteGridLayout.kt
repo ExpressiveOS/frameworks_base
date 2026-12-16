@@ -131,9 +131,10 @@ constructor(
                     val customWidth = if (classicStyle) {
                         null
                     } else {
-                        themeSpec.spanFor(it.spec.spec, safeColumns)?.width
+                        themeSpec.spanFor(it.spec.spec, safeColumns)?.width?.coerceIn(1, safeColumns)
                     }
-                    val w = customWidth ?: if (largeTiles.contains(it.spec)) largeTilesSpan else 1
+                    val w = (customWidth ?: if (largeTiles.contains(it.spec)) largeTilesSpan else 1)
+                        .coerceIn(1, safeColumns)
                     SizedTileImpl(it, w)
                 }
             }

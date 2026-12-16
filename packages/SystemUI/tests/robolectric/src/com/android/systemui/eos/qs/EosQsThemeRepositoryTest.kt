@@ -789,4 +789,49 @@ class EosQsThemeRepositoryTest : SysuiTestCase() {
             )
         ).isNull()
     }
+
+    @Test
+    fun directBootLockedStart_refusesDestructiveSaveUntilUnlock_andReloadsSavedThemesOnUnlock() {
+        val realPrefs = userFileManager.getSharedPreferences(
+            EosQsThemeRepository.PREFS_SAVED_LOOKS,
+            Context.MODE_PRIVATE,
+            UserHandle.USER_SYSTEM,
+        )
+        val existing = com.android.systemui.qs.panels.shared.model.SavedQsTheme(
+            name = "My Night Look",
+            shareCode = EosQsThemeCodec.exportShareCode(EosQsThemeSpec()),
+            presetId = EosQsPreset.EXPRESSIVE.id,
+        )
+        realPrefs.edit().putString(
+            EosQsThemeRepository.KEY_SAVED_LOOKS_JSON,
+            EosQsThemeCodec.encodeSavedThemesCompact(listOf(existing)),
+        ).commit()
+
+        var unlocked = false
+        val gatedFileMgr = mock<com.android.systemui.settings.UserFileManager>()
+        whenever(gatedFileMgr.getSharedPreferences(any(), any(), any())).thenAnswer {
+            if (!unlocked) throw IllegalStateException("CE storage locked")
+            realPrefs
+        }
+        val directBootRepo = EosQsThemeRepository(
+            context = mContext,
+            mainExecutor = mainExecutor,
+            backgroundExecutor = bgExecutor,
+            systemSettings = systemSettings,
+            secureSettings = secureSettings,
+            userTracker = userTracker,
+            userFileManager = gatedFileMgr,
+        )
+        directBootRepo.start()
+        bgExecutor.runAllReady()
+        assertThat(directBootRepo.saveCurrentTheme("Should Not Wipe")).isFalse()
+
+        unlocked = true
+        assertThat(directBootRepo.saveCurrentTheme("Daytime Glass")).isTrue()
+        bgExecutor.runAllReady()
+        assertThat(directBootRepo.savedThemes.value.map { it.name })
+            .containsExactly("Daytime Glass", "My Night Look")
+            .inOrder()
+        directBootRepo.stop()
+    }
 }

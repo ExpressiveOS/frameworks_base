@@ -94,17 +94,18 @@ object EosQsColorTokens {
         iconOnly: Boolean,
         isGlassShaderActive: Boolean = true,
     ): EosQsResolvedArgb {
+        val opaquePanelBackdrop = ColorUtils.setAlphaComponent(palette.surfaceBackdrop, 0xFF)
         val classicLabel = ensureMultiBackdropContrast(
             preferred = palette.onSurface,
             fallback = palette.onSurface,
             minRatio = MIN_TEXT_CONTRAST,
-            backdrops = intArrayOf(palette.surfaceBackdrop),
+            backdrops = intArrayOf(opaquePanelBackdrop),
         )
         val classicSecLabel = ensureMultiBackdropContrast(
             preferred = palette.onSurfaceVariant,
             fallback = palette.onSurface,
             minRatio = MIN_TEXT_CONTRAST,
-            backdrops = intArrayOf(palette.surfaceBackdrop),
+            backdrops = intArrayOf(opaquePanelBackdrop),
         )
 
         if (isUnavailable) {
@@ -688,11 +689,12 @@ object EosQsColorTokens {
     }
 
     private fun compositeContrast(fg: Int, opaqueBg: Int): Double {
+        val safeOpaqueBg = ColorUtils.setAlphaComponent(opaqueBg, 0xFF)
         val resolvedFg = if (Color.alpha(fg) >= 0xFE) {
             ColorUtils.setAlphaComponent(fg, 0xFF)
         } else {
-            ColorUtils.compositeColors(fg, opaqueBg)
+            ColorUtils.compositeColors(fg, safeOpaqueBg)
         }
-        return ColorUtils.calculateContrast(resolvedFg, opaqueBg)
+        return ColorUtils.calculateContrast(resolvedFg, safeOpaqueBg)
     }
 }

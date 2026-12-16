@@ -746,4 +746,38 @@ class EosQsVolumeAndPresetContrastTest : SysuiTestCase() {
             )
         ).isFalse()
     }
+
+    @Test
+    fun resolveArgb_withTranslucentSurfaceBackdrop_neverThrowsContrastException() {
+        val translucentPalette = EosQsPaletteSpec(
+            primary = 0xFF4F8CFF.toInt(),
+            onPrimary = 0xFF001B3D.toInt(),
+            primaryContainer = 0xFFD6E3FF.toInt(),
+            onPrimaryContainer = 0xFF001B3D.toInt(),
+            secondaryContainer = 0xFFDCE2F9.toInt(),
+            onSecondaryContainer = 0xFF141B2C.toInt(),
+            surfaceBackdrop = 0x80121318.toInt(),
+            surfaceEffect1 = 0xCC1E2028.toInt(),
+            surfaceEffect2 = 0xCC282A34.toInt(),
+            surfaceContainerLow = 0xFF1A1C22.toInt(),
+            surfaceContainerHigh = 0xFF282A32.toInt(),
+            onSurface = 0xFFE3E2E6.toInt(),
+            onSurfaceVariant = 0xFFC4C6D0.toInt(),
+            outline = 0xFF8E9099.toInt(),
+            outlineVariant = 0xFF44474F.toInt(),
+            isLightTheme = false,
+            pureBlackDark = false,
+        )
+        for (preset in EosQsPreset.entries) {
+            val resolved = EosQsColorTokens.resolveArgb(
+                palette = translucentPalette,
+                spec = EosQsThemeSpec.defaultForPreset(preset),
+                isActive = true,
+                isUnavailable = false,
+                isDualTarget = true,
+                iconOnly = false,
+            )
+            assertThat(resolved.label).isNotEqualTo(0)
+        }
+    }
 }

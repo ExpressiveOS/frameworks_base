@@ -91,15 +91,19 @@ constructor(
         val largeTiles by iconTilesViewModel.largeTilesState
 
         val spec = eosQsThemeRepository.themeSpec.value
-        val cols = columnsWithMediaViewModel.columns
+        val safeCols = columnsWithMediaViewModel.columns.coerceAtLeast(1)
         val classic = spec.preset == EosQsPreset.CLASSIC || spec.labelMode == QsLabelMode.BELOW
         val hasTwoRowTile = !classic &&
-            tiles.any { (spec.spanFor(it.spec.spec, cols)?.height ?: 1) > 1 }
+            tiles.any { (spec.spanFor(it.spec.spec, safeCols)?.height ?: 1) > 1 }
         if (hasTwoRowTile) {
-            return splitIntoPages2D(tiles = tiles, columns = cols, maxRowsPerPage = rows) { i ->
+            return splitIntoPages2D(tiles = tiles, columns = safeCols, maxRowsPerPage = rows) { i ->
                 val t = tiles[i]
-                spec.spanFor(t.spec.spec, cols)
-                    ?: TileSpan(if (largeTiles.contains(t.spec)) largeTilesSpan else 1, 1)
+                spec.spanFor(t.spec.spec, safeCols)
+                    ?: TileSpan(
+                        (if (largeTiles.contains(t.spec)) largeTilesSpan else 1)
+                            .coerceIn(1, safeCols),
+                        1,
+                    )
             }
         }
         return splitInRows(
@@ -107,12 +111,13 @@ constructor(
                     val customW = if (classic) {
                         null
                     } else {
-                        spec.spanFor(it.spec.spec, cols)?.width?.coerceIn(1, cols)
+                        spec.spanFor(it.spec.spec, safeCols)?.width?.coerceIn(1, safeCols)
                     }
-                    val w = customW ?: if (largeTiles.contains(it.spec)) largeTilesSpan else 1
+                    val w = (customW ?: if (largeTiles.contains(it.spec)) largeTilesSpan else 1)
+                        .coerceIn(1, safeCols)
                     SizedTileImpl(it, w)
                 },
-                cols,
+                safeCols,
             )
             .chunked(rows.coerceAtLeast(1))
             .map { it.flatten().map { it.tile } }
