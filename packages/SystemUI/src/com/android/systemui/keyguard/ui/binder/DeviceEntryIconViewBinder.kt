@@ -356,6 +356,9 @@ object DeviceEntryIconViewBinder {
                                         R.dimen.fingerprint_icon_blur_radius
                                     )
                                 )
+                                // The layout listener only reports size changes: when the view is
+                                // already laid out, round the blur here or it stays square.
+                                setCornerRadius(min(bgView.height, bgView.width) / 2f)
                                 // Alpha blending doesn't work correctly with the default.
                                 // Seems like the default mode is revealing content behind
                                 // and without a fully opaque blur surface, it's not fading
