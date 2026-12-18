@@ -582,6 +582,8 @@ public class StatusBarIconViewTest extends SysuiTestCase {
 
     @Test
     public void testShowCount_updatesOverlayWhenToggledWithoutForce() {
+        getContext().getOrCreateTestableResources().addOverride(
+                R.drawable.ic_notification_overlay, new ColorDrawable(0xFF000000));
         StatusBarIconView notifView = new StatusBarIconView(mContext, "notif", getMockSbn());
         notifView.setShowCount(false);
         StatusBarIcon iconWithCount = new StatusBarIcon(UserHandle.ALL, "mockPackage",
