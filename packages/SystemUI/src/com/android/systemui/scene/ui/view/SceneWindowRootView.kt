@@ -11,6 +11,9 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import com.android.systemui.Flags
 import com.android.systemui.Flags.blackScreenOnSceneContainerStartFix
+import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
+import com.android.systemui.qs.panels.data.repository.EosQsThemeRepository
+import com.android.systemui.eos.glass.domain.GlassLightTiltTracker
 import com.android.systemui.keyguard.ui.viewmodel.AuthRippleScrimViewModel
 import com.android.systemui.scene.shared.model.SceneContainerConfig
 import com.android.systemui.scene.shared.model.SceneDataSourceDelegator
@@ -56,6 +59,10 @@ class SceneWindowRootView(context: Context, attrs: AttributeSet?) : WindowRootVi
         tintedIconManagerFactory: TintedIconManager.Factory,
         authRippleViewModelFactory: AuthRippleScrimViewModel.Factory,
         tunableRegistry: TunableRegistry,
+        expressiveGlassRepository: ExpressiveGlassRepository? =
+            ExpressiveGlassRepository.getOrNull(),
+        glassLightTiltTracker: GlassLightTiltTracker? = GlassLightTiltTracker.getOrNull(),
+        eosQsThemeRepository: EosQsThemeRepository? = EosQsThemeRepository.getOrNull(),
     ) {
         this.composeCoroutineContext = composeCoroutineContext
         if (blackScreenOnSceneContainerStartFix()) {
@@ -83,6 +90,9 @@ class SceneWindowRootView(context: Context, attrs: AttributeSet?) : WindowRootVi
             tintedIconManagerFactory = tintedIconManagerFactory,
             authRippleViewModelFactory = authRippleViewModelFactory,
             tunableRegistry = tunableRegistry,
+            expressiveGlassRepository = expressiveGlassRepository,
+            glassLightTiltTracker = glassLightTiltTracker,
+            eosQsThemeRepository = eosQsThemeRepository,
         )
         setWindowRootViewKeyEventHandler(windowRootViewKeyEventHandler)
     }

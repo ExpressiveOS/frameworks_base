@@ -293,5 +293,35 @@ public class SystemSettingsValidators {
                 System.STATUS_BAR_SCROLL_TO_TOP_ZONE,
                 new DiscreteValueValidator(new String[] {"0", "1", "2", "3"}));
         VALIDATORS.put(System.STATUS_BAR_SCROLL_TO_TOP_RESTORE, BOOLEAN_VALIDATOR);
+        VALIDATORS.put(System.EOS_PIE_ENABLED, BOOLEAN_VALIDATOR);
+        VALIDATORS.put(
+                System.EOS_PIE_EDGES,
+                new DiscreteValueValidator(new String[] {"0", "1", "2"}));
+        VALIDATORS.put(
+                System.EOS_PIE_ZONE,
+                new DiscreteValueValidator(new String[] {"0", "1", "2"}));
+        VALIDATORS.put(
+                System.EOS_PIE_STYLE,
+                new DiscreteValueValidator(new String[] {"0", "1", "2"}));
+        VALIDATORS.put(System.EOS_PIE_SHOW_STATUS, BOOLEAN_VALIDATOR);
+        VALIDATORS.put(System.EOS_PIE_SCALE, new InclusiveIntegerRangeValidator(60, 150));
+        VALIDATORS.put(System.EOS_PIE_ACTIONS, ANY_STRING_VALIDATOR);
+        VALIDATORS.put(
+                System.EOS_GLASS_MATERIAL,
+                new DiscreteValueValidator(new String[] {"0", "1", "2"}));
+        VALIDATORS.put(System.EOS_GLASS_BLUR_STRENGTH, new InclusiveIntegerRangeValidator(0, 100));
+        VALIDATORS.put(System.EOS_GLASS_REFRACTION, new InclusiveIntegerRangeValidator(0, 100));
+        VALIDATORS.put(System.EOS_GLASS_RIM_LIGHT, new InclusiveIntegerRangeValidator(0, 100));
+        VALIDATORS.put(System.EOS_GLASS_RIM_WIDTH, new InclusiveIntegerRangeValidator(1, 32));
+        VALIDATORS.put(System.EOS_GLASS_DISPERSION, new InclusiveIntegerRangeValidator(0, 100));
+        VALIDATORS.put(System.EOS_GLASS_TINT, new InclusiveIntegerRangeValidator(0, 100));
+        VALIDATORS.put(System.EOS_GLASS_TILT_ENABLED, BOOLEAN_VALIDATOR);
+        VALIDATORS.put(System.EOS_GLASS_TOUCH_GLOW, BOOLEAN_VALIDATOR);
+        VALIDATORS.put(System.EOS_GLASS_SURFACES, ANY_STRING_VALIDATOR);
+        VALIDATORS.put(
+                System.EOS_QS_PRESET,
+                new DiscreteValueValidator(new String[] {"0", "1", "2", "3", "4", "5"}));
+        VALIDATORS.put(System.EOS_QS_THEME_SPEC, ANY_STRING_VALIDATOR);
+        VALIDATORS.put(System.EOS_QS_SAVED_THEMES, ANY_STRING_VALIDATOR);
     }
 }

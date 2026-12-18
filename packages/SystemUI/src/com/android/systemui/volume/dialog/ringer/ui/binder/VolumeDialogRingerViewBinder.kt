@@ -48,6 +48,9 @@ import com.android.app.tracing.coroutines.launchTraced
 import com.android.internal.R as internalR
 import com.android.internal.graphics.drawable.BackgroundBlurDrawable
 import com.android.systemui.common.shared.colors.BlurPanelColors.panelWithSE0
+import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
+import com.android.systemui.eos.glass.model.ExpressiveGlassSpec
+import com.android.systemui.eos.glass.model.GlassSurface
 import com.android.systemui.gradient.GradientSettings
 import com.android.systemui.res.R
 import com.android.systemui.volume.dialog.dagger.scope.VolumeDialogScope
@@ -71,6 +74,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
@@ -186,8 +191,20 @@ constructor(
         }
 
         if (viewModel.showBlur) {
+            val baseBlurRadiusPx = view.context.resources.getDimensionPixelSize(
+                R.dimen.volume_dialog_background_surface_blur_radius
+            )
+            val glassSpecFlow = ExpressiveGlassRepository.getOrNull()?.spec
+                ?: flowOf(ExpressiveGlassSpec())
+            var modifiedVolumeBlur = false
+            var modifiedRingerBlur = false
             launchTraced("VDRVB#isBlurCurrentlySupported") {
-                windowRootViewBlurInteractor.isBlurCurrentlySupported.collect { supported ->
+                combine(
+                    windowRootViewBlurInteractor.isBlurCurrentlySupported,
+                    glassSpecFlow,
+                ) { supported, spec ->
+                    supported to spec
+                }.collect { (supported, spec) ->
                     if (view.isAttachedToWindow) {
                         if (supported) {
                             startEarlyWakeup()
@@ -198,6 +215,18 @@ constructor(
 
                     volumeDialogBackgroundView.setIsBlurSupported(supported)
                     ringerBackgroundView.setIsBlurSupported(supported)
+                    modifiedVolumeBlur = volumeDialogBackgroundView.applyGlassBlurRadius(
+                        supported = supported,
+                        spec = spec,
+                        baseBlurRadiusPx = baseBlurRadiusPx,
+                        previouslyModified = modifiedVolumeBlur,
+                    )
+                    modifiedRingerBlur = ringerBackgroundView.applyGlassBlurRadius(
+                        supported = supported,
+                        spec = spec,
+                        baseBlurRadiusPx = baseBlurRadiusPx,
+                        previouslyModified = modifiedRingerBlur,
+                    )
                 }
             }
 
@@ -378,6 +407,28 @@ constructor(
             (layers.getDrawable(1) as GradientDrawable).setColor(
                 panelWithSE0(context, effectiveSupported)
             )
+        }
+    }
+
+    private fun View.applyGlassBlurRadius(
+        supported: Boolean,
+        spec: ExpressiveGlassSpec,
+        baseBlurRadiusPx: Int,
+        previouslyModified: Boolean,
+    ): Boolean {
+        if (!viewModel.showBlur) return previouslyModified
+        val layers = background as? LayerDrawable ?: return previouslyModified
+        val bd = layers.getDrawable(0) as? BackgroundBlurDrawable ?: return previouslyModified
+        val powerManager = context.getSystemService(PowerManager::class.java)
+        val effectiveSupported = supported && powerManager?.isPowerSaveMode != true
+        return if (effectiveSupported && spec.isSurfaceActive(GlassSurface.VOLUME_PANEL)) {
+            bd.setBlurRadius(spec.scaledBlurRadiusPx(baseBlurRadiusPx))
+            true
+        } else if (previouslyModified) {
+            bd.setBlurRadius(baseBlurRadiusPx)
+            false
+        } else {
+            false
         }
     }
 

@@ -9,6 +9,7 @@ import android.graphics.Matrix
 import android.util.PathParser
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
+import com.android.systemui.qs.panels.shared.model.EosQsIconShapeCatalog
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposePath
@@ -206,7 +207,7 @@ object QSTileIconShapes {
 
     private val shapeCache = LinkedHashMap<String, Shape>()
 
-    fun isKnownKey(key: String): Boolean = PATH_BY_KEY.containsKey(key)
+    fun isKnownKey(key: String?): Boolean = EosQsIconShapeCatalog.isKnownKey(key)
 
     fun pathForKey(key: String): String =
         PATH_BY_KEY[key] ?: PATH_BY_KEY[DEFAULT_KEY]!!

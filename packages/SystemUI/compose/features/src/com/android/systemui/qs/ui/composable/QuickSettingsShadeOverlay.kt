@@ -536,6 +536,7 @@ private fun ContentScope.QuickSettingsLayout(
                                 modifier = Modifier.weight(1f).fillMaxWidth(),
                                 dimensions =
                                     QuickSettingsShade.Dimensions.brightnessSliderDimensions,
+                                allowVolumeSlider = volumeSliderViewModel == null,
                             )
                             if (contentViewModel.isNightLightButtonVisible) {
                                 Spacer(Modifier.width(8.dp))

@@ -7880,6 +7880,148 @@ public final class Settings {
         public static final String FLASHLIGHT_ON_CALL_RATE = "flashlight_on_call_rate";
 
         /**
+         * Whether ExpressiveOS Pie Controls are enabled (0 = disabled, 1 = enabled).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_PIE_ENABLED = "eos_pie_enabled";
+
+        /**
+         * Screen edges enabled for Pie Controls (0 = left, 1 = right, 2 = both).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_PIE_EDGES = "eos_pie_edges";
+
+        /**
+         * Vertical trigger zone on screen edges for Pie Controls
+         * (0 = bottom third, 1 = middle third, 2 = full edge).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_PIE_ZONE = "eos_pie_zone";
+
+        /**
+         * Visual style for Pie Controls (0 = Classic, 1 = Frosted Glass, 2 = Neon).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_PIE_STYLE = "eos_pie_style";
+
+        /**
+         * Whether to display the time and battery status header above Pie Controls (1 = on, 0 = off).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_PIE_SHOW_STATUS = "eos_pie_show_status";
+
+        /**
+         * Size scale percentage for Pie Controls (60..150, default 100).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_PIE_SCALE = "eos_pie_scale";
+
+        /**
+         * Comma-separated action keys displayed in Pie Controls.
+         */
+        @Hide
+        @Readable
+        public static final String EOS_PIE_ACTIONS = "eos_pie_actions";
+
+        /**
+         * Expressive Liquid Glass material mode (0 = Solid, 1 = Frosted, 2 = Liquid).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_GLASS_MATERIAL = "eos_glass_material";
+
+        /**
+         * Expressive Liquid Glass blur intensity percentage (0..100, default 50).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_GLASS_BLUR_STRENGTH = "eos_glass_blur_strength";
+
+        /**
+         * Expressive Liquid Glass edge refraction bevel percentage (0..100, default 50).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_GLASS_REFRACTION = "eos_glass_refraction";
+
+        /**
+         * Expressive Liquid Glass directional specular rim light strength (0..100, default 65).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_GLASS_RIM_LIGHT = "eos_glass_rim_light";
+
+        /**
+         * Expressive Liquid Glass specular bevel rim width in dp (1..6, default 2).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_GLASS_RIM_WIDTH = "eos_glass_rim_width";
+
+        /**
+         * Expressive Liquid Glass chromatic rim dispersion strength (0..100, default 40).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_GLASS_DISPERSION = "eos_glass_dispersion";
+
+        /**
+         * Expressive Liquid Glass adaptive surface tint opacity (0..100, default 22).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_GLASS_TINT = "eos_glass_tint";
+
+        /**
+         * Whether gravity-reactive specular tilt lighting is enabled (1 = on, 0 = off).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_GLASS_TILT_ENABLED = "eos_glass_tilt_enabled";
+
+        /**
+         * Whether pointer-reactive touch light pool glow is enabled (1 = on, 0 = off).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_GLASS_TOUCH_GLOW = "eos_glass_touch_glow";
+
+        /**
+         * Comma-separated SystemUI surfaces enabled for Expressive Liquid Glass.
+         */
+        @Hide
+        @Readable
+        public static final String EOS_GLASS_SURFACES = "eos_glass_surfaces";
+
+        /**
+         * Expressive QS Studio active preset (0=Expressive, 1=Classic, 2=Liquid Glass,
+         * 3=Bento, 4=Blueprint Outline, 5=Soft Tonal).
+         */
+        @Hide
+        @Readable
+        public static final String EOS_QS_PRESET = "eos_qs_preset";
+
+        /**
+         * Compact JSON specification for Expressive QS Studio overrides and tile spans.
+         */
+        @Hide
+        @Readable
+        public static final String EOS_QS_THEME_SPEC = "eos_qs_theme_spec";
+
+        /**
+         * JSON array of user-saved named Expressive QS Studio themes.
+         */
+        @Hide
+        @Readable
+        public static final String EOS_QS_SAVED_THEMES = "eos_qs_saved_themes";
+
+        /**
          * Keys we no longer back up under the current schema, but want to continue to
          * process when restoring historical backup datasets.
          *
@@ -15763,6 +15905,37 @@ public final class Settings {
         @Hide
         @Readable
         public static final String EOS_BLACK_THEME = "eos_black_theme";
+
+        /**
+         * Highest ExpressiveOS What's New catalog revision completed or dismissed by this user.
+         */
+        @Hide
+        @Readable
+        public static final String EOS_WHATS_NEW_SEEN_REV = "eos_whats_new_seen_rev";
+
+        /**
+         * ExpressiveOS build version string corresponding to {@link #EOS_WHATS_NEW_SEEN_REV}.
+         */
+        @Hide
+        @Readable
+        public static final String EOS_WHATS_NEW_SEEN_BUILD = "eos_whats_new_seen_build";
+
+        /**
+         * Per-user ExpressiveOS What's New onboarding mode ("", "update", or "clean_install").
+         */
+        @Hide
+        @Readable
+        public static final String EOS_WHATS_NEW_INSTALL_MODE = "eos_whats_new_install_mode";
+
+        /**
+         * Last {@link Global#BOOT_COUNT} on which SystemUI launched the ExpressiveOS What's New
+         * onboarding tour for this user, preventing duplicate auto-launches across SystemUI
+         * process restarts within the same boot.
+         */
+        @Hide
+        @Readable
+        public static final String EOS_WHATS_NEW_LAST_BOOT_COUNT =
+                "eos_whats_new_last_boot_count";
         @Hide
         @Readable
         public static final String QS_SHOW_BRIGHTNESS_SLIDER = "qs_show_brightness_slider";

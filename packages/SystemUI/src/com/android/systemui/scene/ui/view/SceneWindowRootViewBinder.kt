@@ -50,6 +50,12 @@ import com.android.systemui.common.ui.compose.windowinsets.ScreenDecorProvider
 import com.android.systemui.common.ui.compose.windowinsets.rememberDisplayCutout
 import com.android.systemui.common.ui.compose.windowinsets.rememberScreenCornerRadius
 import com.android.systemui.compose.modifiers.sysUiResTagContainer
+import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
+import com.android.systemui.eos.glass.domain.GlassLightTiltTracker
+import com.android.systemui.eos.glass.ui.LocalExpressiveGlassRepository
+import com.android.systemui.qs.panels.data.repository.EosQsThemeRepository
+import com.android.systemui.qs.panels.ui.compose.LocalEosQsThemeRepository
+import com.android.systemui.eos.glass.ui.LocalGlassLightTiltTracker
 import com.android.systemui.initOnBackPressedDispatcherOwner
 import com.android.systemui.keyboard.shortcut.ui.composable.InteractionsConfig
 import com.android.systemui.keyboard.shortcut.ui.composable.rememberShortcutHelperIndication
@@ -106,6 +112,10 @@ object SceneWindowRootViewBinder {
         tintedIconManagerFactory: TintedIconManager.Factory,
         authRippleViewModelFactory: AuthRippleScrimViewModel.Factory,
         tunableRegistry: TunableRegistry,
+        expressiveGlassRepository: ExpressiveGlassRepository? =
+            ExpressiveGlassRepository.getOrNull(),
+        glassLightTiltTracker: GlassLightTiltTracker? = GlassLightTiltTracker.getOrNull(),
+        eosQsThemeRepository: EosQsThemeRepository? = EosQsThemeRepository.getOrNull(),
     ) {
         val unsortedSceneByKey: Map<SceneKey, Scene> = scenes.associateBy { scene -> scene.key }
         val sortedSceneByKey: Map<SceneKey, Scene> =
@@ -176,6 +186,9 @@ object SceneWindowRootViewBinder {
                                     )
                                 },
                                 tunableRegistry = tunableRegistry,
+                                expressiveGlassRepository = expressiveGlassRepository,
+                                glassLightTiltTracker = glassLightTiltTracker,
+                                eosQsThemeRepository = eosQsThemeRepository,
                             )
                             .also { it.id = R.id.scene_container_root_composable }
                     view.addView(sceneContainerView)
@@ -247,6 +260,9 @@ object SceneWindowRootViewBinder {
                                 toBouncerTransitionViewModel =
                                     viewModel.toBouncerTransitionViewModel,
                                 tunableRegistry = tunableRegistry,
+                                expressiveGlassRepository = expressiveGlassRepository,
+                                glassLightTiltTracker = glassLightTiltTracker,
+                                eosQsThemeRepository = eosQsThemeRepository,
                             )
                         )
                     }
@@ -320,6 +336,10 @@ object SceneWindowRootViewBinder {
             (transition: TransitionState.Transition, animationScope: CoroutineScope) -> Unit,
         onSnap: (idle: TransitionState.Idle) -> Unit,
         tunableRegistry: TunableRegistry,
+        expressiveGlassRepository: ExpressiveGlassRepository? =
+            ExpressiveGlassRepository.getOrNull(),
+        glassLightTiltTracker: GlassLightTiltTracker? = GlassLightTiltTracker.getOrNull(),
+        eosQsThemeRepository: EosQsThemeRepository? = EosQsThemeRepository.getOrNull(),
     ): View {
         val composeView =
             ComposeView(context).apply {
@@ -340,6 +360,9 @@ object SceneWindowRootViewBinder {
                         windowInsets = windowInsets,
                         tintedIconManagerFactory = tintedIconManagerFactory,
                         tunableRegistry = tunableRegistry,
+                        expressiveGlassRepository = expressiveGlassRepository,
+                        glassLightTiltTracker = glassLightTiltTracker,
+                        eosQsThemeRepository = eosQsThemeRepository,
                         modifier =
                             Modifier
                                 // Gated because attaching a pointer modifier (even a passive one)
@@ -418,6 +441,10 @@ object SceneWindowRootViewBinder {
         tintedIconManagerFactory: TintedIconManager.Factory,
         toBouncerTransitionViewModel: ToBouncerTransitionViewModel,
         tunableRegistry: TunableRegistry,
+        expressiveGlassRepository: ExpressiveGlassRepository? =
+            ExpressiveGlassRepository.getOrNull(),
+        glassLightTiltTracker: GlassLightTiltTracker? = GlassLightTiltTracker.getOrNull(),
+        eosQsThemeRepository: EosQsThemeRepository? = EosQsThemeRepository.getOrNull(),
     ): View {
         val composeView =
             ComposeView(context).apply {
@@ -426,6 +453,9 @@ object SceneWindowRootViewBinder {
                         windowInsets = windowInsets,
                         tintedIconManagerFactory = tintedIconManagerFactory,
                         tunableRegistry = tunableRegistry,
+                        expressiveGlassRepository = expressiveGlassRepository,
+                        glassLightTiltTracker = glassLightTiltTracker,
+                        eosQsThemeRepository = eosQsThemeRepository,
                     ) { modifier ->
                         BouncerSceneContainer(
                             viewModel = viewModel,
@@ -495,6 +525,9 @@ fun SceneContainerContainer(
     tintedIconManagerFactory: TintedIconManager.Factory,
     tunableRegistry: TunableRegistry,
     modifier: Modifier = Modifier,
+    expressiveGlassRepository: ExpressiveGlassRepository? = ExpressiveGlassRepository.getOrNull(),
+    glassLightTiltTracker: GlassLightTiltTracker? = GlassLightTiltTracker.getOrNull(),
+    eosQsThemeRepository: EosQsThemeRepository? = EosQsThemeRepository.getOrNull(),
     content: @Composable (modifier: Modifier) -> Unit,
 ) {
     PlatformTheme {
@@ -506,6 +539,9 @@ fun SceneContainerContainer(
             LocalDisplayCutout provides rememberDisplayCutout { windowInsets.value },
             LocalStatusIconContext provides rememberStatusIconContext(tintedIconManagerFactory),
             LocalTunableRegistry provides tunableRegistry,
+            LocalExpressiveGlassRepository provides expressiveGlassRepository,
+            LocalGlassLightTiltTracker provides glassLightTiltTracker,
+            LocalEosQsThemeRepository provides eosQsThemeRepository,
             LocalIndication provides
                 rememberShortcutHelperIndication(
                     InteractionsConfig(

@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     SPDX-FileCopyrightText: ExpressiveOS
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <string name="eos_qs_customize_pill">Customize</string>
+    <string name="eos_qs_customize_close_desc">Close quick settings look customizer</string>
+    <string name="eos_qs_customize_expanded">Expanded</string>
+    <string name="eos_qs_customize_collapsed">Collapsed</string>
+    <string name="eos_qs_tab_preset">Preset</string>
+    <string name="eos_qs_tab_grid">Grid</string>
+    <string name="eos_qs_tab_tiles">Tiles</string>
+    <string name="eos_qs_tab_sliders">Sliders</string>
+
+    <string name="eos_qs_preset_expressive">Expressive</string>
+    <string name="eos_qs_preset_classic">Classic</string>
+    <string name="eos_qs_preset_liquid_glass">Liquid Glass</string>
+    <string name="eos_qs_preset_bento">Bento</string>
+    <string name="eos_qs_preset_blueprint">Blueprint</string>
+    <string name="eos_qs_preset_soft_tonal">Soft Tonal</string>
+
+    <string name="eos_qs_action_copy_code">Copy code</string>
+    <string name="eos_qs_action_paste_code">Paste code</string>
+    <string name="eos_qs_action_reset">Reset</string>
+    <string name="eos_qs_action_save_current_look">Save current look</string>
+    <string name="eos_qs_auto_look_name">%1$s #%2$d</string>
+    <string name="eos_qs_columns_auto">Auto</string>
+    <string name="eos_qs_feedback_copied">Look code copied</string>
+    <string name="eos_qs_feedback_applied">Look applied</string>
+    <string name="eos_qs_feedback_invalid">Invalid look code</string>
+    <string name="eos_qs_feedback_saved">Saved look</string>
+    <string name="eos_qs_feedback_save_limit">Up to 24 looks can be saved</string>
+    <string name="eos_qs_saved_looks_title">Saved looks</string>
+
+    <string name="eos_qs_columns_label">Columns</string>
+    <string name="eos_qs_tile_height_label">Tile height</string>
+    <string name="eos_qs_volume_slider_switch">Volume slider in QS</string>
+    <string name="eos_qs_tile_span_label">Selected tile span</string>
+    <string name="eos_qs_tile_span_hint">Select a tile above to set 1x1, 2x1, or 2x2</string>
+
+    <string name="eos_qs_active_corner_label">Active corner radius</string>
+    <string name="eos_qs_inactive_corner_label">Inactive corner radius</string>
+    <string name="eos_qs_fill_style_label">Fill style</string>
+    <string name="eos_qs_fill_solid">Solid</string>
+    <string name="eos_qs_fill_tonal">Tonal</string>
+    <string name="eos_qs_fill_outline">Outline</string>
+    <string name="eos_qs_fill_glass">Glass</string>
+
+    <string name="eos_qs_icon_shape_label">Icon shape</string>
+    <string name="eos_qs_shape_circle">Circle</string>
+    <string name="eos_qs_shape_squircle">Squircle</string>
+    <string name="eos_qs_shape_cookie4">Cookie 4</string>
+    <string name="eos_qs_shape_cookie7">Cookie 7</string>
+    <string name="eos_qs_shape_cloudy">Cloudy</string>
+    <string name="eos_qs_shape_arch">Arch</string>
+
+    <string name="eos_qs_label_mode_label">Labels</string>
+    <string name="eos_qs_label_inside">Inside</string>
+    <string name="eos_qs_label_below">Below</string>
+    <string name="eos_qs_label_hidden">Hidden</string>
+
+    <string name="eos_qs_brightness_position_label">Brightness slider position</string>
+    <string name="eos_qs_position_top">Top</string>
+    <string name="eos_qs_position_bottom">Bottom</string>
+    <string name="eos_qs_volume_slider_desc">Media volume</string>
+    <string name="eos_qs_volume_muted_desc">Muted</string>
+    <string name="eos_qs_sheet_title">QS Look Studio</string>
+    <string name="eos_qs_feedback_reset">Reset to preset defaults</string>
+    <string name="eos_qs_delete_look_desc">Delete %1$s</string>
+    <string name="eos_qs_dp_value">%1$d dp</string>
+    <string name="eos_qs_percent_value">%1$d%%</string>
+    <string name="eos_qs_span_1x1">1x1</string>
+    <string name="eos_qs_span_2x1">2x1</string>
+    <string name="eos_qs_span_2x2">2x2</string>
+    <string name="eos_qs_glass_fallback_note">Window blur is disabled or overridden by Battery Saver / Pure Black; showing translucent Material fallback.</string>
+</resources>

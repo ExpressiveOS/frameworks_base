@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.dimensionResource
+import androidx.annotation.VisibleForTesting
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import com.android.compose.animation.scene.ContentScope
@@ -55,14 +56,28 @@ import com.android.systemui.media.remedia.ui.compose.Media
 import com.android.systemui.media.remedia.ui.compose.MediaPresentationStyle
 import com.android.systemui.qs.composefragment.ui.GridAnchor
 import com.android.systemui.qs.panels.shared.flags.QsLayoutMode
+import com.android.systemui.qs.panels.shared.model.EosQsThemeSpec
 import com.android.systemui.qs.panels.shared.model.QsShadeComponent
 import com.android.systemui.qs.panels.shared.model.QsShadeComponentOrdering
 import com.android.systemui.qs.panels.ui.compose.TileGrid
+import com.android.systemui.qs.panels.ui.compose.EosQsVolumeSliderBar
+import com.android.systemui.qs.panels.ui.compose.rememberEosQsThemeSpec
 import com.android.systemui.qs.panels.ui.viewmodel.QsShadeComponentsViewModel
 import com.android.systemui.qs.shared.ui.QuickSettings.Elements
 import com.android.systemui.qs.ui.viewmodel.QuickSettingsContainerViewModel
 import com.android.systemui.res.R
 import kotlinx.coroutines.flow.filterNotNull
+
+@VisibleForTesting
+internal fun shouldShowStandaloneVolumeSlider(
+    showBrightnessSlider: Boolean,
+    themeSpec: EosQsThemeSpec,
+    brightnessSettings: QsBrightnessSettings,
+): Boolean =
+    !showBrightnessSlider &&
+        themeSpec.showVolumeSlider &&
+        brightnessSettings.volumeMode != 0 &&
+        (brightnessSettings.volumeMode == 2 || brightnessSettings.hasExplicitVolumeSetting)
 
 @Composable
 fun ContentScope.QuickSettingsContent(
@@ -74,9 +89,15 @@ fun ContentScope.QuickSettingsContent(
     enableRevealEffect: Boolean = TileRevealFlag.isEnabledInSingleShade,
 ) {
     val contentScope = this
+    val themeSpec = rememberEosQsThemeSpec()
     val brightnessSettings = rememberQsBrightnessSettings()
     val showBrightnessSlider =
         viewModel.isBrightnessSliderVisible && brightnessSettings.showSlider != 0
+    val showStandaloneVolume = shouldShowStandaloneVolumeSlider(
+        showBrightnessSlider = showBrightnessSlider,
+        themeSpec = themeSpec,
+        brightnessSettings = brightnessSettings,
+    )
     // Create the QsShadeComponentsViewModel only if layout mode is enabled
     val shadeComponentsViewModel: QsShadeComponentsViewModel? =
         if (QsLayoutMode.isEnabled) {
@@ -90,7 +111,7 @@ fun ContentScope.QuickSettingsContent(
     QuickSettingsPanelLayout(
         brightness =
             @Composable {
-                if (showBrightnessSlider) {
+                if (showBrightnessSlider || showStandaloneVolume) {
                     var isBrightnessSliderInteractable by remember { mutableStateOf(false) }
                     LaunchedEffect(Unit) {
                         snapshotFlow { Elements.QuickSettingsContent.currentAlpha() }
@@ -98,22 +119,27 @@ fun ContentScope.QuickSettingsContent(
                             .collect { isBrightnessSliderInteractable = it >= .5f }
                     }
                     Element(modifier = Modifier, key = Elements.BrightnessSlider) {
-                        BrightnessSliderContainer(
-                            viewModel.brightnessSliderViewModel,
-                            containerColors =
-                                ContainerColors(
-                                    Color.Transparent,
-                                    ContainerColors.defaultContainerColor,
-                                ),
-                            modifier =
-                                Modifier.padding(
-                                        vertical =
-                                            dimensionResource(id = R.dimen.qs_brightness_margin_top)
-                                    )
-                                    .thenIf(!isBrightnessSliderInteractable) {
-                                        Modifier.gesturesDisabled()
-                                    },
-                        )
+                        val sliderMod = Modifier.padding(
+                            vertical = dimensionResource(id = R.dimen.qs_brightness_margin_top),
+                        ).thenIf(!isBrightnessSliderInteractable) {
+                            Modifier.gesturesDisabled()
+                        }
+                        if (showBrightnessSlider) {
+                            BrightnessSliderContainer(
+                                viewModel.brightnessSliderViewModel,
+                                containerColors =
+                                    ContainerColors(
+                                        Color.Transparent,
+                                        ContainerColors.defaultContainerColor,
+                                    ),
+                                modifier = sliderMod,
+                            )
+                        } else {
+                            EosQsVolumeSliderBar(
+                                showRingerOverride = brightnessSettings.showRinger,
+                                modifier = sliderMod.fillMaxWidth(),
+                            )
+                        }
                     }
                 }
             },
@@ -203,7 +229,7 @@ fun ContentScope.QuickSettingsContent(
         ordering = shadeComponentsViewModel?.qsShadeComponents,
         mediaInRow = mediaInRow,
         showMedia = viewModel.showMedia,
-        showBrightness = showBrightnessSlider,
+        showBrightness = showBrightnessSlider || showStandaloneVolume,
         sliderAtTop = brightnessSettings.sliderAtTop,
         modifier =
             modifier

@@ -18,6 +18,7 @@ package com.android.systemui.qs.panels.ui.viewmodel
 
 import com.android.systemui.kosmos.Kosmos
 import com.android.systemui.kosmos.Kosmos.Fixture
+import com.android.systemui.qs.panels.data.repository.eosQsThemeRepository
 import com.android.systemui.qs.panels.domain.interactor.qsShadeComponentsInteractor
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.editModeLayoutTab
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.editModeTabs
@@ -37,6 +38,7 @@ val Kosmos.infiniteGridViewModelFactory by Kosmos.Fixture {
                 editModeLayoutTabComposer = editModeLayoutTab,
                 editModeTabsComposer = editModeTabs,
                 qsShadeComponentsInteractor = qsShadeComponentsInteractor,
+                eosQsThemeRepository = eosQsThemeRepository,
             )
         }
     }

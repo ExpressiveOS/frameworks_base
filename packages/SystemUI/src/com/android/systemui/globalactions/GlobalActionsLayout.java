@@ -22,10 +22,13 @@ import static com.android.systemui.shared.system.BlurUtils.isVolumeAndPowerBlurE
 import android.content.Context;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.text.TextUtils;
 import android.util.AttributeSet;
 import android.view.View;
 import android.view.ViewGroup;
+
+import androidx.annotation.Nullable;
 
 import com.android.internal.annotations.VisibleForTesting;
 import com.android.systemui.HardwareBgDrawable;
@@ -43,6 +46,8 @@ public abstract class GlobalActionsLayout extends MultiListLayout {
 
     private Boolean mIsBlurSupported = null;
     private final boolean mTranslucentPowerMenu;
+    @Nullable
+    private Drawable mGlassLayerWrapper;
 
     public GlobalActionsLayout(Context context, AttributeSet attrs) {
         super(context, attrs);
@@ -88,11 +93,28 @@ public abstract class GlobalActionsLayout extends MultiListLayout {
         }
     }
 
-    private void updateBackground(int color) {
+    /** Tracks the glass-owned [LayerDrawable] so stock [HardwareBgDrawable] stays intact. */
+    protected void setGlassLayerWrapper(@Nullable Drawable wrapper) {
+        mGlassLayerWrapper = wrapper;
+    }
+
+    @VisibleForTesting
+    protected void updateBackground(int color) {
         Drawable drawable = getListView().getBackground();
         if (drawable instanceof GradientDrawable gradientDrawable) {
             gradientDrawable.setColor(color);
-        } else {
+        } else if (drawable != null
+                && drawable == mGlassLayerWrapper
+                && drawable instanceof LayerDrawable layers) {
+            for (int i = 0; i < layers.getNumberOfLayers(); i++) {
+                Drawable layer = layers.getDrawable(i);
+                if (layer instanceof GradientDrawable gradientDrawable) {
+                    gradientDrawable.setColor(color);
+                } else if (layer instanceof HardwareBgDrawable) {
+                    layer.setTint(color);
+                }
+            }
+        } else if (drawable != null) {
             drawable.setTint(color);
         }
     }
