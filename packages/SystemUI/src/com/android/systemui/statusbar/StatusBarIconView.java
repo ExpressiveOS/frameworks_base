@@ -23,6 +23,7 @@ import android.animation.AnimatorListenerAdapter;
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.annotation.IntDef;
+import android.app.ActivityManager;
 import android.app.Notification;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -81,6 +82,8 @@ import com.android.systemui.util.drawable.DrawableSize;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.text.NumberFormat;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ForkJoinPool;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -186,6 +189,8 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
     private ObjectAnimator mDotAnimator;
     private float mDotAppearAmount;
     private int mDrawableColor;
+    private int mRequestedDrawableColor = NO_COLOR;
+    private int mRequestedIconColor = NO_COLOR;
     private int mIconColor;
     private int mDecorColor;
     private ValueAnimator mColorAnimator;
@@ -207,6 +212,7 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
     private float mDozeAmount;
     private final NotificationDozeHelper mDozer;
     private boolean mNewIconStyle;
+    private boolean mShowingAppIcon;
     private boolean mShowNotificationCount;
 
     public StatusBarIconView(Context context, String slot, StatusBarNotification sbn) {
@@ -509,7 +515,9 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
         if (mNewIconStyle == iconStyle) return;
         mNewIconStyle = iconStyle;
         updateDrawable(true);
-        updateIconColor();
+        setTag(R.id.icon_is_grayscale, null);
+        reapplyColorsAfterIconChange();
+        maybeUpdateIconScaleDimens();
     }
 
     public void setShowCount(boolean showCount) {
@@ -527,13 +535,44 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
     private static volatile boolean sColoredIcons;
     private static volatile boolean sShowNotifCount;
     private static volatile boolean sColoredIconsTracked;
+    private static volatile int sCurrentUserId = UserHandle.USER_NULL;
     private static final LruCache<String, Drawable.ConstantState> sAppIconCache =
             new LruCache<>(64);
+    private static final ConcurrentHashMap<String, CopyOnWriteArrayList<Runnable>>
+            sPendingAppIconCallbacks = new ConcurrentHashMap<>();
+
+    @VisibleForTesting
+    static void clearAppIconCacheForTest() {
+        sAppIconCache.evictAll();
+        sPendingAppIconCallbacks.clear();
+        sCurrentUserId = UserHandle.USER_NULL;
+    }
+
+    @VisibleForTesting
+    static boolean isColoredIconsTrackedForTest() {
+        return sColoredIconsTracked;
+    }
+
+    @VisibleForTesting
+    static void setColoredIconsTrackedForTest(boolean tracked) {
+        sColoredIconsTracked = tracked;
+    }
+
+    @VisibleForTesting
+    int getCurrentSetColorForTest() {
+        return mCurrentSetColor;
+    }
 
     /** Returns whether the current user has colored status bar icons turned on. */
     public static boolean useColoredIcons(Context context) {
         if (!sColoredIconsTracked) {
-            trackColoredIcons(context.getApplicationContext());
+            final Context appContext = context.getApplicationContext();
+            if (appContext == null) {
+                return Settings.System.getIntForUser(context.getContentResolver(),
+                        Settings.System.STATUSBAR_COLORED_ICONS, 0,
+                        UserHandle.USER_CURRENT) == 1;
+            }
+            trackColoredIcons(appContext);
         }
         return sColoredIcons;
     }
@@ -541,7 +580,13 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
     /** Returns whether the current user has notification counts turned on. */
     public static boolean showNotificationCount(Context context) {
         if (!sColoredIconsTracked) {
-            trackColoredIcons(context.getApplicationContext());
+            final Context appContext = context.getApplicationContext();
+            if (appContext == null) {
+                return Settings.System.getIntForUser(context.getContentResolver(),
+                        Settings.System.STATUSBAR_NOTIF_COUNT, 0,
+                        UserHandle.USER_CURRENT) == 1;
+            }
+            trackColoredIcons(appContext);
         }
         return sShowNotifCount;
     }
@@ -575,9 +620,12 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
         context.registerReceiverAsUser(new BroadcastReceiver() {
             @Override
             public void onReceive(Context receiverContext, Intent intent) {
+                sCurrentUserId = intent.getIntExtra(
+                        Intent.EXTRA_USER_HANDLE, ActivityManager.getCurrentUser());
                 reloadColoredIcons(context);
             }
         }, UserHandle.ALL, new IntentFilter(Intent.ACTION_USER_SWITCHED), null, handler);
+        sCurrentUserId = ActivityManager.getCurrentUser();
         reloadColoredIcons(context);
         sColoredIconsTracked = true;
     }
@@ -610,6 +658,11 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
             if (!updateDrawable(false /* no clear */)) return false;
             // we have to clear the grayscale tag since it may have changed
             setTag(R.id.icon_is_grayscale, null);
+            if (mShowingAppIcon
+                    || (mDrawableColor == NO_COLOR && mRequestedDrawableColor != NO_COLOR)
+                    || (mIconColor == NO_COLOR && mRequestedIconColor != NO_COLOR)) {
+                reapplyColorsAfterIconChange();
+            }
             // Maybe set scale based on icon height
             maybeUpdateIconScaleDimens();
             if (!isShownWithNotifications()) {
@@ -724,44 +777,85 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
         return new ScalingDrawableWrapper(icon, scaleFactor);
     }
 
+    private static int resolveIconUserId(@Nullable UserHandle user) {
+        int userId = user != null ? user.getIdentifier() : UserHandle.USER_SYSTEM;
+        if (userId != UserHandle.USER_ALL) {
+            return userId;
+        }
+        int cached = sCurrentUserId;
+        if (cached == UserHandle.USER_NULL) {
+            cached = ActivityManager.getCurrentUser();
+            sCurrentUserId = cached;
+        }
+        return cached;
+    }
+
     @Nullable
     private Drawable loadDrawable(Context context, StatusBarIcon statusBarIcon) {
+        mShowingAppIcon = false;
         final String pkgName = statusBarIcon.pkg;
-        if (mNewIconStyle && !TextUtils.isEmpty(pkgName) && !TextUtils.equals(pkgName, SYSUI_PKG)) {
-            int userId = statusBarIcon.user != null
-                    ? statusBarIcon.user.getIdentifier() : UserHandle.USER_SYSTEM;
-            if (userId == UserHandle.USER_ALL) {
-                userId = UserHandle.USER_SYSTEM;
-            }
-            final int resolvedUserId = userId;
+        if (mNewIconStyle && isNotification()
+                && !TextUtils.isEmpty(pkgName) && !TextUtils.equals(pkgName, SYSUI_PKG)) {
+            final int resolvedUserId = resolveIconUserId(statusBarIcon.user);
             final String cacheKey = resolvedUserId + ":" + pkgName;
             final Drawable.ConstantState cached = sAppIconCache.get(cacheKey);
             if (cached != null) {
-                return cached.newDrawable(context.getResources()).mutate();
+                mShowingAppIcon = true;
+                return cached.newDrawable(getContext().getResources()).mutate();
             }
-            final Context appContext = context.getApplicationContext();
-            ForkJoinPool.commonPool().execute(() -> {
-                try {
-                    android.content.pm.PackageManager pm = appContext.getPackageManager();
-                    android.content.pm.ApplicationInfo appInfo =
-                            pm.getApplicationInfoAsUser(pkgName, 0, resolvedUserId);
-                    Drawable appIcon = pm.getApplicationIcon(appInfo);
-                    if (appIcon != null) {
-                        Drawable.ConstantState cs = appIcon.getConstantState();
-                        if (cs != null) {
-                            sAppIconCache.put(cacheKey, cs);
-                            post(() -> {
-                                if (mNewIconStyle && mIcon != null
-                                        && TextUtils.equals(mIcon.pkg, pkgName)) {
-                                    updateDrawable(false);
+            final Runnable applyLoadedIcon = () -> {
+                if (mNewIconStyle && isNotification() && mIcon != null
+                        && resolveIconUserId(mIcon.user) == resolvedUserId
+                        && TextUtils.equals(mIcon.pkg, pkgName)) {
+                    updateDrawable(false);
+                    setTag(R.id.icon_is_grayscale, null);
+                    reapplyColorsAfterIconChange();
+                    maybeUpdateIconScaleDimens();
+                }
+            };
+            final CopyOnWriteArrayList<Runnable> createdList = new CopyOnWriteArrayList<>();
+            createdList.add(applyLoadedIcon);
+            final CopyOnWriteArrayList<Runnable> existingList =
+                    sPendingAppIconCallbacks.putIfAbsent(cacheKey, createdList);
+            if (existingList != null) {
+                existingList.add(applyLoadedIcon);
+                if (sPendingAppIconCallbacks.get(cacheKey) != existingList
+                        && sAppIconCache.get(cacheKey) != null) {
+                    new Handler(Looper.getMainLooper()).post(applyLoadedIcon);
+                }
+            } else {
+                // Foreign notification package contexts created via createApplicationContext(...,
+                // CONTEXT_RESTRICTED) return null from getApplicationContext(), so resolve
+                // PackageManager directly from SystemUI's own view context.
+                final android.content.pm.PackageManager pm = getContext().getPackageManager();
+                ForkJoinPool.commonPool().execute(() -> {
+                    boolean loaded = false;
+                    try {
+                        android.content.pm.ApplicationInfo appInfo =
+                                pm.getApplicationInfoAsUser(pkgName, 0, resolvedUserId);
+                        Drawable appIcon = pm.getApplicationIcon(appInfo);
+                        if (appIcon != null) {
+                            Drawable.ConstantState cs = appIcon.getConstantState();
+                            if (cs != null) {
+                                sAppIconCache.put(cacheKey, cs);
+                                loaded = true;
+                            }
+                        }
+                    } catch (android.content.pm.PackageManager.NameNotFoundException
+                            | RuntimeException ignored) {
+                    } finally {
+                        final CopyOnWriteArrayList<Runnable> waiters =
+                                sPendingAppIconCallbacks.remove(cacheKey);
+                        if (loaded && waiters != null && !waiters.isEmpty()) {
+                            new Handler(Looper.getMainLooper()).post(() -> {
+                                for (Runnable waiter : waiters) {
+                                    waiter.run();
                                 }
                             });
                         }
                     }
-                } catch (android.content.pm.PackageManager.NameNotFoundException
-                        | RuntimeException ignored) {
-                }
-            });
+                });
+            }
         }
         return getIcon(context, statusBarIcon);
     }
@@ -980,14 +1074,38 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
         }
     }
 
+    private void reapplyColorsAfterIconChange() {
+        final int savedDrawableColor = mRequestedDrawableColor;
+        final int savedIconColor = mRequestedIconColor;
+        if (savedDrawableColor != NO_COLOR) {
+            setStaticDrawableColor(savedDrawableColor);
+        } else {
+            if (mColorAnimator != null) {
+                mColorAnimator.cancel();
+            }
+            mDrawableColor = NO_COLOR;
+            mIconColor = NO_COLOR;
+            setColorInternal(NO_COLOR);
+            updateContrastedStaticColor();
+        }
+        if (savedIconColor != NO_COLOR) {
+            mRequestedIconColor = savedIconColor;
+            setIconColor(savedIconColor, false);
+        }
+    }
+
     /**
      * Set the static color that should be used for the drawable of this icon if it's not
      * transitioning this also immediately sets the color.
      */
     public void setStaticDrawableColor(int color) {
-        if (mNewIconStyle && isNotification() &&
-                (mIcon != null && !TextUtils.equals(mIcon.pkg, SYSUI_PKG))) {
+        mRequestedDrawableColor = color;
+        mRequestedIconColor = NO_COLOR;
+        if (mShowingAppIcon) {
             color = NO_COLOR;
+        }
+        if (color == NO_COLOR && mColorAnimator != null) {
+            mColorAnimator.cancel();
         }
         mDrawableColor = color;
         setColorInternal(color);
@@ -1006,8 +1124,7 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
             return;
         }
 
-        if (mNewIconStyle && isNotification()
-                && mIcon != null && !TextUtils.equals(mIcon.pkg, SYSUI_PKG)) {
+        if (mShowingAppIcon) {
             setColorFilter(null);
             setImageTintList(null);
             return;
@@ -1042,6 +1159,17 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
     }
 
     public void setIconColor(int iconColor, boolean animate) {
+        mRequestedIconColor = iconColor;
+        if (mShowingAppIcon) {
+            if (mColorAnimator != null) {
+                mColorAnimator.cancel();
+            }
+            if (mIconColor != NO_COLOR || mCurrentSetColor != NO_COLOR) {
+                mIconColor = NO_COLOR;
+                setColorInternal(NO_COLOR);
+            }
+            return;
+        }
         if (mIconColor != iconColor) {
             mIconColor = iconColor;
             if (mColorAnimator != null) {

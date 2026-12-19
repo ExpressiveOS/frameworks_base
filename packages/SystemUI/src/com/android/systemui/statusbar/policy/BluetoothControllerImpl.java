@@ -18,6 +18,7 @@ package com.android.systemui.statusbar.policy;
 
 import android.annotation.Nullable;
 import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothProfile;
 import android.content.Context;
 import android.os.Handler;
@@ -48,7 +49,9 @@ import java.io.PrintWriter;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Executor;
 
 import javax.inject.Inject;
@@ -72,13 +75,16 @@ public class BluetoothControllerImpl implements BluetoothController, BluetoothCa
     private final int mCurrentUser;
     @GuardedBy("mConnectedDevices")
     private final List<CachedBluetoothDevice> mConnectedDevices = new ArrayList<>();
+    @GuardedBy("mRegisteredDevices")
+    private final Set<CachedBluetoothDevice> mRegisteredDevices =
+            Collections.newSetFromMap(new IdentityHashMap<>());
 
     private boolean mEnabled;
     @ConnectionState
     private int mConnectionState = BluetoothAdapter.STATE_DISCONNECTED;
     private boolean mAudioProfileOnly;
     private boolean mIsActive;
-    private int mBatteryLevel;
+    private volatile int mBatteryLevel = BluetoothDevice.BATTERY_LEVEL_UNKNOWN;
 
     private final H mHandler;
     private int mState;
@@ -255,10 +261,81 @@ public class BluetoothControllerImpl implements BluetoothController, BluetoothCa
                 : Collections.emptyList();
     }
 
+    private static void collectDeviceTree(
+            @Nullable CachedBluetoothDevice device, Set<CachedBluetoothDevice> out) {
+        if (device == null) return;
+        out.add(device);
+        CachedBluetoothDevice subDevice = device.getSubDevice();
+        if (subDevice != null) {
+            out.add(subDevice);
+        }
+        Set<CachedBluetoothDevice> members = device.getMemberDevice();
+        if (members != null) {
+            for (CachedBluetoothDevice member : members) {
+                if (member != null) {
+                    out.add(member);
+                }
+            }
+        }
+    }
+
+    private void registerDeviceCallback(@Nullable CachedBluetoothDevice device) {
+        if (device == null) return;
+        Set<CachedBluetoothDevice> tree = Collections.newSetFromMap(new IdentityHashMap<>());
+        collectDeviceTree(device, tree);
+        synchronized (mRegisteredDevices) {
+            for (CachedBluetoothDevice node : tree) {
+                if (mRegisteredDevices.add(node)) {
+                    node.registerCallback(this);
+                }
+            }
+        }
+    }
+
+    private void unregisterDeviceCallback(@Nullable CachedBluetoothDevice device) {
+        if (device == null) return;
+        Set<CachedBluetoothDevice> tree = Collections.newSetFromMap(new IdentityHashMap<>());
+        collectDeviceTree(device, tree);
+        synchronized (mRegisteredDevices) {
+            for (CachedBluetoothDevice node : tree) {
+                if (mRegisteredDevices.remove(node)) {
+                    node.unregisterCallback(this);
+                }
+            }
+        }
+    }
+
+    private void syncRegisteredDevices(Collection<CachedBluetoothDevice> currentDevices) {
+        Set<CachedBluetoothDevice> activeSet =
+                Collections.newSetFromMap(new IdentityHashMap<>());
+        for (CachedBluetoothDevice device : currentDevices) {
+            collectDeviceTree(device, activeSet);
+        }
+        synchronized (mRegisteredDevices) {
+            List<CachedBluetoothDevice> toUnregister = new ArrayList<>();
+            for (CachedBluetoothDevice registered : mRegisteredDevices) {
+                if (!activeSet.contains(registered)) {
+                    toUnregister.add(registered);
+                }
+            }
+            for (CachedBluetoothDevice stale : toUnregister) {
+                mRegisteredDevices.remove(stale);
+                stale.unregisterCallback(this);
+            }
+            for (CachedBluetoothDevice current : activeSet) {
+                if (mRegisteredDevices.add(current)) {
+                    current.registerCallback(this);
+                }
+            }
+        }
+    }
+
     private void updateConnected() {
         mLogger.logUpdatingConnected();
+        Collection<CachedBluetoothDevice> devices = getDevices();
+        syncRegisteredDevices(devices);
         mBluetoothRepository.fetchConnectionStatusInBackground(
-                getDevices(), this::onConnectionStatusFetched);
+                devices, this::onConnectionStatusFetched);
     }
 
     // Careful! This may be invoked in the main thread.
@@ -286,10 +363,7 @@ public class BluetoothControllerImpl implements BluetoothController, BluetoothCa
         boolean isActive = false;
 
         for (CachedBluetoothDevice device : getDevices()) {
-            isActive |= device.isActiveDevice(BluetoothProfile.HEADSET)
-                    || device.isActiveDevice(BluetoothProfile.A2DP)
-                    || device.isActiveDevice(BluetoothProfile.HEARING_AID)
-                    || device.isActiveDevice(BluetoothProfile.LE_AUDIO);
+            isActive |= isActiveAudioDevice(device);
         }
 
         if (mIsActive != isActive) {
@@ -330,12 +404,55 @@ public class BluetoothControllerImpl implements BluetoothController, BluetoothCa
 
     @Override
     public int getBatteryLevel() {
+        List<CachedBluetoothDevice> connectedSnapshot;
         synchronized (mConnectedDevices) {
-            if (!mConnectedDevices.isEmpty() && mConnectedDevices.get(0) != null) {
-                return mConnectedDevices.get(0).getBatteryLevel();
+            if (mConnectedDevices.isEmpty()) {
+                return BluetoothDevice.BATTERY_LEVEL_UNKNOWN;
+            }
+            connectedSnapshot = new ArrayList<>(mConnectedDevices);
+        }
+        boolean hasActiveAudio = false;
+        int fallbackLevel = BluetoothDevice.BATTERY_LEVEL_UNKNOWN;
+        for (CachedBluetoothDevice device : connectedSnapshot) {
+            if (device == null) continue;
+            boolean activeAudio = isActiveAudioDevice(device);
+            int level = resolveDeviceBatteryLevel(device);
+            if (activeAudio) {
+                hasActiveAudio = true;
+                if (level >= 0) {
+                    return level;
+                }
+            } else if (!hasActiveAudio && fallbackLevel < 0 && level >= 0) {
+                fallbackLevel = level;
             }
         }
-        return -1;
+        return hasActiveAudio ? BluetoothDevice.BATTERY_LEVEL_UNKNOWN : fallbackLevel;
+    }
+
+    private static int resolveDeviceBatteryLevel(@NonNull CachedBluetoothDevice device) {
+        Set<CachedBluetoothDevice> members = device.getMemberDevice();
+        if (members != null && !members.isEmpty()) {
+            int memberMinLevel = device.getMinBatteryLevelWithMemberDevices();
+            if (memberMinLevel >= 0) {
+                return memberMinLevel;
+            }
+        }
+        int level = device.getBatteryLevel();
+        CachedBluetoothDevice subDevice = device.getSubDevice();
+        if (subDevice != null) {
+            int subLevel = subDevice.getBatteryLevel();
+            if (subLevel >= 0) {
+                return level >= 0 ? Math.min(level, subLevel) : subLevel;
+            }
+        }
+        return level >= 0 ? level : BluetoothDevice.BATTERY_LEVEL_UNKNOWN;
+    }
+
+    private static boolean isActiveAudioDevice(@NonNull CachedBluetoothDevice device) {
+        return device.isActiveDevice(BluetoothProfile.HEADSET)
+                || device.isActiveDevice(BluetoothProfile.A2DP)
+                || device.isActiveDevice(BluetoothProfile.HEARING_AID)
+                || device.isActiveDevice(BluetoothProfile.LE_AUDIO);
     }
 
     private void updateBattery() {
@@ -359,7 +476,7 @@ public class BluetoothControllerImpl implements BluetoothController, BluetoothCa
     @Override
     public void onDeviceAdded(@NonNull CachedBluetoothDevice cachedDevice) {
         mLogger.logDeviceAdded(cachedDevice.getAddress());
-        cachedDevice.registerCallback(this);
+        registerDeviceCallback(cachedDevice);
         updateConnected();
         mHandler.sendEmptyMessage(H.MSG_PAIRED_DEVICES_CHANGED);
     }
@@ -367,6 +484,7 @@ public class BluetoothControllerImpl implements BluetoothController, BluetoothCa
     @Override
     public void onDeviceDeleted(@NonNull CachedBluetoothDevice cachedDevice) {
         mLogger.logDeviceDeleted(cachedDevice.getAddress());
+        unregisterDeviceCallback(cachedDevice);
         updateConnected();
         mHandler.sendEmptyMessage(H.MSG_PAIRED_DEVICES_CHANGED);
     }
@@ -412,6 +530,8 @@ public class BluetoothControllerImpl implements BluetoothController, BluetoothCa
             @Nullable CachedBluetoothDevice activeDevice, int bluetoothProfile) {
         mLogger.logActiveDeviceChanged(getAddressOrNull(activeDevice), bluetoothProfile);
         updateActive();
+        mBatteryLevel = getBatteryLevel();
+        mHandler.removeMessages(H.MSG_STATE_CHANGED);
         mHandler.sendEmptyMessage(H.MSG_STATE_CHANGED);
     }
 

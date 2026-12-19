@@ -360,6 +360,37 @@ class NotificationIconContainerTest : SysuiTestCase() {
         assertTrue(isOverflowing)
     }
 
+    @Test
+    fun updateState_overrideIconColorWithColoredIconsEnabled_stillAppliesOverrideToChild() {
+        android.provider.Settings.System.putIntForUser(
+            context.contentResolver,
+            android.provider.Settings.System.STATUSBAR_COLORED_ICONS,
+            1,
+            android.os.UserHandle.USER_CURRENT,
+        )
+        StatusBarIconView.reloadColoredIcons(context)
+        try {
+            iconContainer.setOverrideIconColor(true)
+            val icon = mockStatusBarIcon()
+            iconContainer.addView(icon)
+            iconContainer.setActualLayoutWidth(40)
+            iconContainer.setIconSize(10)
+
+            iconContainer.updateState()
+
+            org.mockito.Mockito.verify(icon)
+                .setIconColor(org.mockito.Mockito.anyInt(), org.mockito.Mockito.anyBoolean())
+        } finally {
+            android.provider.Settings.System.putIntForUser(
+                context.contentResolver,
+                android.provider.Settings.System.STATUSBAR_COLORED_ICONS,
+                0,
+                android.os.UserHandle.USER_CURRENT,
+            )
+            StatusBarIconView.reloadColoredIcons(context)
+        }
+    }
+
     private fun mockStatusBarIcon(): StatusBarIconView {
         val iconView = mock(StatusBarIconView::class.java)
         whenever(iconView.width).thenReturn(10)

@@ -20,6 +20,7 @@ import static com.google.common.truth.Truth.assertThat;
 
 import static junit.framework.Assert.assertEquals;
 import static junit.framework.Assert.assertFalse;
+import static junit.framework.Assert.assertNotNull;
 import static junit.framework.Assert.assertNull;
 import static junit.framework.Assert.assertTrue;
 
@@ -57,8 +58,8 @@ import android.view.View.MeasureSpec;
 import android.view.ViewGroup;
 import android.widget.ImageView;
 
+import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.filters.SmallTest;
-import androidx.test.runner.AndroidJUnit4;
 
 import com.android.internal.statusbar.StatusBarIcon;
 import com.android.internal.util.ContrastColorUtil;
@@ -72,6 +73,7 @@ import org.junit.Test;
 import org.junit.rules.ExpectedException;
 import org.junit.runner.RunWith;
 import org.mockito.ArgumentMatcher;
+import org.robolectric.shadows.ShadowLooper;
 
 @SmallTest
 @RunWith(AndroidJUnit4.class)
@@ -600,6 +602,193 @@ public class StatusBarIconViewTest extends SysuiTestCase {
 
         notifView.setShowCount(false);
         assertNull(notifView.mNumberText);
+    }
+
+    @Test
+    public void testColoredIcons_loadsLauncherIconWhenNotifContextAppContextIsNullAndUnattached()
+            throws Exception {
+        StatusBarIconView.clearAppIconCacheForTest();
+        final String asyncPkg = "mockColoredPkgAsync";
+        final int expectedUserId = android.app.ActivityManager.getCurrentUser();
+        ApplicationInfo mockAppInfo = new ApplicationInfo();
+        mockAppInfo.packageName = asyncPkg;
+        doReturn(mockAppInfo).when(mPackageManagerSpy)
+                .getApplicationInfoAsUser(eq(asyncPkg), eq(0), eq(expectedUserId));
+        Bitmap launcherBmp = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888);
+        launcherBmp.eraseColor(Color.RED);
+        BitmapDrawable launcherIcon = new BitmapDrawable(mContext.getResources(), launcherBmp);
+        java.util.concurrent.CountDownLatch loadStarted =
+                new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch allowFinish =
+                new java.util.concurrent.CountDownLatch(1);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            loadStarted.countDown();
+            allowFinish.await(2000, java.util.concurrent.TimeUnit.MILLISECONDS);
+            return launcherIcon;
+        }).when(mPackageManagerSpy).getApplicationIcon(eq(mockAppInfo));
+
+        // Simulate ContextImpl created via createApplicationContext(..., CONTEXT_RESTRICTED),
+        // whose getApplicationContext() returns null for foreign notification packages.
+        Context restrictedPkgContext = new ContextWrapper(mContext) {
+            @Override
+            public Context getApplicationContext() {
+                return null;
+            }
+        };
+        StatusBarNotification sbn = getMockSbn();
+        when(sbn.getPackageContext(any())).thenReturn(restrictedPkgContext);
+
+        StatusBarIconView notifView = new StatusBarIconView(mContext, "notif", sbn);
+        StatusBarIconView staleView = new StatusBarIconView(mContext, "notif_stale", sbn);
+        assertFalse(notifView.isAttachedToWindow());
+        notifView.setStaticDrawableColor(Color.WHITE);
+        notifView.setIconStyle(true);
+        staleView.setStaticDrawableColor(Color.WHITE);
+        staleView.setIconStyle(true);
+
+        StatusBarIcon smallNotifIcon = new StatusBarIcon(UserHandle.ALL, asyncPkg,
+                Icon.createWithResource(mContext, R.drawable.ic_android), 0, 0, "",
+                StatusBarIcon.Type.NotifSmallIcon);
+        assertTrue(notifView.set(smallNotifIcon));
+        assertTrue(staleView.set(smallNotifIcon));
+
+        // While cold-cache load is in flight, fallback monochrome icon MUST remain tinted WHITE.
+        assertTrue(loadStarted.await(2000, java.util.concurrent.TimeUnit.MILLISECONDS));
+        assertEquals(Color.WHITE, notifView.getStaticDrawableColor());
+        assertEquals(Color.WHITE, notifView.getCurrentSetColorForTest());
+        assertNotNull(notifView.getColorFilter());
+
+        // Rebind staleView to a different package before async completion to verify stale guard.
+        StatusBarIcon otherPkgIcon = new StatusBarIcon(UserHandle.ALL,
+                mContext.getPackageName(),
+                Icon.createWithResource(mContext, R.drawable.ic_android), 0, 0, "",
+                StatusBarIcon.Type.NotifSmallIcon);
+        assertTrue(staleView.set(otherPkgIcon));
+
+        allowFinish.countDown();
+
+        // Wait with explicit 2000ms deadline for ForkJoinPool load + main-looper Handler post.
+        long deadlineNanos = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(
+                2000);
+        while (System.nanoTime() < deadlineNanos) {
+            ShadowLooper.idleMainLooper();
+            Drawable current = notifView.getDrawable();
+            if (current instanceof BitmapDrawable
+                    && ((BitmapDrawable) current).getBitmap().getPixel(0, 0) == Color.RED) {
+                break;
+            }
+            Thread.sleep(10);
+        }
+        ShadowLooper.idleMainLooper();
+
+        assertThat(notifView.getDrawable()).isInstanceOf(BitmapDrawable.class);
+        assertEquals(Color.RED,
+                ((BitmapDrawable) notifView.getDrawable()).getBitmap().getPixel(0, 0));
+        assertNull(notifView.getColorFilter());
+        assertEquals(StatusBarIconView.NO_COLOR, notifView.getStaticDrawableColor());
+        assertEquals(StatusBarIconView.NO_COLOR, notifView.getCurrentSetColorForTest());
+
+        // staleView switched to SystemUI pkg before completion and must remain tinted WHITE.
+        assertEquals(Color.WHITE, staleView.getCurrentSetColorForTest());
+        assertNotNull(staleView.getColorFilter());
+
+        // Toggling colored icons OFF restores the static drawable tint immediately.
+        notifView.setIconStyle(false);
+        assertEquals(Color.WHITE, notifView.getStaticDrawableColor());
+        assertEquals(Color.WHITE, notifView.getCurrentSetColorForTest());
+        assertNotNull(notifView.getColorFilter());
+    }
+
+    @Test
+    public void testColoredIcons_shelfSetIconColorRestoresTintWhenToggledOff() throws Exception {
+        StatusBarIconView.clearAppIconCacheForTest();
+        final String shelfPkg = "mockColoredShelfPkg";
+        ApplicationInfo mockAppInfo = new ApplicationInfo();
+        mockAppInfo.packageName = shelfPkg;
+        doReturn(mockAppInfo).when(mPackageManagerSpy)
+                .getApplicationInfoAsUser(eq(shelfPkg), eq(0), anyInt());
+        Bitmap launcherBmp = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888);
+        launcherBmp.eraseColor(Color.BLUE);
+        BitmapDrawable launcherIcon = new BitmapDrawable(mContext.getResources(), launcherBmp);
+        doReturn(launcherIcon).when(mPackageManagerSpy).getApplicationIcon(eq(mockAppInfo));
+
+        StatusBarIconView shelfView = new StatusBarIconView(mContext, "shelf", getMockSbn());
+        StatusBarIcon smallNotifIcon = new StatusBarIcon(UserHandle.ALL, shelfPkg,
+                Icon.createWithResource(mContext, R.drawable.ic_android), 0, 0, "",
+                StatusBarIcon.Type.NotifSmallIcon);
+
+        // Shelf icons receive ExpandableNotificationRow.updateShelfIconColor()
+        // (setStaticDrawableColor) followed by NotificationIconContainer.applyToView()
+        // (setIconColor override).
+        shelfView.setIconStyle(false);
+        assertTrue(shelfView.set(smallNotifIcon));
+        shelfView.setStaticDrawableColor(Color.GREEN);
+        shelfView.setIconColor(Color.BLACK, false);
+        assertEquals(Color.GREEN, shelfView.getStaticDrawableColor());
+        assertEquals(Color.BLACK, shelfView.getCurrentSetColorForTest());
+        assertNotNull(shelfView.getColorFilter());
+
+        shelfView.setIconStyle(true);
+        long deadlineNanos = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(
+                2000);
+        while (System.nanoTime() < deadlineNanos) {
+            ShadowLooper.idleMainLooper();
+            if (shelfView.getColorFilter() == null) {
+                break;
+            }
+            Thread.sleep(10);
+        }
+        ShadowLooper.idleMainLooper();
+        assertNull(shelfView.getColorFilter());
+        assertEquals(StatusBarIconView.NO_COLOR, shelfView.getStaticDrawableColor());
+        assertEquals(StatusBarIconView.NO_COLOR, shelfView.getCurrentSetColorForTest());
+
+        // Toggling colored icons OFF must restore BOTH mDrawableColor (Color.GREEN) AND the shelf
+        // setIconColor override (Color.BLACK) immediately without calling setIconColor again.
+        shelfView.setIconStyle(false);
+        assertEquals(Color.GREEN, shelfView.getStaticDrawableColor());
+        assertEquals(Color.BLACK, shelfView.getCurrentSetColorForTest());
+        assertNotNull(shelfView.getColorFilter());
+    }
+
+    @Test
+    public void testUseColoredIcons_restrictedNullAppContextDoesNotPinStaticObserver() {
+        boolean prevTracked = StatusBarIconView.isColoredIconsTrackedForTest();
+        Context restrictedPkgContext = new ContextWrapper(mContext) {
+            @Override
+            public Context getApplicationContext() {
+                return null;
+            }
+        };
+        try {
+            StatusBarIconView.setColoredIconsTrackedForTest(false);
+            android.provider.Settings.System.putIntForUser(
+                    mContext.getContentResolver(),
+                    android.provider.Settings.System.STATUSBAR_COLORED_ICONS,
+                    1,
+                    UserHandle.USER_CURRENT);
+            android.provider.Settings.System.putIntForUser(
+                    mContext.getContentResolver(),
+                    android.provider.Settings.System.STATUSBAR_NOTIF_COUNT,
+                    1,
+                    UserHandle.USER_CURRENT);
+
+            assertTrue(StatusBarIconView.useColoredIcons(restrictedPkgContext));
+            assertTrue(StatusBarIconView.showNotificationCount(restrictedPkgContext));
+            assertFalse(StatusBarIconView.isColoredIconsTrackedForTest());
+        } finally {
+            android.provider.Settings.System.putIntForUser(
+                    mContext.getContentResolver(),
+                    android.provider.Settings.System.STATUSBAR_COLORED_ICONS,
+                    0,
+                    UserHandle.USER_CURRENT);
+            android.provider.Settings.System.putIntForUser(
+                    mContext.getContentResolver(),
+                    android.provider.Settings.System.STATUSBAR_NOTIF_COUNT,
+                    0,
+                    UserHandle.USER_CURRENT);
+            StatusBarIconView.setColoredIconsTrackedForTest(prevTracked);
+        }
     }
 
     private static StatusBarNotification getMockSbn() {
