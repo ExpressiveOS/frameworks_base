@@ -55,8 +55,10 @@ import com.android.systemui.util.time.FakeSystemClock;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.ArgumentCaptor;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.Executor;
 
@@ -397,6 +399,157 @@ public class BluetoothControllerImplTest extends SysuiTestCase {
     public void testOnActiveDeviceChanged_null_noCrash() {
         mBluetoothControllerImpl.onActiveDeviceChanged(null, BluetoothProfile.HEADSET);
         // No assert, just need no crash.
+    }
+
+    @Test
+    public void getBatteryLevel_skipsUnknownFirstDeviceAndPrefersActiveAudioDevice() {
+        CachedBluetoothDevice watch = createBluetoothDevice(
+                BluetoothProfile.GATT, /* isConnected= */ true, /* isActive= */ false);
+        when(watch.isConnected()).thenReturn(true);
+        when(watch.getMaxConnectionState()).thenReturn(BluetoothProfile.STATE_CONNECTED);
+        when(watch.getBatteryLevel()).thenReturn(BluetoothDevice.BATTERY_LEVEL_UNKNOWN);
+        when(watch.getMinBatteryLevelWithMemberDevices())
+                .thenReturn(BluetoothDevice.BATTERY_LEVEL_UNKNOWN);
+
+        CachedBluetoothDevice speaker = createBluetoothDevice(
+                BluetoothProfile.A2DP, /* isConnected= */ true, /* isActive= */ false);
+        when(speaker.isConnected()).thenReturn(true);
+        when(speaker.getMaxConnectionState()).thenReturn(BluetoothProfile.STATE_CONNECTED);
+        when(speaker.getBatteryLevel()).thenReturn(45);
+
+        CachedBluetoothDevice earbuds = createBluetoothDevice(
+                BluetoothProfile.A2DP, /* isConnected= */ true, /* isActive= */ true);
+        when(earbuds.isConnected()).thenReturn(true);
+        when(earbuds.getMaxConnectionState()).thenReturn(BluetoothProfile.STATE_CONNECTED);
+        when(earbuds.getBatteryLevel()).thenReturn(85);
+
+        mBluetoothControllerImpl.onConnectionStateChanged(earbuds,
+                BluetoothAdapter.STATE_CONNECTED);
+
+        assertEquals(85, mBluetoothControllerImpl.getBatteryLevel());
+
+        // When active audio drops off earbuds, fallback selects the first connected device >= 0.
+        when(earbuds.isActiveDevice(BluetoothProfile.A2DP)).thenReturn(false);
+        mBluetoothControllerImpl.onActiveDeviceChanged(null, BluetoothProfile.A2DP);
+        assertEquals(45, mBluetoothControllerImpl.getBatteryLevel());
+
+        // When an active audio device does not report battery (e.g. car kit), do not display an
+        // unrelated non-active accessory's battery.
+        when(earbuds.isActiveDevice(BluetoothProfile.A2DP)).thenReturn(true);
+        when(earbuds.getBatteryLevel()).thenReturn(BluetoothDevice.BATTERY_LEVEL_UNKNOWN);
+        assertEquals(BluetoothDevice.BATTERY_LEVEL_UNKNOWN,
+                mBluetoothControllerImpl.getBatteryLevel());
+    }
+
+    @Test
+    public void getBatteryLevel_prefersCsipMinAndPushesSecondarySubAndMemberBatteryUpdates() {
+        CachedBluetoothDevice csipMember = mock(CachedBluetoothDevice.class);
+        CachedBluetoothDevice leAudioSet = createBluetoothDevice(
+                BluetoothProfile.LE_AUDIO, /* isConnected= */ true, /* isActive= */ true);
+        when(leAudioSet.isConnected()).thenReturn(true);
+        when(leAudioSet.getMaxConnectionState()).thenReturn(BluetoothProfile.STATE_CONNECTED);
+        // Primary reports 80%, member min reports 55%: status bar must match Settings (55%).
+        when(leAudioSet.getBatteryLevel()).thenReturn(80);
+        when(leAudioSet.getMemberDevice()).thenReturn(Collections.singleton(csipMember));
+        when(leAudioSet.getMinBatteryLevelWithMemberDevices()).thenReturn(55);
+
+        mBluetoothControllerImpl.onConnectionStateChanged(leAudioSet,
+                BluetoothAdapter.STATE_CONNECTED);
+
+        ArgumentCaptor<CachedBluetoothDevice.Callback> memberCbCaptor =
+                ArgumentCaptor.forClass(CachedBluetoothDevice.Callback.class);
+        verify(csipMember, times(1)).registerCallback(memberCbCaptor.capture());
+        assertEquals(55, mBluetoothControllerImpl.getBatteryLevel());
+
+        // Push update firing ONLY on the secondary CSIP member must notify status bar listeners.
+        BluetoothController.Callback statusListener = mock(BluetoothController.Callback.class);
+        mBluetoothControllerImpl.addCallback(statusListener);
+        mTestableLooper.processAllMessages();
+        reset(statusListener);
+
+        when(leAudioSet.getMinBatteryLevelWithMemberDevices()).thenReturn(42);
+        memberCbCaptor.getValue().onDeviceAttributesChanged();
+        mTestableLooper.processAllMessages();
+        verify(statusListener, atLeastOnce()).onBluetoothStateChange(anyBoolean());
+        assertEquals(42, mBluetoothControllerImpl.getBatteryLevel());
+
+        // Binaural ASHA hearing aid sub-device push + min fallback.
+        mDevices.clear();
+        CachedBluetoothDevice ashaSub = mock(CachedBluetoothDevice.class);
+        when(ashaSub.getBatteryLevel()).thenReturn(54);
+        CachedBluetoothDevice ashaMain = createBluetoothDevice(
+                BluetoothProfile.HEARING_AID, /* isConnected= */ true, /* isActive= */ true);
+        when(ashaMain.isConnected()).thenReturn(true);
+        when(ashaMain.getMaxConnectionState()).thenReturn(BluetoothProfile.STATE_CONNECTED);
+        when(ashaMain.getBatteryLevel()).thenReturn(BluetoothDevice.BATTERY_LEVEL_UNKNOWN);
+        when(ashaMain.getSubDevice()).thenReturn(ashaSub);
+
+        mBluetoothControllerImpl.onConnectionStateChanged(ashaMain,
+                BluetoothAdapter.STATE_CONNECTED);
+
+        // Old CSIP member must be pruned & unregistered when removed from getCachedDevicesCopy.
+        verify(csipMember, times(1)).unregisterCallback(mBluetoothControllerImpl);
+        ArgumentCaptor<CachedBluetoothDevice.Callback> subCbCaptor =
+                ArgumentCaptor.forClass(CachedBluetoothDevice.Callback.class);
+        verify(ashaSub, times(1)).registerCallback(subCbCaptor.capture());
+        assertEquals(54, mBluetoothControllerImpl.getBatteryLevel());
+
+        reset(statusListener);
+        when(ashaSub.getBatteryLevel()).thenReturn(39);
+        subCbCaptor.getValue().onDeviceAttributesChanged();
+        mTestableLooper.processAllMessages();
+        verify(statusListener, atLeastOnce()).onBluetoothStateChange(anyBoolean());
+        assertEquals(39, mBluetoothControllerImpl.getBatteryLevel());
+    }
+
+    @Test
+    public void existingBondedDevices_dispatchesBatteryUpdateViaRegisteredCallbackAndPrunesStale() {
+        CachedBluetoothDevice preBonded = mock(CachedBluetoothDevice.class);
+        when(preBonded.isConnected()).thenReturn(true);
+        when(preBonded.getMaxConnectionState()).thenReturn(BluetoothProfile.STATE_CONNECTED);
+        when(preBonded.getBatteryLevel()).thenReturn(BluetoothDevice.BATTERY_LEVEL_UNKNOWN);
+        mDevices.add(preBonded);
+
+        BluetoothControllerImpl controller = new BluetoothControllerImpl(
+                mContext,
+                mUserTracker,
+                mMockDumpManager,
+                mock(BluetoothLogger.class),
+                new FakeBluetoothRepository(mMockBluetoothManager),
+                mBackgroundExecutor,
+                mTestableLooper.getLooper(),
+                mMockBluetoothManager,
+                mMockAdapter);
+
+        // Capture the CachedBluetoothDevice.Callback registered during initial updateConnected().
+        ArgumentCaptor<CachedBluetoothDevice.Callback> deviceCbCaptor =
+                ArgumentCaptor.forClass(CachedBluetoothDevice.Callback.class);
+        verify(preBonded, times(1)).registerCallback(deviceCbCaptor.capture());
+        assertEquals(BluetoothDevice.BATTERY_LEVEL_UNKNOWN, controller.getBatteryLevel());
+
+        BluetoothController.Callback statusListener = mock(BluetoothController.Callback.class);
+        controller.addCallback(statusListener);
+        mTestableLooper.processAllMessages();
+        reset(statusListener);
+
+        // Simulate SettingsLib BatteryLevelChangedHandler -> cachedDevice.refresh() ->
+        // Registered Callback.onDeviceAttributesChanged(), without calling controller directly.
+        controller.onDeviceAdded(preBonded);
+        verify(preBonded, times(1)).registerCallback(controller);
+        reset(statusListener);
+
+        when(preBonded.getBatteryLevel()).thenReturn(78);
+        deviceCbCaptor.getValue().onDeviceAttributesChanged();
+        mTestableLooper.processAllMessages();
+
+        verify(statusListener, atLeastOnce()).onBluetoothStateChange(anyBoolean());
+        assertEquals(78, controller.getBatteryLevel());
+
+        // Simulate SettingsLib.clearNonBondedDevices() dropping a device from getCachedDevicesCopy
+        // without firing onDeviceDeleted(): syncRegisteredDevices() must prune and unregister it.
+        mDevices.clear();
+        controller.onBluetoothStateChanged(BluetoothAdapter.STATE_OFF);
+        verify(preBonded, times(1)).unregisterCallback(controller);
     }
 
     private CachedBluetoothDevice createBluetoothDevice(
