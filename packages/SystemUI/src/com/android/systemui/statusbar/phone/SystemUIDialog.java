@@ -1099,7 +1099,7 @@ public final class SystemUIDialog extends AlertDialog {
                 return;
             }
 
-            if (!useBlur) {
+            if (!useBlur || !glassActive) {
                 detachGlassBinder();
                 restoreOpaqueSurface();
                 return;

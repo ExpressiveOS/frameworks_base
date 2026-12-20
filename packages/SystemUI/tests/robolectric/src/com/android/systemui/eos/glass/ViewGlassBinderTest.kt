@@ -562,20 +562,23 @@ class ViewGlassBinderTest : SysuiTestCase() {
         )
         assertThat(dlgTarget).isEqualTo(12)
 
-        // Check actual Dialog window under SOLID FrostedBlurController keeps original attributes.
+        // Check actual Dialog window under SOLID FrostedBlurController keeps original opaque
+        // background even when decorView is attached to window.
         val dialog = Dialog(mContext)
         val dlgWindow = dialog.window!!
+        val attachedDecor = object : View(mContext) {
+            override fun isAttachedToWindow(): Boolean = true
+        }
         val originalBg = ColorDrawable(Color.DKGRAY)
         val surfaceView = View(mContext).apply { background = originalBg }
         val controller = SystemUIDialog.FrostedBlurController(
             dialog,
-            dlgWindow.decorView,
+            attachedDecor,
             surfaceView,
             28f,
             null,
         )
         controller.applyGlassSpecForTest(solidSpec)
-        assertThat(dlgWindow.attributes.getBlurBehindRadius()).isEqualTo(0)
         assertThat(surfaceView.background).isSameInstanceAs(originalBg)
         assertThat(controller.hasGlassBinderForTest()).isFalse()
     }

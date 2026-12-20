@@ -335,26 +335,28 @@ fun LargeTileContent(
                 animationSpec = tileColorAnimationSpec(),
                 label = "QSTileCustomIconBadgeColor",
             )
+        val bareTallGlyph = isTallCard && !isDualTarget && !showCustomBadge
+        val badgeVisualInset = if (!isTallCard && hasCustomIconShape) 4.dp else 0.dp
         Box(
             modifier =
                 boxMod
-                    .size(CommonTileDefaults.ToggleTargetSize)
-                    .thenIf(showCustomBadge) {
-                        Modifier.clip(iconBackingShape).drawBehind {
-                            drawRect(animatedCustomBadgeState.value)
+                    .size(
+                        if (bareTallGlyph) {
+                            CommonTileDefaults.LargeTileIconSize + 8.dp
+                        } else {
+                            CommonTileDefaults.ToggleTargetSize
                         }
+                    )
+                    .thenIf(showCustomBadge) {
+                        Modifier
+                            .padding(badgeVisualInset)
+                            .clip(iconBackingShape)
+                            .drawBehind {
+                                drawRect(animatedCustomBadgeState.value)
+                            }
                     }
                     .thenIf(isDualTarget) {
                     Modifier.borderOnFocus(color = focusBorderColor, iconShape.topEnd)
-                        .clip(iconBackingShape)
-                        .drawBehind {
-                            val brush: Brush? = colors.backgroundGradient
-                            if (brush != null) {
-                                drawRect(brush = brush)
-                            } else {
-                                drawRect(animatedBackgroundColorState.value)
-                            }
-                        }
                         .verticalSquish(squishiness)
                         .combinedClickable(
                             onClick = toggleClick!!,
@@ -383,8 +385,18 @@ fun LargeTileContent(
                                 role = Role.Switch
                             }.sysuiResTag(TEST_TAG_TOGGLE)
                         }
+                        .padding(badgeVisualInset)
+                        .clip(iconBackingShape)
+                        .drawBehind {
+                            val brush: Brush? = colors.backgroundGradient
+                            if (brush != null) {
+                                drawRect(brush = brush)
+                            } else {
+                                drawRect(animatedBackgroundColorState.value)
+                            }
+                        }
                 },
-            contentAlignment = Alignment.Center,
+            contentAlignment = if (bareTallGlyph) Alignment.CenterStart else Alignment.Center,
         ) {
             SmallTileContent(
                 iconProvider = iconProvider,
@@ -398,7 +410,7 @@ fun LargeTileContent(
         Column(
             verticalArrangement = Arrangement.SpaceBetween,
             horizontalAlignment = Alignment.Start,
-            modifier = modifier.fillMaxWidth().fillMaxHeight().padding(vertical = 8.dp),
+            modifier = modifier.fillMaxWidth().fillMaxHeight().padding(vertical = 2.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -664,9 +676,16 @@ fun Modifier.tileTestTag(iconOnly: Boolean): Modifier {
  * or if it has a side drawable.
  */
 @Composable
-fun Modifier.largeTilePadding(isDualTarget: Boolean = false): Modifier {
+fun Modifier.largeTilePadding(
+    isDualTarget: Boolean = false,
+    isTallCard: Boolean = false,
+    hasCustomIconShape: Boolean = false,
+): Modifier {
+    if (isTallCard) {
+        return padding(horizontal = 18.dp, vertical = 14.dp)
+    }
     return padding(
-        start = CommonTileDefaults.StartPadding,
+        start = if (hasCustomIconShape) 10.dp else CommonTileDefaults.StartPadding,
         end = if (isDualTarget) CommonTileDefaults.DualTargetEndPadding else TileEndPadding,
     )
 }

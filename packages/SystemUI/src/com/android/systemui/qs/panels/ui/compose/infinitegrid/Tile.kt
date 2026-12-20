@@ -927,7 +927,9 @@ fun ContentScope.Tile(
                                 textScale = { currentBounceableInfo.bounceable.textBounceScale },
                                 modifier =
                                     Modifier.largeTilePadding(
-                                        isDualTarget = uiState.handlesSettingsClick
+                                        isDualTarget = uiState.handlesSettingsClick,
+                                        isTallCard = isTallCard,
+                                        hasCustomIconShape = customIconBacking,
                                     ),
                             )
                         }

@@ -661,7 +661,8 @@ class ExpressiveGlassSpecTest : SysuiTestCase() {
         assertThat(agsl).contains("float rimWin = 1.0 - smoothstep(0.55 * rimW, rimW, depth);")
         assertThat(agsl).contains("1.15 * safeDensity")
         assertThat(agsl).contains("rimW * 0.55")
-        assertThat(agsl).contains("0.85 * safeDensity * uDispersion")
+        assertThat(agsl).contains("1.35 * safeDensity * uDispersion")
+        assertThat(agsl).contains("uRefraction * 0.52")
         assertThat(agsl).contains("mix(1.0, 0.84, uIsLightTheme)")
         assertThat(agsl).contains("* rimWin")
 

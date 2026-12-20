@@ -136,10 +136,10 @@ object ExpressiveGlassShader {
             float rimEnergy = (
                 (0.22 + 0.78 * (primaryFresnel + grazingBounce)) * hairline
                     + specularGlint * hairline
-                    + microEdge * uRefraction * 0.22 * (0.35 + 0.65 * primaryFresnel)
+                    + microEdge * uRefraction * 0.52 * (0.35 + 0.65 * primaryFresnel)
             ) * uRimLight;
 
-            float dispShift = 0.85 * safeDensity * uDispersion;
+            float dispShift = 1.35 * safeDensity * uDispersion;
             float edgeR = exp(-max(0.0, depth - dispShift * 0.5) / max(1.0, rimW * 0.55)) * rimWin;
             float edgeB = exp(-(depth + dispShift * 0.5) / max(1.0, rimW * 0.55)) * rimWin;
             float dispMix = microEdge * uDispersion * (0.30 + 0.70 * (primaryFresnel + grazingBounce));
@@ -373,10 +373,10 @@ object ExpressiveGlassShader {
         val rimEnergy = (
             (0.22f + 0.78f * (primaryFresnel + grazingBounce)) * hairline
                 + specularGlint * hairline
-                + microEdge * uRefraction * 0.22f * (0.35f + 0.65f * primaryFresnel)
+                + microEdge * uRefraction * 0.52f * (0.35f + 0.65f * primaryFresnel)
             ) * uRimLight
 
-        val dispShift = 0.85f * safeDensity * uDispersion
+        val dispShift = 1.35f * safeDensity * uDispersion
         val edgeR = exp(-max(0f, depth - dispShift * 0.5f) / max(1f, rimW * 0.55f)) * rimWin
         val edgeB = exp(-(depth + dispShift * 0.5f) / max(1f, rimW * 0.55f)) * rimWin
         val dispMix = microEdge * uDispersion * (0.30f + 0.70f * (primaryFresnel + grazingBounce))
