@@ -40,6 +40,7 @@ import com.android.systemui.controls.controller.ControlsFavoritePersistenceWrapp
 import com.android.systemui.inputdevice.tutorial.domain.backup.TutorialSchedulerBackupHelper
 import com.android.systemui.keyguard.domain.backup.KeyguardQuickAffordanceBackupHelper
 import com.android.systemui.people.widget.PeopleBackupHelper
+import com.android.systemui.qs.panels.data.repository.EosQsThemeRepository
 import com.android.systemui.qs.panels.data.repository.QSPreferencesRepository.Companion.FILE_NAME
 import com.android.systemui.qs.panels.domain.backup.QSPreferencesBackupHelper
 import com.android.systemui.res.R
@@ -70,6 +71,8 @@ open class BackupHelper : BackupAgentHelper() {
         private const val COMMUNAL_PREFS_BACKUP_KEY = "systemui.communal.shared_preferences"
         private const val COMMUNAL_STATE_BACKUP_KEY = "systemui.communal_state"
         private const val QS_PREFERENCES_BACKUP_KEY = "systemui.qs.shared_preferences"
+        private const val EOS_QS_SAVED_LOOKS_BACKUP_KEY =
+            "systemui.eos.qs_saved_looks.shared_preferences"
         private const val INPUT_DEVICE_TUTORIAL_SCHEDULER_BACKUP_KEY =
             "systemui.inputdevice.tutorial_data_store"
         private const val AMBIENT_CUE_BACKUP_KEY = "systemui.ambientcue.shared_preferences"
@@ -95,6 +98,16 @@ open class BackupHelper : BackupAgentHelper() {
         addHelper(
             QS_PREFERENCES_BACKUP_KEY,
             QSPreferencesBackupHelper(context = this, userId = userHandle.identifier),
+        )
+        addHelper(
+            EOS_QS_SAVED_LOOKS_BACKUP_KEY,
+            SharedPreferencesBackupHelper(
+                this,
+                UserFileManagerImpl.createFile(
+                    userId = userHandle.identifier,
+                    fileName = EosQsThemeRepository.PREFS_SAVED_LOOKS,
+                ).path,
+            ),
         )
         addHelper(
             INPUT_DEVICE_TUTORIAL_SCHEDULER_BACKUP_KEY,

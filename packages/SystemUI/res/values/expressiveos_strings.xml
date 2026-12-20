@@ -328,4 +328,29 @@
     <string name="app_volume_panel_empty">No apps are playing audio right now</string>
     <!-- Accessibility state description of an app volume slider [CHAR LIMIT=NONE] -->
     <string name="app_volume_panel_percent"><xliff:g id="percent" example="50">%d</xliff:g> percent</string>
+    <!-- Pie controls -->
+    <!-- Accessibility title for the Pie Controls overlay window [CHAR LIMIT=NONE] -->
+    <string name="eos_pie_overlay_title">Pie controls</string>
+    <!-- Status header pill showing current time and battery percentage inside Pie Controls [CHAR LIMIT=NONE] -->
+    <string name="eos_pie_status_header"><xliff:g id="time" example="12:30">%1$s</xliff:g> · <xliff:g id="battery" example="85%">%2$s</xliff:g></string>
+    <!-- Accessibility announcement for Pie Back slice [CHAR LIMIT=NONE] -->
+    <string name="eos_pie_action_back">Back</string>
+    <!-- Accessibility announcement for Pie Home slice [CHAR LIMIT=NONE] -->
+    <string name="eos_pie_action_home">Home</string>
+    <!-- Accessibility announcement for Pie Recents slice [CHAR LIMIT=NONE] -->
+    <string name="eos_pie_action_recents">Recents</string>
+    <!-- Accessibility announcement for Pie Notifications slice [CHAR LIMIT=NONE] -->
+    <string name="eos_pie_action_notifications">Notifications</string>
+    <!-- Accessibility announcement for Pie Quick Settings slice [CHAR LIMIT=NONE] -->
+    <string name="eos_pie_action_qs">Quick Settings</string>
+    <!-- Accessibility announcement for Pie Flashlight slice [CHAR LIMIT=NONE] -->
+    <string name="eos_pie_action_flashlight">Flashlight</string>
+    <!-- Accessibility announcement for Pie Screenshot slice [CHAR LIMIT=NONE] -->
+    <string name="eos_pie_action_screenshot">Screenshot</string>
+    <!-- Accessibility announcement for Pie Power Menu slice [CHAR LIMIT=NONE] -->
+    <string name="eos_pie_action_power">Power menu</string>
+    <!-- Accessibility announcement for Pie Assistant slice [CHAR LIMIT=NONE] -->
+    <string name="eos_pie_action_assistant">Assistant</string>
+    <!-- Accessibility announcement for Pie Camera slice [CHAR LIMIT=NONE] -->
+    <string name="eos_pie_action_camera">Camera</string>
 </resources>

@@ -23,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.nonInteractiveScrollbar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -43,11 +44,17 @@ import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.grid.ui.compose.VerticalSpannedGrid
 import com.android.systemui.haptics.msdl.qs.TileHapticsViewModel
 import com.android.systemui.lifecycle.rememberViewModel
+import com.android.systemui.qs.panels.shared.model.EosQsPreset
+import com.android.systemui.qs.panels.shared.model.QsLabelMode
 import com.android.systemui.qs.panels.shared.model.SizedTileImpl
 import com.android.systemui.qs.panels.ui.compose.EditTileListState
+import com.android.systemui.qs.panels.ui.compose.LocalEosQsMaxTileRowSpan
 import com.android.systemui.qs.panels.ui.compose.PaginatableGridLayout
 import com.android.systemui.qs.panels.ui.compose.TileListener
 import com.android.systemui.qs.panels.ui.compose.bounceableInfo
+import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
+import com.android.systemui.eos.glass.ui.LocalExpressiveGlassRepository
+import com.android.systemui.qs.panels.ui.compose.rememberEosQsThemeSpec
 import com.android.systemui.qs.panels.ui.viewmodel.BounceableTileViewModel
 import com.android.systemui.qs.panels.ui.viewmodel.DetailsViewModel
 import com.android.systemui.qs.panels.ui.viewmodel.EditModeHapticsViewModel
@@ -96,38 +103,88 @@ constructor(
                 textFeedbackContentViewModelFactory.create(context)
             }
 
-        val columns = viewModel.columnsWithMediaViewModel.columns
+        val themeSpec = rememberEosQsThemeSpec()
+        val glassRepo = LocalExpressiveGlassRepository.current
+            ?: ExpressiveGlassRepository.getOrNull()
+        val repoGlassSpec = if (glassRepo != null) {
+            glassRepo.spec.collectAsState().value
+        } else {
+            null
+        }
+        val maxRowSpan = LocalEosQsMaxTileRowSpan.current.coerceIn(1, 2)
+        val safeColumns = viewModel.columnsWithMediaViewModel.columns.coerceAtLeast(1)
         val largeTilesSpan = viewModel.columnsWithMediaViewModel.largeSpan
         val largeTiles by viewModel.iconTilesViewModel.largeTilesState
-        // Tiles or largeTiles may be updated while this is composed, so listen to any changes
+        val classicStyle = rememberQSPanelStyle() ||
+            themeSpec.preset == EosQsPreset.CLASSIC ||
+            themeSpec.labelMode == QsLabelMode.BELOW
         val sizedTiles =
-            remember(tiles, largeTiles, largeTilesSpan) {
+            remember(
+                tiles,
+                largeTiles,
+                largeTilesSpan,
+                themeSpec.tileSpans,
+                safeColumns,
+                classicStyle,
+            ) {
                 tiles.map {
-                    SizedTileImpl(it, if (largeTiles.contains(it.spec)) largeTilesSpan else 1)
+                    val customWidth = if (classicStyle) {
+                        null
+                    } else {
+                        themeSpec.spanFor(it.spec.spec, safeColumns)?.width?.coerceIn(1, safeColumns)
+                    }
+                    val w = (customWidth ?: if (largeTiles.contains(it.spec)) largeTilesSpan else 1)
+                        .coerceIn(1, safeColumns)
+                    SizedTileImpl(it, w)
                 }
             }
         val squishiness by viewModel.squishinessViewModel.squishiness.collectAsStateWithLifecycle()
         val scope = rememberCoroutineScope()
 
-        val classicStyle = rememberQSPanelStyle()
-
         val bounceables =
             remember(sizedTiles) { List(sizedTiles.size) { BounceableTileViewModel() } }
         val spans by remember(sizedTiles) { derivedStateOf { sizedTiles.fastMap { it.width } } }
+        val rowSpans = remember(
+            sizedTiles,
+            themeSpec.tileSpans,
+            safeColumns,
+            classicStyle,
+            maxRowSpan,
+        ) {
+            if (classicStyle || maxRowSpan <= 1) {
+                null
+            } else {
+                val list = sizedTiles.fastMap {
+                    (themeSpec.spanFor(it.tile.spec.spec, safeColumns)?.height ?: 1)
+                        .coerceIn(1, maxRowSpan)
+                }
+                list.takeIf { heights -> heights.any { h -> h > 1 } }
+            }
+        }
         VerticalSpannedGrid(
-            columns = columns,
+            columns = safeColumns,
             columnSpacing = dimensionResource(R.dimen.qs_tile_margin_horizontal),
             rowSpacing = dimensionResource(R.dimen.qs_tile_margin_vertical),
             spans = spans,
+            rowSpans = rowSpans,
             keys = { sizedTiles[it].tile.spec },
             modifier = modifier,
         ) { spanIndex, column, isFirstInColumn, isLastInColumn ->
             val it = sizedTiles[spanIndex]
 
+            val customSpan = if (classicStyle) {
+                null
+            } else {
+                themeSpec.spanFor(it.tile.spec.spec, safeColumns)
+            }
+            val heightSpan = (customSpan?.height ?: 1).coerceIn(1, maxRowSpan)
+            val effectiveIconOnly = classicStyle ||
+                (it.width == 1 && heightSpan == 1 &&
+                    iconTilesViewModel.isIconTile(it.tile.spec))
             Element(it.tile.spec.toElementKey(enableRevealEffect), Modifier) {
                 Tile(
                     tile = it.tile,
-                    iconOnly = classicStyle || iconTilesViewModel.isIconTile(it.tile.spec),
+                    iconOnly = effectiveIconOnly,
                     squishiness = { squishiness },
                     tileHapticsViewModelFactory = tileHapticsViewModelFactory,
                     coroutineScope = scope,
@@ -136,7 +193,7 @@ constructor(
                             it,
                             index = spanIndex,
                             column = column,
-                            columns = columns,
+                            columns = safeColumns,
                             isFirstInRow = isFirstInColumn,
                             isLastInRow = isLastInColumn,
                         ),
@@ -144,6 +201,10 @@ constructor(
                     isVisible = listening,
                     requestToggleTextFeedback = textFeedbackViewModel::requestShowFeedback,
                     enableRevealEffect = enableRevealEffect,
+                    heightSpan = heightSpan,
+                    themeSpecOverride = themeSpec,
+                    glassSpecOverride = repoGlassSpec,
+                    glassRepoOverride = glassRepo,
                 )
             }
         }
@@ -229,6 +290,7 @@ constructor(
                 viewModel.resetDialogDelegateFactory.create {
                     // Clear the stack of snapshots on reset
                     snapshotViewModel.clearStack()
+                    viewModel.eosQsThemeRepository.clearAllTileSpans()
 
                     // Automatically scroll to the top on reset
                     coroutineScope.launch { scrollState.animateScrollTo(0) }
@@ -289,6 +351,7 @@ constructor(
                     onAddTile(action.tileSpec, action.position)
                 }
                 is EditAction.RemoveTile -> {
+                    viewModel.eosQsThemeRepository.clearTileSpan(action.tileSpec.spec)
                     onRemoveTile(action.tileSpec)
                 }
                 EditAction.ResetGrid -> {
@@ -296,8 +359,14 @@ constructor(
                 }
                 is EditAction.ResizeTile -> {
                     iconTilesViewModel.resize(action.tileSpec, action.toIcon)
+                    if (!action.preserveCustomSpan) {
+                        viewModel.eosQsThemeRepository.clearTileSpan(action.tileSpec.spec)
+                    }
                 }
                 is EditAction.SetTiles -> {
+                    viewModel.eosQsThemeRepository.retainTileSpans(
+                        action.tileSpecs.mapTo(HashSet()) { it.spec }
+                    )
                     onSetTiles(action.tileSpecs)
                 }
             }

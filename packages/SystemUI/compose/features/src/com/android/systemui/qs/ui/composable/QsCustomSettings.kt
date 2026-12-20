@@ -48,6 +48,9 @@ import kotlin.math.roundToInt
 data class QsBrightnessSettings(
     val sliderAtTop: Boolean,
     val showSlider: Int,
+    val volumeMode: Int = 3,
+    val showRinger: Boolean = true,
+    val hasExplicitVolumeSetting: Boolean = false,
 )
 
 @Composable
@@ -78,9 +81,54 @@ fun rememberQsBrightnessSettings(): QsBrightnessSettings {
                 }
                 .getOrDefault(1)
 
+        val volumeMode =
+            runCatching {
+                    Settings.System.getIntForUser(
+                        cr,
+                        Settings.System.QS_SHOW_VOLUME_SLIDER,
+                        3,
+                        UserHandle.USER_CURRENT,
+                    )
+                }
+                .getOrDefault(3)
+
+        val showRinger =
+            runCatching {
+                    Settings.System.getIntForUser(
+                        cr,
+                        Settings.System.QS_SHOW_RINGER_MODE,
+                        1,
+                        UserHandle.USER_CURRENT,
+                    )
+                }
+                .getOrDefault(1) != 0
+
+        val hasExplicitVolumeSetting =
+            runCatching {
+                    Settings.System.getStringForUser(
+                        cr,
+                        Settings.System.QS_SHOW_VOLUME_SLIDER,
+                        UserHandle.USER_CURRENT,
+                    ) != null ||
+                        Settings.System.getStringForUser(
+                            cr,
+                            Settings.System.EOS_QS_THEME_SPEC,
+                            UserHandle.USER_CURRENT,
+                        ) != null ||
+                        Settings.System.getStringForUser(
+                            cr,
+                            Settings.System.EOS_QS_PRESET,
+                            UserHandle.USER_CURRENT,
+                        ) != null
+                }
+                .getOrDefault(false)
+
         return QsBrightnessSettings(
             sliderAtTop = position == 0,
             showSlider = showSliderValue,
+            volumeMode = volumeMode,
+            showRinger = showRinger,
+            hasExplicitVolumeSetting = hasExplicitVolumeSetting,
         )
     }
 
@@ -102,6 +150,30 @@ fun rememberQsBrightnessSettings(): QsBrightnessSettings {
         )
         cr.registerContentObserver(
             Settings.Secure.getUriFor(Settings.Secure.QS_SHOW_BRIGHTNESS_SLIDER),
+            false,
+            observer,
+            UserHandle.USER_ALL,
+        )
+        cr.registerContentObserver(
+            Settings.System.getUriFor(Settings.System.QS_SHOW_VOLUME_SLIDER),
+            false,
+            observer,
+            UserHandle.USER_ALL,
+        )
+        cr.registerContentObserver(
+            Settings.System.getUriFor(Settings.System.QS_SHOW_RINGER_MODE),
+            false,
+            observer,
+            UserHandle.USER_ALL,
+        )
+        cr.registerContentObserver(
+            Settings.System.getUriFor(Settings.System.EOS_QS_THEME_SPEC),
+            false,
+            observer,
+            UserHandle.USER_ALL,
+        )
+        cr.registerContentObserver(
+            Settings.System.getUriFor(Settings.System.EOS_QS_PRESET),
             false,
             observer,
             UserHandle.USER_ALL,

@@ -30,6 +30,7 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -96,9 +97,17 @@ constructor(
                 delegateGridLayout.viewModelFactory.create()
             }
 
+        val themeSpec = rememberEosQsThemeSpec()
         val rows = viewModel.rows
         val pages =
-            remember(tiles, rows, *delegateGridViewModel.pageKeys) {
+            remember(
+                tiles,
+                rows,
+                themeSpec.preset,
+                themeSpec.labelMode,
+                themeSpec.tileSpans,
+                *delegateGridViewModel.pageKeys,
+            ) {
                 delegateGridViewModel.splitIntoPages(tiles, rows)
             }
 
@@ -163,18 +172,22 @@ constructor(
             ) { pageIndex ->
                 val page = pages[pageIndex]
 
-                with(delegateGridLayout) {
-                    TileGrid(
-                        tiles = page,
-                        modifier = Modifier,
-                        listening = listening,
-                        enableRevealEffect =
-                            if (TileRevealFlag.isEnabledInSingleShade && pageIndex == 0) {
-                                enableRevealEffect
-                            } else {
-                                false
-                            },
-                    )
+                CompositionLocalProvider(
+                    LocalEosQsMaxTileRowSpan provides rows.coerceIn(1, 2)
+                ) {
+                    with(delegateGridLayout) {
+                        TileGrid(
+                            tiles = page,
+                            modifier = Modifier,
+                            listening = listening,
+                            enableRevealEffect =
+                                if (TileRevealFlag.isEnabledInSingleShade && pageIndex == 0) {
+                                    enableRevealEffect
+                                } else {
+                                    false
+                                },
+                        )
+                    }
                 }
             }
             FooterBar(

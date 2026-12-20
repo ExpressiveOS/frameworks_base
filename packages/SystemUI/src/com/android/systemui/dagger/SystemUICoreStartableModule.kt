@@ -38,6 +38,12 @@ import com.android.systemui.dreams.AssistantAttentionMonitor
 import com.android.systemui.dreams.DreamMonitor
 import com.android.systemui.dreams.DreamOverlayRegistrant
 import com.android.systemui.dreams.homecontrols.system.HomeControlsDreamStartable
+import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
+import com.android.systemui.qs.panels.data.repository.EosQsThemeRepository
+import com.android.systemui.eos.glass.domain.GlassLightTiltTracker
+import com.android.systemui.eos.glass.domain.ShadeGlassTokenCoordinator
+import com.android.systemui.eos.pie.ExpressivePieController
+import com.android.systemui.eos.whatsnew.WhatsNewTourCoordinator
 import com.android.systemui.globalactions.GlobalActionsComponent
 import com.android.systemui.haptics.msdl.MSDLCoreStartable
 import com.android.systemui.keyboard.KeyboardUI
@@ -393,4 +399,34 @@ abstract class SystemUICoreStartableModule {
     @IntoMap
     @ClassKey(OverlayServicesStartable::class)
     abstract fun bindOverlayServicesStartable(impl: OverlayServicesStartable): CoreStartable
+
+    @Binds
+    @IntoMap
+    @ClassKey(ExpressivePieController::class)
+    abstract fun bindExpressivePieController(impl: ExpressivePieController): CoreStartable
+
+    @Binds
+    @IntoMap
+    @ClassKey(ExpressiveGlassRepository::class)
+    abstract fun bindExpressiveGlassRepository(impl: ExpressiveGlassRepository): CoreStartable
+
+    @Binds
+    @IntoMap
+    @ClassKey(GlassLightTiltTracker::class)
+    abstract fun bindGlassLightTiltTracker(impl: GlassLightTiltTracker): CoreStartable
+
+    @Binds
+    @IntoMap
+    @ClassKey(ShadeGlassTokenCoordinator::class)
+    abstract fun bindShadeGlassTokenCoordinator(impl: ShadeGlassTokenCoordinator): CoreStartable
+
+    @Binds
+    @IntoMap
+    @ClassKey(EosQsThemeRepository::class)
+    abstract fun bindEosQsThemeRepository(impl: EosQsThemeRepository): CoreStartable
+
+    @Binds
+    @IntoMap
+    @ClassKey(WhatsNewTourCoordinator::class)
+    abstract fun bindWhatsNewTourCoordinator(impl: WhatsNewTourCoordinator): CoreStartable
 }

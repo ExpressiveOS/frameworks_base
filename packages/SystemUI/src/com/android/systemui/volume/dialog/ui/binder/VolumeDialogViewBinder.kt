@@ -39,6 +39,8 @@ import com.android.systemui.Flags
 import com.android.systemui.common.ui.view.onApplyWindowInsets
 import com.android.systemui.common.ui.view.updateMargin
 import com.android.systemui.dagger.qualifiers.Application
+import com.android.systemui.eos.glass.model.GlassSurface
+import com.android.systemui.eos.glass.ui.ViewGlassBinder
 import com.android.systemui.res.R
 import com.android.systemui.util.kotlin.awaitCancellationThenDispose
 import com.android.systemui.util.view.listenToComputeInternalInsets
@@ -55,6 +57,7 @@ import javax.inject.Inject
 import kotlin.math.ceil
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.filter
@@ -207,6 +210,24 @@ constructor(
 
         for (viewBinder in viewBinders) {
             with(viewBinder) { bind(root) }
+        }
+
+        val backgroundView: View? = root.findViewById(R.id.volume_dialog_background)
+        if (backgroundView != null) {
+            val cornerRadiusPx =
+                root.resources.getDimension(R.dimen.volume_dialog_background_corner_radius)
+            launchTraced("VDVB#expressiveGlass") {
+                val binder = ViewGlassBinder.attach(
+                    targetView = backgroundView,
+                    surface = GlassSurface.VOLUME_PANEL,
+                    cornerRadiusPx = cornerRadiusPx,
+                )
+                try {
+                    awaitCancellation()
+                } finally {
+                    binder.detach()
+                }
+            }
         }
     }
 

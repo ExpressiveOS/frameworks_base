@@ -55,6 +55,7 @@ import com.android.internal.graphics.drawable.BackgroundBlurDrawable;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.StyleRes;
+import androidx.annotation.VisibleForTesting;
 import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.LifecycleOwner;
 import androidx.lifecycle.LifecycleRegistry;
@@ -69,6 +70,10 @@ import com.android.systemui.Flags;
 import com.android.systemui.animation.DialogTransitionAnimator;
 import com.android.systemui.broadcast.BroadcastDispatcher;
 import com.android.systemui.dagger.qualifiers.Application;
+import com.android.systemui.eos.glass.data.ExpressiveGlassRepository;
+import com.android.systemui.eos.glass.model.ExpressiveGlassSpec;
+import com.android.systemui.eos.glass.model.GlassSurface;
+import com.android.systemui.eos.glass.ui.ViewGlassBinder;
 import com.android.systemui.res.R;
 import com.android.systemui.util.DialogKt;
 import com.android.systemui.window.domain.interactor.WindowRootViewBlurInteractor;
@@ -854,7 +859,19 @@ public final class SystemUIDialog extends AlertDialog {
         return false;
     }
 
-    private static final class FrostedBlurController implements View.OnAttachStateChangeListener {
+    /** Resolves dialog window blur-behind radius without scaling when DIALOGS glass is SOLID. */
+    @VisibleForTesting
+    public static int computeDialogBlurBehind(
+            int baseBlurBehind,
+            boolean glassActive,
+            @Nullable ExpressiveGlassSpec spec) {
+        return glassActive && spec != null
+                ? spec.scaledBlurRadiusPx(baseBlurBehind)
+                : baseBlurBehind;
+    }
+
+    @VisibleForTesting
+    public static final class FrostedBlurController implements View.OnAttachStateChangeListener {
         private final Dialog mDialog;
         private final View mDecorView;
         @Nullable
@@ -869,9 +886,20 @@ public final class SystemUIDialog extends AlertDialog {
         private Drawable mOriginalBackground;
         @Nullable
         private BackgroundBlurDrawable mBlurDrawable;
+        @Nullable
+        private ViewGlassBinder mGlassBinder;
+        @Nullable
+        private View mGlassBoundView;
+        @Nullable
+        private ExpressiveGlassSpec mGlassSpec;
+        private final Rect mGlassInsets = new Rect();
         private boolean mListenersRegistered;
         private boolean mAppliedBlurBehind;
         private final Consumer<Boolean> mCrossWindowBlurListener = enabled -> updateBlurState();
+        private final Consumer<ExpressiveGlassSpec> mGlassSpecListener = spec -> {
+            mGlassSpec = spec;
+            updateBlurState();
+        };
         private final BroadcastReceiver mPowerSaveReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
@@ -879,7 +907,8 @@ public final class SystemUIDialog extends AlertDialog {
             }
         };
 
-        FrostedBlurController(
+        @VisibleForTesting
+        public FrostedBlurController(
                 @NonNull Dialog dialog,
                 @NonNull View decorView,
                 @Nullable View explicitSurfaceView,
@@ -904,6 +933,17 @@ public final class SystemUIDialog extends AlertDialog {
             unregisterListeners();
             restoreOpaqueSurface();
             mResolvedSurfaceView = null;
+        }
+
+        @VisibleForTesting
+        public void applyGlassSpecForTest(@Nullable ExpressiveGlassSpec spec) {
+            mGlassSpec = spec;
+            updateBlurState();
+        }
+
+        @VisibleForTesting
+        public boolean hasGlassBinderForTest() {
+            return mGlassBinder != null;
         }
 
         void onOriginalBackgroundChanged(@Nullable Drawable newOriginalBackground) {
@@ -946,6 +986,10 @@ public final class SystemUIDialog extends AlertDialog {
                     mPowerSaveReceiver,
                     new IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
                     Context.RECEIVER_NOT_EXPORTED);
+            final ExpressiveGlassRepository glassRepo = ExpressiveGlassRepository.getOrNull();
+            if (glassRepo != null) {
+                glassRepo.addSpecListener(mGlassSpecListener);
+            }
             mListenersRegistered = true;
         }
 
@@ -956,6 +1000,10 @@ public final class SystemUIDialog extends AlertDialog {
             final Context ctx = receiverContext();
             if (CrossWindowBlurListeners.CROSS_WINDOW_BLUR_SUPPORTED) {
                 CrossWindowBlurListeners.getInstance().removeListener(mCrossWindowBlurListener);
+            }
+            final ExpressiveGlassRepository glassRepo = ExpressiveGlassRepository.getOrNull();
+            if (glassRepo != null) {
+                glassRepo.removeSpecListener(mGlassSpecListener);
             }
             try {
                 ctx.unregisterReceiver(mPowerSaveReceiver);
@@ -1005,16 +1053,26 @@ public final class SystemUIDialog extends AlertDialog {
             }
             final Context context = window.getContext();
             final boolean useBlur = shouldUseFrostedBlur();
+            final boolean glassActive = mGlassSpec != null
+                    && mGlassSpec.isSurfaceActive(GlassSurface.DIALOGS);
 
             // 1. Update backdrop FLAG_BLUR_BEHIND cleanly.
             final LayoutParams lp = window.getAttributes();
             if (useBlur) {
+                final int baseBlurBehind = context.getResources()
+                        .getDimensionPixelSize(R.dimen.max_window_blur_radius) / 2;
+                final int targetBlurBehind = computeDialogBlurBehind(
+                        baseBlurBehind, glassActive, mGlassSpec);
                 if ((lp.flags & LayoutParams.FLAG_DIM_BEHIND) != 0
-                        && lp.getBlurBehindRadius() == 0) {
-                    window.addFlags(LayoutParams.FLAG_BLUR_BEHIND);
-                    lp.setBlurBehindRadius(context.getResources()
-                            .getDimensionPixelSize(R.dimen.max_window_blur_radius) / 2);
-                    window.setAttributes(lp);
+                        && (lp.getBlurBehindRadius() == 0 || mAppliedBlurBehind)) {
+                    final boolean needFlag = (lp.flags & LayoutParams.FLAG_BLUR_BEHIND) == 0;
+                    if (needFlag) {
+                        window.addFlags(LayoutParams.FLAG_BLUR_BEHIND);
+                    }
+                    if (needFlag || lp.getBlurBehindRadius() != targetBlurBehind) {
+                        lp.setBlurBehindRadius(targetBlurBehind);
+                        window.setAttributes(lp);
+                    }
                     mAppliedBlurBehind = true;
                 }
             } else if (mAppliedBlurBehind) {
@@ -1029,6 +1087,7 @@ public final class SystemUIDialog extends AlertDialog {
                     ? mExplicitSurfaceView
                     : getViewWithBackground(mDialog);
             if (surfaceView == null) {
+                detachGlassBinder();
                 return;
             }
             if (mResolvedSurfaceView != surfaceView) {
@@ -1036,10 +1095,12 @@ public final class SystemUIDialog extends AlertDialog {
                 mOriginalBackground = surfaceView.getBackground();
             }
             if (isTransparentDrawable(mOriginalBackground)) {
+                detachGlassBinder();
                 return;
             }
 
-            if (!useBlur) {
+            if (!useBlur || !glassActive) {
+                detachGlassBinder();
                 restoreOpaqueSurface();
                 return;
             }
@@ -1052,32 +1113,104 @@ public final class SystemUIDialog extends AlertDialog {
                 releaseBlurDrawable();
                 final BackgroundBlurDrawable blurDrawable = vri.createBackgroundBlurDrawable();
                 if (blurDrawable == null) {
+                    detachGlassBinder();
                     restoreOpaqueSurface();
                     return;
                 }
                 mBlurDrawable = blurDrawable;
                 final float cornerRadiusPx = resolveCornerRadiusPx(context);
-                final int surfaceBlurRadiusPx = context.getResources().getDimensionPixelSize(
+                final int baseSurfaceBlur = context.getResources().getDimensionPixelSize(
                         R.dimen.volume_dialog_background_surface_blur_radius);
+                final int surfaceBlurRadiusPx = glassActive
+                        ? mGlassSpec.scaledBlurRadiusPx(baseSurfaceBlur)
+                        : baseSurfaceBlur;
                 blurDrawable.setCornerRadius(cornerRadiusPx);
                 blurDrawable.setBlurRadius(surfaceBlurRadiusPx);
+
+                final int baseBlurColor = context.getColor(
+                        R.color.volume_dialog_view_background_blur);
+                final int resolvedTintColor;
+                if (glassActive) {
+                    final boolean isNight = (context.getResources().getConfiguration().uiMode
+                            & Configuration.UI_MODE_NIGHT_MASK)
+                            == Configuration.UI_MODE_NIGHT_YES;
+                    final int fixedInk = resolveThemeTextColor(
+                            context, isNight ? Color.WHITE : 0xFF1A1C1E);
+                    final int baseAlpha = Color.alpha(baseBlurColor);
+                    final int floorAlpha =
+                            (baseAlpha > 0x38 && baseAlpha < 0xF0) ? baseAlpha : 0x38;
+                    resolvedTintColor = ExpressiveGlassSpec.resolveContrastSafeFillForFixedInk(
+                            baseBlurColor,
+                            fixedInk,
+                            mGlassSpec.getTint(),
+                            4.5,
+                            floorAlpha);
+                } else {
+                    resolvedTintColor = baseBlurColor;
+                }
 
                 final GradientDrawable frostedTint = new GradientDrawable();
                 frostedTint.setShape(GradientDrawable.RECTANGLE);
                 frostedTint.setCornerRadius(cornerRadiusPx);
-                frostedTint.setColor(context.getColor(R.color.volume_dialog_view_background_blur));
+                frostedTint.setColor(resolvedTintColor);
 
                 Drawable frosted = new LayerDrawable(new Drawable[] { blurDrawable, frostedTint });
                 if (mOriginalBackground instanceof InsetDrawable) {
-                    final Rect insets = new Rect();
-                    mOriginalBackground.getPadding(insets);
+                    mOriginalBackground.getPadding(mGlassInsets);
                     frosted = new InsetDrawable(
-                            frosted, insets.left, insets.top, insets.right, insets.bottom);
+                            frosted,
+                            mGlassInsets.left,
+                            mGlassInsets.top,
+                            mGlassInsets.right,
+                            mGlassInsets.bottom);
+                } else {
+                    mGlassInsets.setEmpty();
                 }
                 surfaceView.setBackground(frosted);
+                if (glassActive) {
+                    if (mGlassBinder == null || mGlassBoundView != surfaceView) {
+                        detachGlassBinder();
+                        mGlassBoundView = surfaceView;
+                        mGlassBinder = ViewGlassBinder.attach(
+                                surfaceView,
+                                GlassSurface.DIALOGS,
+                                cornerRadiusPx,
+                                false,
+                                0,
+                                () -> mGlassInsets,
+                                null);
+                    } else {
+                        mGlassBinder.invalidateGeometry();
+                    }
+                } else {
+                    detachGlassBinder();
+                }
             } catch (RuntimeException e) {
+                detachGlassBinder();
                 restoreOpaqueSurface();
             }
+        }
+
+        private static int resolveThemeTextColor(@NonNull Context context, int fallback) {
+            final TypedValue tv = new TypedValue();
+            if (context.getTheme().resolveAttribute(android.R.attr.textColorPrimary, tv, true)) {
+                if (tv.resourceId != 0) {
+                    return context.getColor(tv.resourceId);
+                }
+                if (tv.type >= TypedValue.TYPE_FIRST_COLOR_INT
+                        && tv.type <= TypedValue.TYPE_LAST_COLOR_INT) {
+                    return tv.data;
+                }
+            }
+            return fallback;
+        }
+
+        private void detachGlassBinder() {
+            if (mGlassBinder != null) {
+                mGlassBinder.detach();
+                mGlassBinder = null;
+            }
+            mGlassBoundView = null;
         }
 
         private void releaseBlurDrawable() {
@@ -1090,6 +1223,7 @@ public final class SystemUIDialog extends AlertDialog {
         }
 
         private void restoreOpaqueSurface() {
+            detachGlassBinder();
             releaseBlurDrawable();
             if (mResolvedSurfaceView != null && mOriginalBackground != null) {
                 mResolvedSurfaceView.setBackground(mOriginalBackground);

@@ -44,11 +44,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
@@ -150,6 +153,11 @@ fun ClassicTileContent(
     colors: TileColors,
     labelHide: Boolean,
     modifier: Modifier = Modifier,
+    iconBoxSize: Dp = CommonTileDefaults.TileHeight,
+    fillColorProvider: ((Color) -> Color)? = null,
+    borderColor: Color? = null,
+    borderWidth: Dp = 0.dp,
+    glassOverlayModifier: Modifier = Modifier,
 ) {
     val isNoBackground = iconShapeKey in QSTileIconShapes.NO_BACKGROUND_KEYS
     val iconShape = remember(iconShapeKey) {
@@ -183,7 +191,6 @@ fun ClassicTileContent(
             label = "QSTileOutlineColor",
         )
 
-    val iconBoxSize = CommonTileDefaults.TileHeight
     val iconSize = CommonTileDefaults.LargeTileIconSize
 
     Column(
@@ -202,8 +209,14 @@ fun ClassicTileContent(
                             if (brush != null) {
                                 drawRect(brush = brush)
                             } else {
-                                drawRect(color = animatedColor)
+                                val resolved = fillColorProvider?.invoke(animatedColor)
+                                    ?: animatedColor
+                                drawRect(color = resolved)
                             }
+                        }
+                        .then(glassOverlayModifier)
+                        .thenIf(borderColor != null && borderWidth > 0.dp) {
+                            Modifier.border(borderWidth, borderColor!!, iconShape)
                         }
                 }
                 .thenIf(overlayPath != null) {
@@ -293,19 +306,19 @@ fun LargeTileContent(
     isVisible: () -> Boolean = { true },
     accessibilityUiState: AccessibilityUiState? = null,
     iconShape: RoundedCornerShape = RoundedCornerShape(CommonTileDefaults.InactiveIconCornerRadius),
+    iconBackingShape: Shape = iconShape,
+    hasCustomIconShape: Boolean = false,
+    iconBadgeColor: Color? = null,
+    hideLabels: Boolean = false,
+    isTallCard: Boolean = false,
     textScale: () -> Float = { 1f },
     toggleClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
 ) {
     val isDualTarget = toggleClick != null
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = tileHorizontalArrangement(),
-        modifier = modifier,
-    ) {
-        // Icon
+    val iconBox: @Composable (Modifier) -> Unit = { boxMod ->
         val longPressLabel = longPressLabelSettings().takeIf { onLongClick != null }
-        val animatedBackgroundColor by
+        val animatedBackgroundColorState =
             animateColorAsState(
                 colors.iconBackground,
                 animationSpec = tileColorAnimationSpec(),
@@ -315,26 +328,41 @@ fun LargeTileContent(
         val interactionSource = remember { MutableInteractionSource() }
         val currentToggleClick by rememberUpdatedState(toggleClick)
         val currentOnLongClick by rememberUpdatedState(onLongClick)
+        val showCustomBadge = !isDualTarget && hasCustomIconShape && iconBadgeColor != null
+        val animatedCustomBadgeState =
+            animateColorAsState(
+                iconBadgeColor ?: Color.Transparent,
+                animationSpec = tileColorAnimationSpec(),
+                label = "QSTileCustomIconBadgeColor",
+            )
+        val bareTallGlyph = isTallCard && !isDualTarget && !showCustomBadge
+        val badgeVisualInset = if (!isTallCard && hasCustomIconShape) 4.dp else 0.dp
         Box(
             modifier =
-                Modifier.size(CommonTileDefaults.ToggleTargetSize).thenIf(isDualTarget) {
-                    Modifier.borderOnFocus(color = focusBorderColor, iconShape.topEnd)
-                        .clip(iconShape)
-                        .drawBehind {
-                            val brush: Brush? = colors.backgroundGradient
-                            if (brush != null) {
-                                drawRect(brush = brush)
-                            } else {
-                                drawRect(animatedBackgroundColor)
-                            }
+                boxMod
+                    .size(
+                        if (bareTallGlyph) {
+                            CommonTileDefaults.LargeTileIconSize + 8.dp
+                        } else {
+                            CommonTileDefaults.ToggleTargetSize
                         }
-                        // apply the squish effect after the bg is drawn
+                    )
+                    .thenIf(showCustomBadge) {
+                        Modifier
+                            .padding(badgeVisualInset)
+                            .clip(iconBackingShape)
+                            .drawBehind {
+                                drawRect(animatedCustomBadgeState.value)
+                            }
+                    }
+                    .thenIf(isDualTarget) {
+                    Modifier.borderOnFocus(color = focusBorderColor, iconShape.topEnd)
                         .verticalSquish(squishiness)
                         .combinedClickable(
                             onClick = toggleClick!!,
                             onLongClick = onLongClick,
                             onLongClickLabel = longPressLabel,
-                            hapticFeedbackEnabled = false, // Haptics handled separately
+                            hapticFeedbackEnabled = false,
                             interactionSource = interactionSource,
                             indication = ripple(focusRingShape = iconShape),
                         )
@@ -348,18 +376,27 @@ fun LargeTileContent(
                         }
                         .thenIf(accessibilityUiState != null) {
                             Modifier.semantics {
-                                    accessibilityUiState as AccessibilityUiState
-                                    contentDescription = accessibilityUiState.contentDescription
-                                    stateDescription = accessibilityUiState.stateDescription
-                                    accessibilityUiState.toggleableState?.let {
-                                        toggleableState = it
-                                    }
-                                    role = Role.Switch
+                                accessibilityUiState as AccessibilityUiState
+                                contentDescription = accessibilityUiState.contentDescription
+                                stateDescription = accessibilityUiState.stateDescription
+                                accessibilityUiState.toggleableState?.let {
+                                    toggleableState = it
                                 }
-                                .sysuiResTag(TEST_TAG_TOGGLE)
+                                role = Role.Switch
+                            }.sysuiResTag(TEST_TAG_TOGGLE)
+                        }
+                        .padding(badgeVisualInset)
+                        .clip(iconBackingShape)
+                        .drawBehind {
+                            val brush: Brush? = colors.backgroundGradient
+                            if (brush != null) {
+                                drawRect(brush = brush)
+                            } else {
+                                drawRect(animatedBackgroundColorState.value)
+                            }
                         }
                 },
-            contentAlignment = Alignment.Center,
+            contentAlignment = if (bareTallGlyph) Alignment.CenterStart else Alignment.Center,
         ) {
             SmallTileContent(
                 iconProvider = iconProvider,
@@ -367,23 +404,66 @@ fun LargeTileContent(
                 size = { CommonTileDefaults.LargeTileIconSize },
             )
         }
+    }
 
-        // Labels
-        LargeTileLabels(
-            label = label,
-            secondaryLabel = secondaryLabel,
-            colors = colors,
-            accessibilityUiState = accessibilityUiState,
-            isVisible = isVisible,
-            modifier = Modifier.weight(1f).bounceScale(TransformOrigin(0f, .5f), textScale),
-        )
-
-        if (sideDrawable != null) {
-            Image(
-                painter = rememberDrawablePainter(sideDrawable),
-                contentDescription = null,
-                modifier = Modifier.width(SideIconWidth).height(SideIconHeight),
+    if (isTallCard && !hideLabels) {
+        Column(
+            verticalArrangement = Arrangement.SpaceBetween,
+            horizontalAlignment = Alignment.Start,
+            modifier = modifier.fillMaxWidth().fillMaxHeight().padding(vertical = 2.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                iconBox(Modifier)
+                if (sideDrawable != null) {
+                    Image(
+                        painter = rememberDrawablePainter(sideDrawable),
+                        contentDescription = null,
+                        modifier = Modifier.width(SideIconWidth).height(SideIconHeight),
+                    )
+                }
+            }
+            LargeTileLabels(
+                label = label,
+                secondaryLabel = secondaryLabel,
+                colors = colors,
+                accessibilityUiState = accessibilityUiState,
+                isVisible = isVisible,
+                useEllipsis = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .bounceScale(TransformOrigin(0f, .5f), textScale),
             )
+        }
+        return
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = if (hideLabels) Arrangement.Center else tileHorizontalArrangement(),
+        modifier = modifier,
+    ) {
+        iconBox(Modifier)
+        if (!hideLabels) {
+            LargeTileLabels(
+                label = label,
+                secondaryLabel = secondaryLabel,
+                colors = colors,
+                accessibilityUiState = accessibilityUiState,
+                isVisible = isVisible,
+                modifier = Modifier.weight(1f).bounceScale(TransformOrigin(0f, .5f), textScale),
+            )
+            if (sideDrawable != null) {
+                Image(
+                    painter = rememberDrawablePainter(sideDrawable),
+                    contentDescription = null,
+                    modifier = Modifier.width(SideIconWidth).height(SideIconHeight),
+                )
+            }
         }
     }
 }
@@ -596,9 +676,16 @@ fun Modifier.tileTestTag(iconOnly: Boolean): Modifier {
  * or if it has a side drawable.
  */
 @Composable
-fun Modifier.largeTilePadding(isDualTarget: Boolean = false): Modifier {
+fun Modifier.largeTilePadding(
+    isDualTarget: Boolean = false,
+    isTallCard: Boolean = false,
+    hasCustomIconShape: Boolean = false,
+): Modifier {
+    if (isTallCard) {
+        return padding(horizontal = 18.dp, vertical = 14.dp)
+    }
     return padding(
-        start = CommonTileDefaults.StartPadding,
+        start = if (hasCustomIconShape) 10.dp else CommonTileDefaults.StartPadding,
         end = if (isDualTarget) CommonTileDefaults.DualTargetEndPadding else TileEndPadding,
     )
 }

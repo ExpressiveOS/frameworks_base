@@ -50,6 +50,7 @@ import androidx.compose.foundation.clipScrollableContainer
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement.spacedBy
@@ -116,7 +117,9 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.SnapshotStateList
@@ -131,6 +134,7 @@ import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -213,8 +217,33 @@ import com.android.systemui.qs.panels.ui.compose.infinitegrid.EditModeTileDefaul
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.EditModeTileDefaults.CurrentTilesGridPadding
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.EditModeTileDefaults.GridBackgroundCornerRadius
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.EditModeTileDefaults.TilePlacementSpec
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.hideFromAccessibility
+import com.android.systemui.qs.panels.shared.model.EosQsThemeSpec
+import android.graphics.Color as AndroidColor
+import com.android.systemui.eos.glass.data.ExpressiveGlassRepository
+import com.android.systemui.eos.glass.model.ExpressiveGlassSpec
+import com.android.systemui.eos.glass.model.GlassSurface
+import com.android.systemui.eos.glass.ui.LocalExpressiveGlassRepository
+import com.android.systemui.eos.glass.ui.expressiveGlass
+import com.android.systemui.eos.glass.ui.resolveQsTileGlassColor
+import com.android.systemui.qs.panels.shared.model.EosQsColorTokens
+import com.android.systemui.qs.panels.shared.model.EosQsPaletteSpec
+import com.android.systemui.qs.panels.shared.model.EosQsPreset
+import com.android.systemui.qs.panels.shared.model.QsFillStyle
+import com.android.systemui.qs.panels.shared.model.QsLabelMode
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.rememberTileShapeMode
 import com.android.systemui.qs.panels.ui.compose.infinitegrid.rememberQSPanelStyle
+import com.android.systemui.qs.panels.ui.compose.rememberEosQsThemeSpec
 import com.android.systemui.qs.panels.ui.compose.selection.InteractiveTileContainer
 import com.android.systemui.qs.panels.ui.compose.selection.MutableSelectionState
 import com.android.systemui.qs.panels.ui.compose.selection.QSDragAnchorsData
@@ -263,7 +292,11 @@ sealed interface EditAction {
 
     data class SetTiles(val tileSpecs: List<TileSpec>) : EditAction
 
-    data class ResizeTile(val tileSpec: TileSpec, val toIcon: Boolean) : EditAction
+    data class ResizeTile(
+        val tileSpec: TileSpec,
+        val toIcon: Boolean,
+        val preserveCustomSpan: Boolean = false,
+    ) : EditAction
 
     data object ResetGrid : EditAction
 }
@@ -295,6 +328,19 @@ fun DefaultEditTileGrid(
             null
         }
     val selectionState = rememberSelectionState()
+    var showCustomizer by rememberSaveable { mutableStateOf(false) }
+    var customizerSheetHeightPx by remember { mutableIntStateOf(0) }
+    val sheetBottomPadding = if (showCustomizer) {
+        with(LocalDensity.current) { customizerSheetHeightPx.toDp() }
+    } else {
+        0.dp
+    }
+
+    if (LocalOnBackPressedDispatcherOwner.current != null) {
+        BackHandler(enabled = showCustomizer) {
+            showCustomizer = false
+        }
+    }
 
     AutoSelectTiles(listState, selectionState)
 
@@ -382,6 +428,11 @@ fun DefaultEditTileGrid(
                     scrollBehavior = scrollBehavior,
                     collapsibleActions = topBarActions,
                     actions = {
+                        CustomizePillButton(
+                            expanded = showCustomizer,
+                            onClick = { showCustomizer = !showCustomizer },
+                        )
+
                         undoAction()
 
                         AnimatedVisibility(
@@ -412,7 +463,12 @@ fun DefaultEditTileGrid(
             CompositionLocalProvider(
                 LocalOverscrollFactory provides rememberOffsetOverscrollEffectFactory()
             ) {
-                NavBarInsetScrollZone {
+                Box(Modifier.fillMaxSize()) {
+                    NavBarInsetScrollZone(
+                        Modifier.thenIf(showCustomizer) {
+                            Modifier.semantics { hideFromAccessibility() }
+                        }
+                    ) {
                     val editTab: @Composable ColumnScope.(innerPadding: PaddingValues) -> Unit =
                         { innerPadding ->
                             EditTab(
@@ -440,6 +496,7 @@ fun DefaultEditTileGrid(
                                         selectionState = selectionState,
                                         onEditAction = onEditAction,
                                         clipViewport = true,
+                                        extraBottomPadding = sheetBottomPadding,
                                         scrollbarModifierFactory = scrollbarModifierFactory,
                                     ) {
                                         editTab(innerPadding)
@@ -471,12 +528,45 @@ fun DefaultEditTileGrid(
                             selectionState = selectionState,
                             innerPadding = innerPadding,
                             includeBottomWindowInsets = true,
+                            extraBottomPadding = sheetBottomPadding,
                             scrollState = scrollState,
                             onEditAction = onEditAction,
                             scrollbarModifierFactory = scrollbarModifierFactory,
                         ) {
                             editTab(innerPadding)
                         }
+                    }
+                    }
+
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showCustomizer,
+                        enter = slideInVertically { it } + fadeIn(),
+                        exit = slideOutVertically { it } + fadeOut(),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .zIndex(3f)
+                            .onSizeChanged { customizerSheetHeightPx = it.height },
+                    ) {
+                        EosQsCustomizerSheet(
+                            selectedTileSpec = selectionState.selection,
+                            gridColumns = listState.columns,
+                            selectedTileIsLarge = selectionState.selection?.let {
+                                it in listState.largeTilesSpecs
+                            },
+                            onResizeTile = { spec, toIcon ->
+                                onEditAction(EditAction.ResizeTile(spec, toIcon))
+                            },
+                            onPreserveSpanResize = { spec, toIcon ->
+                                onEditAction(
+                                    EditAction.ResizeTile(
+                                        spec,
+                                        toIcon,
+                                        preserveCustomSpan = true,
+                                    )
+                                )
+                            },
+                            onClose = { showCustomizer = false },
+                        )
                     }
                 }
             }
@@ -609,6 +699,7 @@ private fun EditModeScrollableColumn(
     innerPadding: PaddingValues? = null,
     clipViewport: Boolean = false,
     includeBottomWindowInsets: Boolean = false,
+    extraBottomPadding: Dp = 0.dp,
     scrollbarModifierFactory: (@Composable (ScrollState) -> Modifier)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -650,6 +741,9 @@ private fun EditModeScrollableColumn(
 
         if (includeBottomWindowInsets) {
             Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.systemBars))
+        }
+        if (extraBottomPadding > 0.dp) {
+            Spacer(Modifier.height(extraBottomPadding))
         }
     }
 }
@@ -827,6 +921,59 @@ private fun TopBarSubtitle(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
+internal fun CustomizePillButton(
+    expanded: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val view = LocalView.current
+    val bgColor = if (expanded) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        LocalAndroidColorScheme.current.surfaceEffect1
+    }
+    val fgColor = if (expanded) {
+        MaterialTheme.colorScheme.onPrimary
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val pillStateDesc = stringResource(
+        if (expanded) R.string.eos_qs_customize_expanded else R.string.eos_qs_customize_collapsed
+    )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = spacedBy(4.dp),
+        modifier = modifier
+            .testTag("eos_qs_customize_pill")
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(percent = 50))
+            .background(bgColor)
+            .clickable {
+                view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                onClick()
+            }
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .semantics {
+                role = Role.Button
+                stateDescription = pillStateDesc
+            },
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Tune,
+            contentDescription = null,
+            tint = fgColor,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text = stringResource(R.string.eos_qs_customize_pill),
+            color = fgColor,
+            style = MaterialTheme.typography.labelLarge,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
 private fun RemoveButton(
     enabled: Boolean,
     modifier: Modifier = Modifier,
@@ -898,10 +1045,26 @@ private fun CurrentTilesGrid(
     onEditAction: (EditAction) -> Unit,
 ) {
     val currentListState by rememberUpdatedState(listState)
+    val themeSpec = rememberEosQsThemeSpec()
+    val legacyClassic = rememberQSPanelStyle()
+    val glassRepo = LocalExpressiveGlassRepository.current
+        ?: ExpressiveGlassRepository.getOrNull()
+    val repoGlassSpec = if (glassRepo != null) {
+        glassRepo.spec.collectAsState().value
+    } else {
+        null
+    }
+    val isStockMode = themeSpec.isStockTileAppearance() && !legacyClassic
+    val effectiveTileHeight = if (isStockMode) TileHeight else themeSpec.tileHeightDp.dp
     val totalRows = listState.tiles.lastOrNull()?.row ?: 0
     val totalHeight by
         animateDpAsState(
-            gridHeight(totalRows + 1, TileHeight, TileArrangementPadding, CurrentTilesGridPadding),
+            gridHeight(
+                totalRows + 1,
+                effectiveTileHeight,
+                TileArrangementPadding,
+                CurrentTilesGridPadding,
+            ),
             animationSpec =
                 if (ValueAnimator.areAnimatorsEnabled()) {
                     MaterialTheme.motionScheme.defaultSpatialSpec<Dp>()
@@ -954,6 +1117,10 @@ private fun CurrentTilesGrid(
             selectionState = selectionState,
             gridState = gridState,
             coroutineScope = coroutineScope,
+            themeSpecOverride = themeSpec,
+            panelStyleOverride = legacyClassic,
+            glassRepoOverride = glassRepo,
+            glassSpecOverride = repoGlassSpec,
             onRemoveTile = { onEditAction(EditAction.RemoveTile(it)) },
         ) { resizingOperation ->
             when (resizingOperation) {
@@ -1176,6 +1343,10 @@ fun LazyGridScope.EditTiles(
     gridState: LazyGridState,
     coroutineScope: CoroutineScope,
     onRemoveTile: (TileSpec) -> Unit,
+    themeSpecOverride: EosQsThemeSpec? = null,
+    panelStyleOverride: Boolean? = null,
+    glassRepoOverride: ExpressiveGlassRepository? = null,
+    glassSpecOverride: ExpressiveGlassSpec? = null,
     onResize: (operation: ResizeOperation) -> Unit,
 ) {
     itemsIndexed(
@@ -1208,6 +1379,10 @@ fun LazyGridScope.EditTiles(
                         onRemoveTile = onRemoveTile,
                         coroutineScope = coroutineScope,
                         largeTilesSpan = listState.largeTilesSpan,
+                        themeSpecOverride = themeSpecOverride,
+                        panelStyleOverride = panelStyleOverride,
+                        glassRepoOverride = glassRepoOverride,
+                        glassSpecOverride = glassSpecOverride,
                     )
                 }
             is SpacerGridCell -> {
@@ -1257,12 +1432,47 @@ private fun LazyGridItemScope.TileGridCell(
     coroutineScope: CoroutineScope,
     largeTilesSpan: Int,
     modifier: Modifier = Modifier,
+    themeSpecOverride: EosQsThemeSpec? = null,
+    panelStyleOverride: Boolean? = null,
+    glassRepoOverride: ExpressiveGlassRepository? = null,
+    glassSpecOverride: ExpressiveGlassSpec? = null,
 ) {
     val tileState by rememberTileState(cell.tile, selectionState)
     val resizingState = rememberResizingState(cell.tile.tileSpec, cell.isIcon)
-    val panelStyle = rememberQSPanelStyle()
+    val panelStyle = panelStyleOverride ?: rememberQSPanelStyle()
+    val themeSpec = themeSpecOverride ?: rememberEosQsThemeSpec()
+    val isStockMode = themeSpec.isStockTileAppearance() && !panelStyle
+    val effectiveClassic = panelStyle ||
+        themeSpec.preset == EosQsPreset.CLASSIC ||
+        themeSpec.labelMode == QsLabelMode.BELOW
+    val effectiveTileHeight = if (isStockMode) TileHeight else themeSpec.tileHeightDp.dp
+    // Alternate preview toggle state by initial slot index without conflating tile size with
+    // active vs inactive state.
+    val previewActive = remember(cell.tile.tileSpec) { index % 2 == 0 }
+    val cellCornerRadius = if (isStockMode) {
+        InactiveTileCornerRadius
+    } else {
+        val pct = if (previewActive) {
+            themeSpec.activeCornerPercent
+        } else {
+            themeSpec.inactiveCornerPercent
+        }
+        (effectiveTileHeight * (pct / 100f)).coerceIn(0.dp, effectiveTileHeight / 2f)
+    }
+    val customIconShape: Shape? = if (
+        !isStockMode &&
+        themeSpec.iconShapeKey != QSTileIconShapes.DEFAULT_KEY &&
+        themeSpec.iconShapeKey !in QSTileIconShapes.NO_BACKGROUND_KEYS
+    ) {
+        remember(themeSpec.iconShapeKey) {
+            QSTileIconShapes.shapeForKey(themeSpec.iconShapeKey)
+        }
+    } else {
+        null
+    }
+    val cellSpanHeight = themeSpec.spanFor(cell.tile.tileSpec.spec)?.height ?: 1
     val progress: () -> Float = {
-        if (panelStyle) {
+        if (effectiveClassic) {
             0f
         } else if (tileState == TileState.Selected) {
             resizingState.progress()
@@ -1315,7 +1525,111 @@ private fun LazyGridItemScope.TileGridCell(
     }
 
     val tileName = cell.tile.label.text
-    val colors = EditModeTileDefaults.editTileColors()
+    val baseColors = EditModeTileDefaults.editTileColors()
+    val glassRepo = glassRepoOverride ?: LocalExpressiveGlassRepository.current
+        ?: ExpressiveGlassRepository.getOrNull()
+    val repoGlassSpec = glassSpecOverride ?: if (glassRepo != null) {
+        glassRepo.spec.collectAsState().value
+    } else {
+        null
+    }
+    val effectiveGlassSpec = repoGlassSpec?.let { spec ->
+        EosQsColorTokens.resolveEffectiveTileGlassSpec(
+            repoSpec = spec,
+            wantsTileGlass = !isStockMode && themeSpec.fillStyle == QsFillStyle.GLASS,
+        )
+    }
+    val glassTilesActive = !isStockMode &&
+        effectiveGlassSpec?.isSurfaceActive(GlassSurface.QS_TILES) == true
+    val isLightTheme = !isSystemInDarkTheme()
+    val previewShape = remember(cellCornerRadius) { RoundedCornerShape(cellCornerRadius) }
+    val previewColorsBundle = if (isStockMode) {
+        Pair(Triple(baseColors, null, 0.dp), null as Color?)
+    } else {
+        val cs = MaterialTheme.colorScheme
+        val acs = LocalAndroidColorScheme.current
+        val pureBlack = repoGlassSpec?.pureBlackDarkActive == true
+        val palette = remember(cs, acs, isLightTheme, pureBlack) {
+            EosQsPaletteSpec(
+                primary = cs.primary.toArgb(),
+                onPrimary = cs.onPrimary.toArgb(),
+                primaryContainer = cs.primaryContainer.toArgb(),
+                onPrimaryContainer = cs.onPrimaryContainer.toArgb(),
+                secondaryContainer = cs.secondaryContainer.toArgb(),
+                onSecondaryContainer = cs.onSecondaryContainer.toArgb(),
+                surfaceBackdrop = if (pureBlack) AndroidColor.BLACK else cs.surface.toArgb(),
+                surfaceEffect1 = acs.surfaceEffect1.toArgb(),
+                surfaceEffect2 = acs.surfaceEffect2.toArgb(),
+                surfaceContainerLow = cs.surfaceContainerLow.toArgb(),
+                surfaceContainerHigh = cs.surfaceContainerHigh.toArgb(),
+                onSurface = cs.onSurface.toArgb(),
+                onSurfaceVariant = cs.onSurfaceVariant.toArgb(),
+                outline = cs.outline.toArgb(),
+                outlineVariant = cs.outlineVariant.toArgb(),
+                isLightTheme = isLightTheme,
+                pureBlackDark = pureBlack,
+            )
+        }
+        remember(
+            palette,
+            themeSpec.preset,
+            themeSpec.fillStyle,
+            previewActive,
+            cell.tile.isDualTarget,
+            cell.isIcon,
+            glassTilesActive,
+        ) {
+            val resolved = EosQsColorTokens.resolveArgb(
+                palette = palette,
+                spec = themeSpec,
+                isActive = previewActive,
+                isUnavailable = false,
+                isDualTarget = cell.tile.isDualTarget,
+                iconOnly = cell.isIcon,
+                isGlassShaderActive = glassTilesActive,
+            )
+            val tc = TileColors(
+                background = Color(resolved.background),
+                iconBackground = Color(resolved.iconBackground),
+                label = Color(resolved.label),
+                secondaryLabel = Color(resolved.secondaryLabel),
+                icon = Color(resolved.icon),
+                outline = Color(resolved.outline),
+                classicLabel = Color(resolved.classicLabel),
+                classicSecondaryLabel = Color(resolved.classicSecondaryLabel),
+            )
+            Pair(
+                Triple(tc, resolved.border?.let { Color(it) }, resolved.borderWidthDp.dp),
+                Color(resolved.iconBadgeBackground),
+            )
+        }
+    }
+    val colors = previewColorsBundle.first.first
+    val previewBorderColor = previewColorsBundle.first.second
+    val previewBorderWidth = previewColorsBundle.first.third
+    val previewIconBadgeColor = previewColorsBundle.second
+    val customIconBacking = !isStockMode &&
+        themeSpec.iconShapeKey !in QSTileIconShapes.NO_BACKGROUND_KEYS &&
+        (
+            themeSpec.iconShapeKey != QSTileIconShapes.DEFAULT_KEY ||
+                themeSpec.preset == EosQsPreset.BENTO ||
+                themeSpec.preset == EosQsPreset.SOFT_TONAL
+            )
+    val previewGlassMod = if (glassTilesActive && effectiveGlassSpec != null) {
+        val previewCornerFallbackPx = with(LocalDensity.current) {
+            (if (isStockMode) effectiveTileHeight * 0.5f else cellCornerRadius).toPx()
+        }
+        Modifier.expressiveGlass(
+            surface = GlassSurface.QS_TILES,
+            shape = previewShape,
+            repository = glassRepo,
+            isLightTheme = isLightTheme,
+            cornerRadiusFallbackPx = previewCornerFallbackPx,
+            specOverride = effectiveGlassSpec,
+        )
+    } else {
+        Modifier
+    }
     val increaseSizeLabel =
         stringResource(R.string.accessibility_qs_edit_increase_tile_size_action, tileName)
     val decreaseSizeLabel =
@@ -1352,7 +1666,7 @@ private fun LazyGridItemScope.TileGridCell(
         resizingState = resizingState,
         modifier =
             modifier
-                .height(TileHeight)
+                .height(effectiveTileHeight)
                 .fillMaxWidth()
                 .animateItem(placementSpec = placementSpec)
                 .tileTestTag(cell.isIcon),
@@ -1385,6 +1699,29 @@ private fun LazyGridItemScope.TileGridCell(
                 selectionState.select(cell.tile.tileSpec)
             }
 
+        val isDualLarge = cell.tile.isDualTarget && !cell.isIcon
+        val resolvedPreviewBg = remember(
+            colors.background,
+            colors.label,
+            colors.secondaryLabel,
+            colors.icon,
+            glassTilesActive,
+            effectiveGlassSpec,
+            isDualLarge,
+        ) {
+            if (glassTilesActive && effectiveGlassSpec != null) {
+                resolveQsTileGlassColor(
+                    baseColor = colors.background,
+                    labelColor = colors.label,
+                    secondaryLabelColor = colors.secondaryLabel,
+                    iconColor = colors.icon,
+                    spec = effectiveGlassSpec,
+                    includeIconContrast = !isDualLarge,
+                )
+            } else {
+                colors.background
+            }
+        }
         val selectActionLabel = stringResource(R.string.accessibility_qs_edit_select)
         val unselectActionLabel = stringResource(R.string.accessibility_qs_edit_unselect)
         val placeTileLabel = stringResource(R.string.accessibility_qs_edit_place_tile_action)
@@ -1494,18 +1831,47 @@ private fun LazyGridItemScope.TileGridCell(
                 .indication(
                     interactionSource = interactionSource,
                     indication =
-                        ripple(focusRingShape = RoundedCornerShape(InactiveTileCornerRadius)),
+                        ripple(focusRingShape = RoundedCornerShape(cellCornerRadius)),
                 )
                 .thenIf(isSelectable) { draggableModifier }
                 .tileBackground(
-                    cornerRadius = InactiveTileCornerRadius,
+                    cornerRadius = cellCornerRadius,
                     alpha = { containerAlpha },
-                    color = { colors.background },
+                    color = { resolvedPreviewBg },
                     iconOnly = cell.isIcon,
+                    useCustomCorner = !isStockMode,
                 )
+                .then(previewGlassMod)
+                .thenIf(previewBorderColor != null && previewBorderWidth > 0.dp) {
+                    Modifier.border(
+                        width = previewBorderWidth,
+                        color = previewBorderColor!!,
+                        shape = previewShape,
+                    )
+                }
                 .thenIf(isSelectable) { selectableModifier }
         ) {
-            EditTile(tile = cell.tile, state = resizingState, progress = progress)
+            EditTile(
+                tile = cell.tile,
+                state = resizingState,
+                progress = progress,
+                colors = colors,
+                hideLabels = !isStockMode && themeSpec.labelMode == QsLabelMode.HIDDEN,
+                iconBackingShape = customIconShape,
+                hasCustomIconShape = customIconBacking,
+                iconBadgeColor = previewIconBadgeColor,
+                isIcon = cell.isIcon,
+            )
+            if (!isStockMode && !effectiveClassic && cellSpanHeight > 1) {
+                Text(
+                    text = stringResource(R.string.eos_qs_span_2x2),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.label,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 4.dp, end = 6.dp),
+                )
+            }
         }
     }
 }
@@ -1725,8 +2091,15 @@ private fun BoxScope.AppIconText(
 
 @Composable
 private fun SpacerGridCell(modifier: Modifier = Modifier) {
+    val themeSpec = rememberEosQsThemeSpec()
+    val panelStyle = rememberQSPanelStyle()
+    val h = if (themeSpec.isStockTileAppearance() && !panelStyle) {
+        TileHeight
+    } else {
+        themeSpec.tileHeightDp.dp
+    }
     // By default, spacers are invisible and exist purely to catch drag movements
-    Box(modifier.height(TileHeight).fillMaxWidth())
+    Box(modifier.height(h).fillMaxWidth())
 }
 
 @Composable
@@ -1735,6 +2108,11 @@ fun EditTile(
     state: ResizingState,
     progress: () -> Float,
     colors: TileColors = EditModeTileDefaults.editTileColors(),
+    hideLabels: Boolean = false,
+    iconBackingShape: Shape? = null,
+    hasCustomIconShape: Boolean = false,
+    iconBadgeColor: Color? = null,
+    isIcon: Boolean = false,
 ) {
     val defaultStartPadding = CommonTileDefaults.StartPadding
     val iconSizeDiff = CommonTileDefaults.SmallTileIconSize - CommonTileDefaults.LargeTileIconSize
@@ -1794,12 +2172,24 @@ fun EditTile(
         Box(
             Modifier.size(ToggleTargetSize)
                 .let {
-                    if (tile.isDualTarget) {
+                    if (hasCustomIconShape &&
+                        iconBadgeColor != null &&
+                        (!tile.isDualTarget || isIcon)
+                    ) {
+                        it.tileBackground(
+                            cornerRadius = InactiveTileCornerRadius,
+                            alpha = { 1f },
+                            color = { iconBadgeColor },
+                            iconOnly = true,
+                            shapeOverride = iconBackingShape,
+                        )
+                    } else if (tile.isDualTarget) {
                         it.tileBackground(
                             cornerRadius = InactiveTileCornerRadius,
                             alpha = { progress() },
                             color = { colors.iconBackground },
                             iconOnly = true,
+                            shapeOverride = iconBackingShape,
                         )
                     } else {
                         it
@@ -1816,13 +2206,15 @@ fun EditTile(
         }
 
         // Labels, positioned after the icon
-        LargeTileLabels(
-            label = tile.label.text,
-            secondaryLabel = tile.appName?.text,
-            colors = colors,
-            useEllipsis = true,
-            modifier = Modifier.weight(1f).graphicsLayer { this.alpha = progress() },
-        )
+        if (!hideLabels) {
+            LargeTileLabels(
+                label = tile.label.text,
+                secondaryLabel = tile.appName?.text,
+                colors = colors,
+                useEllipsis = true,
+                modifier = Modifier.weight(1f).graphicsLayer { this.alpha = progress() },
+            )
+        }
     }
 }
 
@@ -1865,10 +2257,16 @@ private fun Modifier.tileBackground(
     alpha: () -> Float = { 1f },
     color: () -> Color,
     iconOnly: Boolean,
+    useCustomCorner: Boolean = false,
+    shapeOverride: Shape? = null,
 ): Modifier {
     val panelStyle = rememberQSPanelStyle()
     val shapeMode = rememberTileShapeMode()
-    return if (panelStyle || (shapeMode == 4 && iconOnly)) {
+    return if (shapeOverride != null) {
+        clip(shapeOverride).drawBehind { drawRect(color(), alpha = alpha()) }
+    } else if (useCustomCorner) {
+        clip(RoundedCornerShape(cornerRadius)).drawBehind { drawRect(color(), alpha = alpha()) }
+    } else if (panelStyle || (shapeMode == 4 && iconOnly)) {
         // Draw a centered circle that fits the tile's min dimension
         drawBehind {
             val border = 0f
@@ -1878,7 +2276,7 @@ private fun Modifier.tileBackground(
                 color = color(),
                 alpha = alpha(),
                 radius = radius,
-                center = Offset(size.width / 2f, size.height / 2f)
+                center = Offset(size.width / 2f, size.height / 2f),
             )
         }
     } else {

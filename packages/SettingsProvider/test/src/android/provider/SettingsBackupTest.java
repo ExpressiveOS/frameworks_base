@@ -831,7 +831,9 @@ public class SettingsBackupTest {
                  Settings.Secure.SEARCH_ENGINE_ROLE_AVAILABLE,
                  Settings.Secure.USER_SETUP_SEARCH_ENGINE,
                  Settings.Secure.SEARCH_ENGINE_ROLE_MIGRATED,
-                 Settings.Secure.SEARCH_ENGINE_CHOICE_SCREEN_BLOCK_ENABLED);
+                 Settings.Secure.SEARCH_ENGINE_CHOICE_SCREEN_BLOCK_ENABLED,
+                 Settings.Secure.EOS_WHATS_NEW_INSTALL_MODE,
+                 Settings.Secure.EOS_WHATS_NEW_LAST_BOOT_COUNT);
 
     @Test
     public void systemSettingsBackedUpOrDenied() {
