@@ -56,6 +56,7 @@ class AODStyle @JvmOverloads constructor(
     private var aodImageView: ImageView? = null
     private var imagePath: String? = null
     private var loadingPath: String? = null
+    private var failedPath: String? = null
     private var aodImageEnabled = false
     private var imageLoaded = false
     private var isDozing = false
@@ -101,6 +102,7 @@ class AODStyle @JvmOverloads constructor(
     private val unlockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (Intent.ACTION_USER_UNLOCKED == intent.action) {
+                failedPath = null
                 loadAodImage()
             }
         }
@@ -159,6 +161,7 @@ class AODStyle @JvmOverloads constructor(
         handler.removeCallbacksAndMessages(null)
         stopBurnInProtection()
         loadingPath = null
+        failedPath = null
         imageLoaded = false
         aodImageView?.apply {
             animate().cancel()
@@ -186,6 +189,7 @@ class AODStyle @JvmOverloads constructor(
                 imagePath = sanitized
                 loadGeneration++
                 loadingPath = null
+                failedPath = null
                 imageLoaded = false
                 aodImageView?.setImageDrawable(null)
             }
@@ -248,7 +252,15 @@ class AODStyle @JvmOverloads constructor(
 
     private fun loadAodImage() {
         val path = imagePath ?: return
-        if (!isAttachedToWindow || !aodImageEnabled || imageLoaded || loadingPath == path) return
+        if (
+            !isAttachedToWindow ||
+                !aodImageEnabled ||
+                imageLoaded ||
+                loadingPath == path ||
+                failedPath == path
+        ) {
+            return
+        }
         loadingPath = path
         val generation = ++loadGeneration
         val targetSize = resources.getDimensionPixelSize(R.dimen.custom_aod_image_size)
@@ -266,6 +278,7 @@ class AODStyle @JvmOverloads constructor(
             handler.post result@{
                 if (generation != loadGeneration || !isAttachedToWindow) return@result
                 loadingPath = null
+                failedPath = if (drawable == null) path else null
                 imageLoaded = drawable != null
                 aodImageView?.setImageDrawable(drawable)
                 updateAodImageView()

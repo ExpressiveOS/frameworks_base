@@ -283,4 +283,53 @@ class AODStyleTest : SysuiTestCase() {
             runCatching { delayedFile.delete() }
         }
     }
+
+    @Test
+    fun failedDecode_doesNotRetryOnEveryDozeChange_untilUserUnlockedOrUriChanged() {
+        val brokenFile = File(tempImageFile.parentFile, "aod_broken_${System.nanoTime()}.png")
+        try {
+            FileOutputStream(brokenFile).use { it.write(byteArrayOf(0x01, 0x02, 0x03)) }
+            fakeTunerService.putInitial(ClockStyle.CLOCK_STYLE_KEY, "0")
+            fakeTunerService.putInitial("system:custom_aod_image_uri", brokenFile.absolutePath)
+            fakeTunerService.putInitial("system:custom_aod_image_enabled", "1")
+            dozingState = true
+
+            val activityController = Robolectric.buildActivity(Activity::class.java).setup()
+            try {
+                val activity = activityController.get()
+                val aodStyle = LayoutInflater.from(mContext)
+                    .inflate(R.layout.keyguard_aod_style, null, false) as AODStyle
+                activity.setContentView(aodStyle)
+                drainBackgroundDecode()
+
+                val imageView = aodStyle.findViewById<ImageView>(R.id.custom_aod_image_view)
+                assertThat(aodStyle.visibility).isEqualTo(View.GONE)
+                assertThat(imageView.visibility).isEqualTo(View.GONE)
+
+                // Replace the file contents in-place without firing a URI change or unlock event:
+                // toggling doze off -> on must NOT repeatedly retry decoding failedPath.
+                writeTestPng(brokenFile)
+                setDozing(false)
+                testLooper.processAllMessages()
+                setDozing(true)
+                drainBackgroundDecode()
+
+                assertThat(aodStyle.visibility).isEqualTo(View.GONE)
+                assertThat(imageView.visibility).isEqualTo(View.GONE)
+
+                // Updating the URI tuning value clears failedPath and loads the avatar.
+                fakeTunerService.setValue("system:custom_aod_image_uri", tempImageFile.absolutePath)
+                drainBackgroundDecode()
+
+                assertThat(aodStyle.visibility).isEqualTo(View.VISIBLE)
+                assertThat(imageView.visibility).isEqualTo(View.VISIBLE)
+                assertThat(imageView.drawable).isNotNull()
+            } finally {
+                activityController.destroy()
+                testLooper.processAllMessages()
+            }
+        } finally {
+            runCatching { brokenFile.delete() }
+        }
+    }
 }
