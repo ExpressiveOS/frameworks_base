@@ -81,6 +81,11 @@ public class PhoneStatusBarView extends FrameLayout {
     private int mStatusBarPaddingStart = 0;
     private int mStatusBarPaddingTop = 0;
     private int mStatusBarPaddingEnd = 0;
+    // The safe-area insets from updateSafeInsets(), kept so that the user's extra padding can be
+    // applied against them in updateContentPadding().
+    private int mSafeInsetLeft = 0;
+    private int mSafeInsetTop = 0;
+    private int mSafeInsetRight = 0;
 
     /**
      * Draw this many pixels into the left/right side of the cutout to optimally use the space
@@ -356,11 +361,7 @@ public class PhoneStatusBarView extends FrameLayout {
         int statusBarPaddingStart = getResources().getDimensionPixelSize(
                 R.dimen.status_bar_padding_start);
 
-        findViewById(R.id.status_bar_contents).setPaddingRelative(
-                statusBarPaddingStart + mStatusBarPaddingStart,
-                getResources().getDimensionPixelSize(R.dimen.status_bar_padding_top) + mStatusBarPaddingTop,
-                getResources().getDimensionPixelSize(R.dimen.status_bar_padding_end) + mStatusBarPaddingEnd,
-                0);
+        updateContentPadding();
 
         findViewById(R.id.notification_lights_out)
                 .setPaddingRelative(0, statusBarPaddingStart + mStatusBarPaddingStart, 0, 0);
@@ -422,7 +423,10 @@ public class PhoneStatusBarView extends FrameLayout {
             insetTop = 0;
         }
 
-        setPadding(insets.left, insetTop, insets.right, getPaddingBottom());
+        mSafeInsetLeft = insets.left;
+        mSafeInsetTop = insetTop;
+        mSafeInsetRight = insets.right;
+        updateContentPadding();
 
         // Apply negative margins to centered area layout so that we'll actually be on the center.
         View centeredArea = findViewById(R.id.centered_area);
@@ -437,6 +441,49 @@ public class PhoneStatusBarView extends FrameLayout {
                 centeredArea.setLayoutParams(centeredAreaParams);
             }
         }
+    }
+
+    /**
+     * Applies the safe-area insets to this view and the normal plus extra (user-set) padding to the
+     * status bar contents. Extra padding that moves the contents outward (towards the start, end or
+     * top edge) past their normal padding is taken from the safe area on that side instead: a
+     * negative padding would place the contents outside status_bar_contents, where they are
+     * clipped. Never past the screen edge at the sides; upward, what the top inset cannot absorb
+     * shifts the contents up.
+     */
+    private void updateContentPadding() {
+        final boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
+        int start = getResources().getDimensionPixelSize(R.dimen.status_bar_padding_start)
+                + mStatusBarPaddingStart;
+        int end = getResources().getDimensionPixelSize(R.dimen.status_bar_padding_end)
+                + mStatusBarPaddingEnd;
+        int top = getResources().getDimensionPixelSize(R.dimen.status_bar_padding_top)
+                + mStatusBarPaddingTop;
+        int insetStart = rtl ? mSafeInsetRight : mSafeInsetLeft;
+        int insetEnd = rtl ? mSafeInsetLeft : mSafeInsetRight;
+        int insetTop = mSafeInsetTop;
+        if (start < 0) {
+            insetStart = Math.max(0, insetStart + start);
+            start = 0;
+        }
+        if (end < 0) {
+            insetEnd = Math.max(0, insetEnd + end);
+            end = 0;
+        }
+        // Upward: the top inset is often 0, so whatever it cannot absorb moves the contents up.
+        // They are centred in a bar taller than the icons, so there is room before the edge.
+        int shiftUp = 0;
+        if (top < 0) {
+            int absorbed = Math.min(insetTop, -top);
+            insetTop -= absorbed;
+            shiftUp = -top - absorbed;
+            top = 0;
+        }
+        setPadding(rtl ? insetEnd : insetStart, insetTop, rtl ? insetStart : insetEnd,
+                getPaddingBottom());
+        View contents = findViewById(R.id.status_bar_contents);
+        contents.setPaddingRelative(start, top, end, 0);
+        contents.setTranslationY(-shiftUp);
     }
 
     interface HasCornerCutoutFetcher {
