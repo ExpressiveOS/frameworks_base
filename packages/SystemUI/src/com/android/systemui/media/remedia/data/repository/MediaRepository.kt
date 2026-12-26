@@ -42,6 +42,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import com.android.app.tracing.traceSection
 import com.android.internal.annotations.GuardedBy
 import com.android.internal.logging.InstanceId
@@ -51,6 +52,7 @@ import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.dagger.qualifiers.Background
 import com.android.systemui.deviceentry.domain.interactor.DeviceUnlockedInteractor
+import com.android.systemui.media.MediaSessionManager
 import com.android.systemui.media.controls.data.model.MediaSortKeyModel
 import com.android.systemui.media.controls.shared.model.MediaData
 import com.android.systemui.media.controls.util.MediaControllerFactory
@@ -58,6 +60,7 @@ import com.android.systemui.media.remedia.data.model.MediaControllerDataModel
 import com.android.systemui.media.remedia.data.model.MediaDataModel
 import com.android.systemui.media.remedia.data.model.MediaDataUtils
 import com.android.systemui.media.remedia.data.model.UpdateArtInfoModel
+import com.android.systemui.media.remedia.shared.flag.MediaControlsInComposeFlag
 import com.android.systemui.media.remedia.shared.model.AppIconType
 import com.android.systemui.media.remedia.shared.model.MediaAppIconModel
 import com.android.systemui.media.remedia.shared.model.MediaColorScheme
@@ -163,6 +166,17 @@ constructor(
     @GuardedBy("mediaMutex")
     private var sortedMedia = TreeMap<MediaSortKeyModel, MediaDataModel>(comparator)
 
+    @GuardedBy("mediaMutex")
+    private var hasPublishedLockscreenArtwork = false
+    @GuardedBy("mediaMutex")
+    private var publishedLockscreenArtworkInstanceId: InstanceId? = null
+    @GuardedBy("mediaMutex")
+    private var publishedLockscreenArtworkSource: Drawable? = null
+    @GuardedBy("mediaMutex")
+    private var publishedLockscreenArtworkState: MediaSessionState? = null
+    @GuardedBy("mediaMutex")
+    private var publishedMediaColor: Int? = null
+
     // To store active controllers and their callbacks
     private val activeControllerModels = mutableMapOf<InstanceId, MediaControllerDataModel>()
     // To store active polling jobs
@@ -211,7 +225,12 @@ constructor(
 
     override fun removeCurrentUserMediaEntry(key: InstanceId): MediaData? {
         return super.removeCurrentUserMediaEntry(key)?.also {
-            applicationScope.launch { mediaMutex.withLock { removeFromSortedMediaLocked(it) } }
+            applicationScope.launch {
+                mediaMutex.withLock {
+                    removeFromSortedMediaLocked(it)
+                    publishLockscreenArtworkLocked()
+                }
+            }
         }
     }
 
@@ -219,7 +238,10 @@ constructor(
         return super.removeCurrentUserMediaEntry(key, data).also {
             if (it) {
                 applicationScope.launch {
-                    mediaMutex.withLock { removeFromSortedMediaLocked(data) }
+                    mediaMutex.withLock {
+                        removeFromSortedMediaLocked(data)
+                        publishLockscreenArtworkLocked()
+                    }
                 }
             }
         }
@@ -229,7 +251,10 @@ constructor(
         val userEntries = LinkedHashMap<InstanceId, MediaData>(mutableUserEntries.value)
         mutableUserEntries.value = LinkedHashMap()
         applicationScope.launch {
-            mediaMutex.withLock { userEntries.forEach { removeFromSortedMediaLocked(it.value) } }
+            mediaMutex.withLock {
+                userEntries.forEach { removeFromSortedMediaLocked(it.value) }
+                publishLockscreenArtworkLocked()
+            }
         }
     }
 
@@ -361,7 +386,86 @@ constructor(
                 }
 
                 sortedMedia = sortedMap
+                publishLockscreenArtworkLocked()
             }
+        }
+    }
+
+    // Adapted from Lunaris-AOSP/frameworks_base (Ghosuto) @ f7f1adfdd5a6, 8245cb9b8c5d.
+    @GuardedBy("mediaMutex")
+    private suspend fun publishLockscreenArtworkLocked() {
+        if (!MediaControlsInComposeFlag.isEnabled) {
+            return
+        }
+        val activeModel = sortedMedia.values.firstOrNull { it.isActive }
+        val activeInstanceId = activeModel?.instanceId
+        val sourceData = activeInstanceId?.let { mutableUserEntries.value[it] }
+        val sourceDrawable = (activeModel?.background as? Icon.Loaded)?.drawable
+        val activeState = activeModel?.state
+        val mediaColor = activeModel?.colorScheme?.primary?.toArgb()
+
+        val artworkChanged =
+            !hasPublishedLockscreenArtwork ||
+                publishedLockscreenArtworkInstanceId != activeInstanceId ||
+                publishedLockscreenArtworkSource !== sourceDrawable ||
+                publishedLockscreenArtworkState != activeState
+
+        if (artworkChanged) {
+            val copiedArtwork =
+                sourceDrawable?.let { drawable ->
+                    withContext(backgroundDispatcher) {
+                        drawable.copyForLockscreen(applicationContext)
+                    }
+                }
+            if (activeInstanceId != null) {
+                val latestData = mutableUserEntries.value[activeInstanceId]
+                if (latestData !== sourceData || latestData?.active != true) {
+                    return
+                }
+            }
+            hasPublishedLockscreenArtwork = true
+            publishedLockscreenArtworkInstanceId = activeInstanceId
+            publishedLockscreenArtworkSource = sourceDrawable
+            publishedLockscreenArtworkState = activeState
+            MediaSessionManager.get().onAlbumArtChanged(copiedArtwork)
+        }
+
+        if (mediaColor != null && mediaColor != publishedMediaColor) {
+            publishedMediaColor = mediaColor
+            MediaSessionManager.get().onMediaColorsChanged(mediaColor)
+        } else if (activeModel == null) {
+            publishedMediaColor = null
+        }
+    }
+
+    private fun Drawable.copyForLockscreen(context: Context): Drawable? {
+        return try {
+            if (this is BitmapDrawable) {
+                val source = bitmap ?: return null
+                if (source.isRecycled) return null
+                val copy = source.copy(Bitmap.Config.ARGB_8888, false) ?: return null
+                BitmapDrawable(context.resources, copy)
+            } else {
+                val width = intrinsicWidth
+                val height = intrinsicHeight
+                if (width <= 0 || height <= 0) return null
+                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bitmap)
+                val oldBounds = copyBounds()
+                try {
+                    setBounds(0, 0, width, height)
+                    draw(canvas)
+                } finally {
+                    setBounds(oldBounds)
+                }
+                BitmapDrawable(context.resources, bitmap)
+            }
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Failed to copy artwork for lockscreen", e)
+            null
+        } catch (e: OutOfMemoryError) {
+            Log.w(TAG, "OOM copying artwork for lockscreen", e)
+            null
         }
     }
 
