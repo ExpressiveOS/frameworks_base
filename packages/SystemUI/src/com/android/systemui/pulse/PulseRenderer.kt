@@ -20,6 +20,7 @@ package com.android.systemui.pulse
 import android.content.Context
 import android.graphics.*
 import android.os.SystemClock
+import androidx.annotation.VisibleForTesting
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.math.max
 
@@ -31,6 +32,7 @@ class PulseRenderer(
     private val context = context.applicationContext
 
     private val accentColor = context.resources.getColor(android.R.color.system_accent1_100)
+    @Volatile
     private var mediaColor = accentColor
 
     private var style: PulseStyleRenderer = createStyle(settingsRepo.getStyleMode())
@@ -189,6 +191,9 @@ class PulseRenderer(
             notifyUpdateListeners()
         }
     }
+
+    @VisibleForTesting
+    fun getMediaColor(): Int = mediaColor
 
     fun cleanup() {
         hasActiveAnimation = false

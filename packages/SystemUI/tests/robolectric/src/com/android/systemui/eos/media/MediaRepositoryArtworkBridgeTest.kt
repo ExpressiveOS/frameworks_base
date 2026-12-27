@@ -33,12 +33,17 @@ import com.android.systemui.media.controls.shared.model.MediaData
 import com.android.systemui.media.controls.util.MediaControllerFactory
 import com.android.systemui.media.remedia.data.repository.MediaRepositoryImpl
 import com.android.systemui.media.remedia.shared.flag.MediaControlsInComposeFlag
+import com.android.systemui.pulse.PulseAudioBridge
+import com.android.systemui.pulse.PulseSettingsRepository
+import com.android.systemui.settings.UserTracker
 import com.android.systemui.testKosmos
 import com.android.systemui.util.settings.FakeSettings
 import com.android.systemui.util.time.FakeSystemClock
 import com.google.common.truth.Truth.assertThat
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -306,5 +311,84 @@ class MediaRepositoryArtworkBridgeTest : SysuiTestCase() {
         val publishedArt = synchronized(artEvents) { artEvents.toList() }
         assertThat(publishedArt).hasSize(1)
         assertThat(publishedArt.single()).isInstanceOf(BitmapDrawable::class.java)
+    }
+
+    @Test
+    fun addActiveMedia_bridgesPrimaryColorToPulseAudioBridge() {
+        val pulseSettings = PulseSettingsRepository(context, mock<UserTracker>(), Executor { it.run() })
+        val bridge = PulseAudioBridge(context, pulseSettings)
+        val renderer = bridge.renderer
+        val colorArmed = AtomicBoolean(false)
+        val colorLatch = CountDownLatch(1)
+        val initReplayLatch = CountDownLatch(1)
+        val postBridgeListener =
+            object : MediaSessionManager.MediaDataListener {
+                override fun onAlbumArtChanged(drawable: Drawable?) {
+                    initReplayLatch.countDown()
+                }
+
+                override fun onMediaColorsChanged(color: Int) {
+                    if (colorArmed.get()) {
+                        colorLatch.countDown()
+                    }
+                }
+            }
+        try {
+            // Register after bridge so FIFO dispatch on sharedBgHandler runs bridge first.
+            // Await initReplayLatch so both initial replays complete before arming colorLatch.
+            MediaSessionManager.get().addListener(postBridgeListener)
+            assertThat(initReplayLatch.await(3, TimeUnit.SECONDS)).isTrue()
+
+            val srcBitmap = makeBitmap(Color.rgb(240, 120, 40))
+            val data = makeMediaData(id = 70, bitmap = srcBitmap, active = true, isPlaying = true)
+            colorArmed.set(true)
+            awaitArt(1) { repository.addCurrentUserMediaEntry(data) }
+            assertThat(colorLatch.await(3, TimeUnit.SECONDS)).isTrue()
+
+            val expectedColor = repository.currentMedia.firstOrNull()?.colorScheme?.primary?.toArgb()
+            assertThat(expectedColor).isNotNull()
+            assertThat(renderer.getMediaColor()).isEqualTo(expectedColor)
+        } finally {
+            MediaSessionManager.get().removeListener(postBridgeListener)
+            bridge.destroy()
+            pulseSettings.stopObserving()
+        }
+    }
+
+    @Test
+    fun pulseAudioBridgeCreatedAfterMediaPublish_replaysPrimaryColorToRenderer() {
+        val srcBitmap = makeBitmap(Color.rgb(40, 180, 140))
+        val colorLatch = CountDownLatch(1)
+        lastColorLatch.set(colorLatch)
+        val data = makeMediaData(id = 71, bitmap = srcBitmap, active = true, isPlaying = true)
+
+        awaitArt(1) { repository.addCurrentUserMediaEntry(data) }
+        assertThat(colorLatch.await(3, TimeUnit.SECONDS)).isTrue()
+        lastColorLatch.set(null)
+
+        val expectedColor = repository.currentMedia.firstOrNull()?.colorScheme?.primary?.toArgb()
+        assertThat(expectedColor).isNotNull()
+
+        val pulseSettings = PulseSettingsRepository(context, mock<UserTracker>(), Executor { it.run() })
+        val bridge = PulseAudioBridge(context, pulseSettings)
+        val replayFence = CountDownLatch(1)
+        val fenceListener =
+            object : MediaSessionManager.MediaDataListener {
+                override fun onMediaColorsChanged(color: Int) {
+                    replayFence.countDown()
+                }
+            }
+        try {
+            // WeakListenerManager dispatches FIFO on sharedBgHandler; once fenceListener receives
+            // its replay, bridge's preceding addListener replay has already run.
+            MediaSessionManager.get().addListener(fenceListener)
+            assertThat(replayFence.await(3, TimeUnit.SECONDS)).isTrue()
+
+            assertThat(bridge.renderer.getMediaColor()).isEqualTo(expectedColor)
+        } finally {
+            MediaSessionManager.get().removeListener(fenceListener)
+            bridge.destroy()
+            pulseSettings.stopObserving()
+        }
     }
 }
