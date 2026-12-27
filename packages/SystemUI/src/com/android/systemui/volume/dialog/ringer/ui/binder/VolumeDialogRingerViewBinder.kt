@@ -54,6 +54,7 @@ import com.android.systemui.eos.glass.model.GlassSurface
 import com.android.systemui.gradient.GradientSettings
 import com.android.systemui.res.R
 import com.android.systemui.volume.dialog.dagger.scope.VolumeDialogScope
+import com.android.systemui.volume.dialog.domain.interactor.VolumeDialogExpansionInteractor
 import com.android.systemui.volume.dialog.ringer.ui.util.VolumeDialogRingerDrawerTransitionListener
 import com.android.systemui.volume.dialog.ringer.ui.util.updateCloseState
 import com.android.systemui.volume.dialog.ringer.ui.util.updateOpenState
@@ -92,7 +93,10 @@ constructor(
     private val viewModel: VolumeDialogRingerDrawerViewModel,
     private val dialogViewModel: VolumeDialogViewModel,
     private val windowRootViewBlurInteractor: WindowRootViewBlurInteractor,
+    private val expansionInteractor: VolumeDialogExpansionInteractor,
 ) : ViewBinder {
+
+    private val lookColors = expansionInteractor.look?.ringerColors
 
     private val roundnessSpringForce =
         SpringForce(1F).apply {
@@ -129,12 +133,33 @@ constructor(
         }
 
     override fun CoroutineScope.bind(view: View) {
+        if (expansionInteractor.look?.cardLayout != null) {
+            return
+        }
+        val drawerContainer =
+            view.findViewById<MotionLayout>(R.id.volume_ringer_drawer) ?: return
+        val ringerBackgroundView =
+            view.findViewById<View>(R.id.ringer_buttons_background) ?: return
         val volumeDialogBackgroundView = view.requireViewById<View>(R.id.volume_dialog_background)
-        val ringerBackgroundView = view.requireViewById<View>(R.id.ringer_buttons_background)
-        val drawerContainer = view.requireViewById<MotionLayout>(R.id.volume_ringer_drawer)
 
-        val unselectedButtonUiModel = RingerButtonUiModel.getUnselectedButton(view.context)
-        val selectedButtonUiModel = RingerButtonUiModel.getSelectedButton(view.context)
+        val unselectedButtonUiModel =
+            RingerButtonUiModel.getUnselectedButton(view.context).let { model ->
+                lookColors?.let {
+                    model.copy(
+                        tintColor = view.context.getColor(it.icon),
+                        backgroundColor = view.context.getColor(it.background),
+                    )
+                } ?: model
+            }
+        val selectedButtonUiModel =
+            RingerButtonUiModel.getSelectedButton(view.context).let { model ->
+                lookColors?.let {
+                    model.copy(
+                        tintColor = view.context.getColor(it.selectedIcon),
+                        backgroundColor = view.context.getColor(it.selectedBackground),
+                    )
+                } ?: model
+            }
         val volumeDialogBgSmallRadius =
             view.context.resources.getDimensionPixelSize(
                 R.dimen.volume_dialog_background_square_corner_radius
@@ -170,6 +195,7 @@ constructor(
 
         volumeDialogBackgroundView.updateBackground()
         ringerBackgroundView.updateBackground()
+        ringerBackgroundView.hideLookCard()
         launchTraced("VDRVB#addTouchableBounds") {
             dialogViewModel.addTouchableBounds(ringerBackgroundView)
         }
@@ -370,6 +396,7 @@ constructor(
                                     ringerBackgroundView.background =
                                         ringerBackgroundView.background.mutate()
                                 }
+                                ringerBackgroundView.hideLookCard()
                             }
                         }
                     }
@@ -601,6 +628,9 @@ constructor(
     ) {
         // id = buttonViewModel.viewId
         setSelected(isSelected)
+        if (lookColors?.hideCard == true) {
+            alpha = if (isOpen || isSelected) 1f else 0f
+        }
         val ringerContentDesc = context.getString(buttonViewModel.contentDescriptionResId)
         setImageResource(buttonViewModel.imageResId)
         contentDescription =
@@ -617,7 +647,9 @@ constructor(
             imageTintList =
                 ColorStateList.valueOf(context.getColor(internalR.color.materialColorOnPrimary))
             background = background.mutate()
-            if (gradientEnabled) {
+            if (lookColors != null) {
+                applyLookColors(lookColors.selectedBackground, lookColors.selectedIcon)
+            } else if (gradientEnabled) {
                 applyGradientSelectionBackground(this, gradientColors)
             }
         } else if (!isAnimated) {
@@ -625,6 +657,7 @@ constructor(
             imageTintList =
                 ColorStateList.valueOf(context.getColor(internalR.color.materialColorOnSurface))
             background = background.mutate()
+            lookColors?.let { applyLookColors(it.background, it.icon) }
         }
         setOnClickListener { buttonView ->
             buttonView.performHapticFeedback(
@@ -752,7 +785,20 @@ constructor(
         } else {
             (background as GradientDrawable).cornerRadius = radius
         }
+        hideLookCard()
         background.invalidateSelf()
+    }
+
+    private fun ImageButton.applyLookColors(background: Int, icon: Int) {
+        backgroundShape().setColor(context.getColor(background))
+        this.background.invalidateSelf()
+        imageTintList = ColorStateList.valueOf(context.getColor(icon))
+    }
+
+    private fun View.hideLookCard() {
+        if (lookColors?.hideCard != true) return
+        alpha = 0f
+        background?.alpha = 0
     }
 
     private fun View.updateBackground() {

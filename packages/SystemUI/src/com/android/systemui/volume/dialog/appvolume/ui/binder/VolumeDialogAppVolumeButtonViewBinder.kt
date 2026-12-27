@@ -2,12 +2,14 @@ package com.android.systemui.volume.dialog.appvolume.ui.binder
 
 import android.view.HapticFeedbackConstants
 import android.view.View
+import android.widget.ImageButton
 import com.android.app.tracing.coroutines.launchInTraced
 import com.android.app.tracing.coroutines.launchTraced
 import com.android.systemui.res.R
 import com.android.systemui.volume.Events
 import com.android.systemui.volume.dialog.appvolume.ui.viewmodel.VolumeDialogAppVolumeButtonViewModel
 import com.android.systemui.volume.dialog.dagger.scope.VolumeDialogScope
+import com.android.systemui.volume.dialog.domain.interactor.VolumeDialogExpansionInteractor
 import com.android.systemui.volume.dialog.ui.binder.ViewBinder
 import com.android.systemui.volume.dialog.ui.viewmodel.VolumeDialogViewModel
 import javax.inject.Inject
@@ -21,9 +23,11 @@ class VolumeDialogAppVolumeButtonViewBinder
 constructor(
     private val viewModel: VolumeDialogAppVolumeButtonViewModel,
     private val dialogViewModel: VolumeDialogViewModel,
+    private val expansionInteractor: VolumeDialogExpansionInteractor,
 ) : ViewBinder {
     override fun CoroutineScope.bind(view: View) {
-        val appVolumeButton = view.requireViewById<android.widget.ImageButton>(R.id.app_volume_icon)
+        // The horizontal dialog has no app volume button.
+        val appVolumeButton = view.findViewById<ImageButton>(R.id.app_volume_icon) ?: return
 
         launchTraced("VDAVBVB#addTouchableBounds") {
             dialogViewModel.addTouchableBounds(appVolumeButton)
@@ -40,12 +44,14 @@ constructor(
             }
             .launchInTraced("VDAVBVB#isVisible", this)
 
-        // Set color filter to match captions button disabled state (theme-aware)
-        appVolumeButton.setColorFilter(
-            appVolumeButton.context.getColor(
-                com.android.internal.R.color.materialColorOnSurface
+        if (expansionInteractor.look?.bindAppVolumeButton(appVolumeButton) != true) {
+            // Set color filter to match captions button disabled state (theme-aware)
+            appVolumeButton.setColorFilter(
+                appVolumeButton.context.getColor(
+                    com.android.internal.R.color.materialColorOnSurface
+                )
             )
-        )
+        }
 
         appVolumeButton.setOnClickListener { buttonView ->
             buttonView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
