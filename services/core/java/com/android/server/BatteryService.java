@@ -407,12 +407,13 @@ public final class BatteryService extends SystemService {
 
     private MetricsLogger mMetricsLogger;
 
-    private ExtremeChargingController mExtremeChargingController;
+    private volatile ExtremeChargingController mExtremeChargingController;
 
     private static final int MSG_BROADCAST_BATTERY_CHANGED = 1;
     private static final int MSG_BROADCAST_POWER_CONNECTION_CHANGED = 2;
     private static final int MSG_BROADCAST_BATTERY_LOW_OKAY = 3;
     private static final int MSG_CHECK_AND_NOTIFY_BATTERY_STATE_CHANGES = 4;
+    private static final int MSG_UPDATE_EXTREME_CHARGING = 5;
     private static final int UNKNOWN_BATTERY_LEVEL = -1;
 
     /**
@@ -501,6 +502,28 @@ public final class BatteryService extends SystemService {
                 }
                 checkAndNotifyBatteryStateChanges(batteryLevel, batteryStatus, batteryPresent,
                         chargingState, plugType);
+                return true;
+            }
+            case MSG_UPDATE_EXTREME_CHARGING: {
+                final SomeArgs args = (SomeArgs) msg.obj;
+                final ExtremeChargingController controller;
+                final int plugType;
+                final int batteryLevel;
+                final int batteryStatus;
+                final int chargingState;
+                try {
+                    controller = (ExtremeChargingController) args.arg1;
+                    plugType = args.argi1;
+                    batteryLevel = args.argi2;
+                    batteryStatus = args.argi3;
+                    chargingState = args.argi4;
+                } finally {
+                    args.recycle();
+                }
+                if (controller != null) {
+                    controller.onBatteryValuesChanged(
+                            plugType, batteryLevel, batteryStatus, chargingState);
+                }
                 return true;
             }
         }
@@ -621,15 +644,30 @@ public final class BatteryService extends SystemService {
                 updateBatteryWarningLevelLocked();
             }
         } else if (phase == PHASE_BOOT_COMPLETED) {
-            mExtremeChargingController = new ExtremeChargingController(mContext, mHandler);
-            mExtremeChargingController.init();
-            synchronized (mLock) {
-                if (mHealthInfo != null) {
-                    mExtremeChargingController.onBatteryValuesChanged(
-                            mPlugType, mHealthInfo.batteryLevel, mHealthInfo.batteryStatus, mHealthInfo.chargingState);
+            final ExtremeChargingController controller =
+                    new ExtremeChargingController(mContext, mHandler);
+            mExtremeChargingController = controller;
+            mHandler.post(() -> {
+                controller.init();
+                final boolean hasHealthInfo;
+                final int plugType;
+                final int batteryLevel;
+                final int batteryStatus;
+                final int chargingState;
+                synchronized (mLock) {
+                    hasHealthInfo = (mHealthInfo != null);
+                    plugType = mPlugType;
+                    batteryLevel = hasHealthInfo ? mHealthInfo.batteryLevel : -1;
+                    batteryStatus = hasHealthInfo
+                            ? mHealthInfo.batteryStatus
+                            : BatteryManager.BATTERY_STATUS_UNKNOWN;
+                    chargingState = hasHealthInfo ? mHealthInfo.chargingState : 0;
                 }
-            }
-
+                if (hasHealthInfo) {
+                    controller.onBatteryValuesChanged(
+                            plugType, batteryLevel, batteryStatus, chargingState);
+                }
+            });
         }
     }
 
@@ -1103,9 +1141,16 @@ public final class BatteryService extends SystemService {
             // Update the battery LED
             mLed.updateLightsLocked();
 
-            if (mExtremeChargingController != null) {
-                mExtremeChargingController.onBatteryValuesChanged(
-                        mPlugType, mHealthInfo.batteryLevel, mHealthInfo.batteryStatus, mHealthInfo.chargingState);
+            final ExtremeChargingController extremeChargingController = mExtremeChargingController;
+            if (extremeChargingController != null) {
+                mHandler.removeMessages(MSG_UPDATE_EXTREME_CHARGING);
+                final SomeArgs args = SomeArgs.obtain();
+                args.arg1 = extremeChargingController;
+                args.argi1 = mPlugType;
+                args.argi2 = mHealthInfo.batteryLevel;
+                args.argi3 = mHealthInfo.batteryStatus;
+                args.argi4 = mHealthInfo.chargingState;
+                mHandler.obtainMessage(MSG_UPDATE_EXTREME_CHARGING, args).sendToTarget();
             }
 
             // This needs to be done after sendIntent() so that we get the lastest battery stats.
@@ -1803,6 +1848,7 @@ public final class BatteryService extends SystemService {
     }
 
     private void dumpInternal(FileDescriptor fd, PrintWriter pw, String[] args) {
+        ExtremeChargingController extremeChargingToDump = null;
         synchronized (mLock) {
             if (args == null || args.length == 0 || "-a".equals(args[0])) {
                 pw.println("Current Battery Service state:");
@@ -1837,13 +1883,14 @@ public final class BatteryService extends SystemService {
                 pw.println("  Capacity level: " + mHealthInfo.batteryCapacityLevel);
                 pw.println("  Maximum capacity: " + mHealthInfo.batteryFullChargeUah);
                 pw.println("  Design capacity: " + mHealthInfo.batteryFullChargeDesignCapacityUah);
-                if (mExtremeChargingController != null) {
-                    mExtremeChargingController.dump(pw);
-                }
+                extremeChargingToDump = mExtremeChargingController;
             } else {
                 Shell shell = new Shell();
                 shell.exec(mBinderService, null, fd, null, args, null, new ResultReceiver(null));
             }
+        }
+        if (extremeChargingToDump != null) {
+            extremeChargingToDump.dump(pw);
         }
     }
 

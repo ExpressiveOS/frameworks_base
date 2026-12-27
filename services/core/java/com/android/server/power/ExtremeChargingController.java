@@ -30,6 +30,8 @@ import android.os.UserHandle;
 import android.provider.Settings;
 import android.util.Slog;
 
+import com.android.internal.annotations.GuardedBy;
+
 import java.io.PrintWriter;
 
 /**
@@ -44,6 +46,15 @@ import java.io.PrintWriter;
  *
  * When the battery reaches 100%, becomes FULL, or is disconnected from power, the controller
  * automatically deactivates Bodega mode and updates Settings.Global state.
+ *
+ * Threading / locking discipline:
+ * - {@code init()}, {@code onBatteryValuesChanged()}, and {@code mSettingObserver} run on
+ *   {@code mHandler} outside {@code BatteryService.mLock}.
+ * - {@code mLock} guards only in-memory state fields and the cached extension binder reference;
+ *   all Settings and Binder I/O run strictly unlocked.
+ * - {@code google.hardware.power.extension.pixel.IPowerExt} is a vendor Pixel HAL extension not
+ *   defined in AOSP {@code frameworks/base} / {@code services.core} Soong targets, so raw Binder
+ *   transactions are used to preserve device-agnostic platform compilation.
  */
 public class ExtremeChargingController {
     private static final String TAG = "ExtremeChargingController";
@@ -54,6 +65,8 @@ public class ExtremeChargingController {
     public static final String SETTING_BODEGA_TIMESTAMP_MS = "bodega_enabled_timestamp_ms";
 
     private static final String POWER_HAL_SERVICE = "android.hardware.power.IPower/default";
+    // google.hardware.power.extension.pixel.IPowerExt is not compiled into services.core;
+    // keep raw AIDL interface descriptor + transaction codes for clean Soong builds.
     private static final String POWER_EXT_DESCRIPTOR = "google.hardware.power.extension.pixel.IPowerExt";
     private static final int TRANSACTION_SET_MODE = IBinder.FIRST_CALL_TRANSACTION; // 1
     private static final int TRANSACTION_IS_MODE_SUPPORTED = IBinder.FIRST_CALL_TRANSACTION + 1; // 2
@@ -67,15 +80,24 @@ public class ExtremeChargingController {
     private final ContentResolver mResolver;
     private final Object mLock = new Object();
 
+    @GuardedBy("mLock")
     private IBinder mPowerExt;
+    @GuardedBy("mLock")
     private boolean mSupported = false;
+    @GuardedBy("mLock")
     private boolean mInitialized = false;
 
+    @GuardedBy("mLock")
     private boolean mEnabled = false;
+    @GuardedBy("mLock")
     private boolean mEligible = false;
+    @GuardedBy("mLock")
     private int mLastPlugType = 0;
+    @GuardedBy("mLock")
     private int mLastLevel = -1;
+    @GuardedBy("mLock")
     private int mLastStatus = BatteryManager.BATTERY_STATUS_UNKNOWN;
+    @GuardedBy("mLock")
     private int mLastChargingState = 0;
 
     private final ContentObserver mSettingObserver;
@@ -88,9 +110,7 @@ public class ExtremeChargingController {
         mSettingObserver = new ContentObserver(mHandler) {
             @Override
             public void onChange(boolean selfChange) {
-                synchronized (mLock) {
-                    handleSettingChangedLocked();
-                }
+                handleSettingChanged();
             }
         };
     }
@@ -101,32 +121,37 @@ public class ExtremeChargingController {
                 return;
             }
             mInitialized = true;
+        }
 
-            mSupported = queryModeSupported(MODE_BODEGA);
-            Settings.Global.putInt(mResolver, SETTING_BODEGA_SUPPORTED, mSupported ? 1 : 0);
-
-            if (!mSupported) {
-                Slog.i(TAG, "Extreme Charging mode (Bodega) is not supported on this platform");
-                Settings.Global.putInt(mResolver, SETTING_BODEGA_ELIGIBLE, 0);
-                Settings.Global.putInt(mResolver, SETTING_BODEGA_ENABLED, 0);
-                Settings.Global.putString(mResolver, SETTING_BODEGA_TIMESTAMP_MS, "0");
-                return;
-            }
-
-            Slog.i(TAG, "Extreme Charging mode (Bodega) supported. Initializing state...");
-            // Ensure HAL and settings start in clean disabled state
-            setHalMode(MODE_BODEGA, false);
+        final boolean supported = queryModeSupported(MODE_BODEGA);
+        synchronized (mLock) {
+            mSupported = supported;
             mEnabled = false;
+            mEligible = false;
+        }
+
+        Settings.Global.putInt(mResolver, SETTING_BODEGA_SUPPORTED, supported ? 1 : 0);
+
+        if (!supported) {
+            Slog.i(TAG, "Extreme Charging mode (Bodega) is not supported on this platform");
             Settings.Global.putInt(mResolver, SETTING_BODEGA_ELIGIBLE, 0);
             Settings.Global.putInt(mResolver, SETTING_BODEGA_ENABLED, 0);
             Settings.Global.putString(mResolver, SETTING_BODEGA_TIMESTAMP_MS, "0");
-
-            mResolver.registerContentObserver(
-                    Settings.Global.getUriFor(SETTING_BODEGA_ENABLED),
-                    false,
-                    mSettingObserver,
-                    UserHandle.USER_ALL);
+            return;
         }
+
+        Slog.i(TAG, "Extreme Charging mode (Bodega) supported. Initializing state...");
+        // Ensure HAL and settings start in clean disabled state.
+        setHalMode(MODE_BODEGA, false);
+        Settings.Global.putInt(mResolver, SETTING_BODEGA_ELIGIBLE, 0);
+        Settings.Global.putInt(mResolver, SETTING_BODEGA_ENABLED, 0);
+        Settings.Global.putString(mResolver, SETTING_BODEGA_TIMESTAMP_MS, "0");
+
+        mResolver.registerContentObserver(
+                Settings.Global.getUriFor(SETTING_BODEGA_ENABLED),
+                false,
+                mSettingObserver,
+                UserHandle.USER_ALL);
     }
 
     public boolean isSupported() {
@@ -136,6 +161,13 @@ public class ExtremeChargingController {
     }
 
     public void onBatteryValuesChanged(int plugType, int level, int status, int chargingState) {
+        final boolean plugged = (plugType != 0);
+        final boolean full = (status == BatteryManager.BATTERY_STATUS_FULL || level >= 100);
+        final boolean chargeLimitReached = (chargingState == 4 && level >= 80);
+        final boolean eligible = computeEligible(plugged, level, full, chargeLimitReached);
+
+        final boolean shouldDisable;
+        final boolean eligibilityChanged;
         synchronized (mLock) {
             if (!mSupported) {
                 return;
@@ -146,119 +178,151 @@ public class ExtremeChargingController {
             mLastStatus = status;
             mLastChargingState = chargingState;
 
-            boolean plugged = (plugType != 0);
-            boolean full = (status == BatteryManager.BATTERY_STATUS_FULL || level >= 100);
-            boolean chargeLimitReached = (chargingState == 4 && level >= 80);
-
-            // Auto-disable if active and condition violated
-            if (mEnabled) {
-                if (!plugged || full || chargeLimitReached) {
-                    Slog.i(TAG, "Extreme Charging auto-deactivated: plugged=" + plugged
-                            + ", level=" + level + ", status=" + status + ", chargingState=" + chargingState);
-                    updateEnabledLocked(false);
-                }
+            shouldDisable = mEnabled && (!plugged || full || chargeLimitReached);
+            if (shouldDisable) {
+                mEnabled = false;
             }
 
-            // Update eligibility: plugged in, level <= 50%, not full, not charge-limited
-            boolean eligible = plugged && (level <= BODEGA_MAX_LEVEL) && !full
-                    && !chargeLimitReached;
-            if (eligible != mEligible) {
+            eligibilityChanged = (eligible != mEligible);
+            if (eligibilityChanged) {
                 mEligible = eligible;
-                Settings.Global.putInt(mResolver, SETTING_BODEGA_ELIGIBLE, eligible ? 1 : 0);
             }
+        }
+
+        if (shouldDisable) {
+            Slog.i(TAG, "Extreme Charging auto-deactivated: plugged=" + plugged
+                    + ", level=" + level + ", status=" + status + ", chargingState=" + chargingState);
+            applyEnabledStateUnlocked(false);
+        }
+
+        if (eligibilityChanged) {
+            Settings.Global.putInt(mResolver, SETTING_BODEGA_ELIGIBLE, eligible ? 1 : 0);
         }
     }
 
-    private void handleSettingChangedLocked() {
-        if (!mSupported) {
-            return;
+    private void handleSettingChanged() {
+        synchronized (mLock) {
+            if (!mSupported) {
+                return;
+            }
         }
 
-        int settingVal = Settings.Global.getInt(mResolver, SETTING_BODEGA_ENABLED, 0);
-        boolean requestedEnable = (settingVal == 1);
+        final int settingVal = Settings.Global.getInt(mResolver, SETTING_BODEGA_ENABLED, 0);
+        final boolean requestedEnable = (settingVal == 1);
 
-        if (requestedEnable == mEnabled) {
-            return;
-        }
+        final boolean rejectEnable;
+        final boolean eligibilityChanged;
+        final boolean newEligible;
+        final boolean logPlugged;
+        final int logLevel;
+        final int logStatus;
 
-        if (requestedEnable) {
-            boolean plugged = (mLastPlugType != 0);
-            boolean full = (mLastStatus == BatteryManager.BATTERY_STATUS_FULL || mLastLevel >= 100);
-            boolean chargeLimitReached = (mLastChargingState == 4 && mLastLevel >= 80);
-
-            if (!plugged || full || chargeLimitReached || mLastLevel > BODEGA_MAX_LEVEL) {
-                Slog.w(TAG, "Cannot activate Extreme Charging: device is not eligible (plugged="
-                        + plugged + ", level=" + mLastLevel + ", status=" + mLastStatus + ")");
-                Settings.Global.putInt(mResolver, SETTING_BODEGA_ENABLED, 0);
+        synchronized (mLock) {
+            if (!mSupported || requestedEnable == mEnabled) {
                 return;
             }
 
-            updateEnabledLocked(true);
-        } else {
-            updateEnabledLocked(false);
-        }
-    }
+            logPlugged = (mLastPlugType != 0);
+            logLevel = mLastLevel;
+            logStatus = mLastStatus;
+            final boolean full =
+                    (mLastStatus == BatteryManager.BATTERY_STATUS_FULL || mLastLevel >= 100);
+            final boolean chargeLimitReached = (mLastChargingState == 4 && mLastLevel >= 80);
+            newEligible = computeEligible(logPlugged, mLastLevel, full, chargeLimitReached);
 
-    private void updateEnabledLocked(boolean enable) {
-        if (mEnabled == enable) {
+            if (requestedEnable && !newEligible) {
+                rejectEnable = true;
+                eligibilityChanged = false;
+            } else {
+                rejectEnable = false;
+                mEnabled = requestedEnable;
+                eligibilityChanged = (newEligible != mEligible);
+                if (eligibilityChanged) {
+                    mEligible = newEligible;
+                }
+            }
+        }
+
+        if (rejectEnable) {
+            Slog.w(TAG, "Cannot activate Extreme Charging: device is not eligible (plugged="
+                    + logPlugged + ", level=" + logLevel + ", status=" + logStatus + ")");
+            Settings.Global.putInt(mResolver, SETTING_BODEGA_ENABLED, 0);
             return;
         }
 
-        mEnabled = enable;
-        setHalMode(MODE_BODEGA, enable);
+        applyEnabledStateUnlocked(requestedEnable);
+        if (eligibilityChanged) {
+            Settings.Global.putInt(mResolver, SETTING_BODEGA_ELIGIBLE, newEligible ? 1 : 0);
+        }
+    }
 
+    private static boolean computeEligible(
+            boolean plugged, int level, boolean full, boolean chargeLimitReached) {
+        return plugged && (level <= BODEGA_MAX_LEVEL) && !full && !chargeLimitReached;
+    }
+
+    private void applyEnabledStateUnlocked(boolean enable) {
+        setHalMode(MODE_BODEGA, enable);
         Settings.Global.putInt(mResolver, SETTING_BODEGA_ENABLED, enable ? 1 : 0);
         Settings.Global.putString(mResolver, SETTING_BODEGA_TIMESTAMP_MS,
                 enable ? String.valueOf(System.currentTimeMillis()) : "0");
-
-        // Recompute eligibility
-        boolean plugged = (mLastPlugType != 0);
-        boolean full = (mLastStatus == BatteryManager.BATTERY_STATUS_FULL || mLastLevel >= 100);
-        boolean chargeLimitReached = (mLastChargingState == 4 && mLastLevel >= 80);
-        boolean eligible = plugged && (mLastLevel <= BODEGA_MAX_LEVEL) && !full
-                && !chargeLimitReached;
-        if (eligible != mEligible) {
-            mEligible = eligible;
-            Settings.Global.putInt(mResolver, SETTING_BODEGA_ELIGIBLE, eligible ? 1 : 0);
-        }
-
         Slog.i(TAG, "Extreme Charging mode (Bodega) " + (enable ? "ACTIVATED" : "DEACTIVATED"));
     }
 
-    private synchronized IBinder getExtensionLocked() {
-        if (mPowerExt != null && mPowerExt.isBinderAlive() && mPowerExt.pingBinder()) {
-            return mPowerExt;
+    private IBinder getExtension() {
+        final IBinder cached;
+        synchronized (mLock) {
+            cached = mPowerExt;
         }
-        mPowerExt = null;
+        if (cached != null && cached.isBinderAlive() && cached.pingBinder()) {
+            return cached;
+        }
+        if (cached != null) {
+            clearExtensionIfMatching(cached);
+        }
+
+        final IBinder powerService = ServiceManager.checkService(POWER_HAL_SERVICE);
+        if (powerService == null) {
+            Slog.w(TAG, "Power HAL service not found: " + POWER_HAL_SERVICE);
+            return null;
+        }
+
         try {
-            IBinder powerService = ServiceManager.getService(POWER_HAL_SERVICE);
-            if (powerService == null) {
-                Slog.w(TAG, "Power HAL service not found: " + POWER_HAL_SERVICE);
+            // getExtension() returns a fresh proxy that is not marked for blocking calls.
+            final IBinder rawExt = powerService.getExtension();
+            if (rawExt == null) {
                 return null;
             }
-            // getExtension() returns a fresh proxy that is not marked for blocking calls.
-            mPowerExt = Binder.allowBlocking(powerService.getExtension());
-            if (mPowerExt != null) {
-                mPowerExt.linkToDeath(() -> {
-                    synchronized (ExtremeChargingController.this) {
-                        Slog.w(TAG, "Power HAL extension binder died, clearing reference");
-                        mPowerExt = null;
-                    }
-                }, 0);
+            final IBinder ext = Binder.allowBlocking(rawExt);
+            ext.linkToDeath(() -> {
+                Slog.w(TAG, "Power HAL extension binder died, clearing reference");
+                clearExtensionIfMatching(ext);
+            }, 0);
+            synchronized (mLock) {
+                mPowerExt = ext;
             }
+            return ext;
         } catch (RemoteException e) {
             Slog.e(TAG, "Failed to get power extension binder", e);
+            return null;
         }
-        return mPowerExt;
+    }
+
+    private void clearExtensionIfMatching(IBinder ext) {
+        synchronized (mLock) {
+            if (mPowerExt == ext) {
+                mPowerExt = null;
+            }
+        }
     }
 
     private boolean queryModeSupported(String mode) {
-        IBinder ext = getExtensionLocked();
+        final IBinder ext = getExtension();
         if (ext == null) {
             return false;
         }
-        Parcel data = Parcel.obtain();
-        Parcel reply = Parcel.obtain();
+        final Parcel data = Parcel.obtain();
+        final Parcel reply = Parcel.obtain();
         try {
             data.writeInterfaceToken(POWER_EXT_DESCRIPTOR);
             data.writeString(mode);
@@ -266,6 +330,7 @@ public class ExtremeChargingController {
             reply.readException();
             return reply.readBoolean();
         } catch (RemoteException e) {
+            clearExtensionIfMatching(ext);
             Slog.e(TAG, "Failed to query mode support for " + mode, e);
             return false;
         } finally {
@@ -275,18 +340,19 @@ public class ExtremeChargingController {
     }
 
     private void setHalMode(String mode, boolean enabled) {
-        IBinder ext = getExtensionLocked();
+        final IBinder ext = getExtension();
         if (ext == null) {
             Slog.w(TAG, "Cannot set mode " + mode + ": Power HAL extension unavailable");
             return;
         }
-        Parcel data = Parcel.obtain();
+        final Parcel data = Parcel.obtain();
         try {
             data.writeInterfaceToken(POWER_EXT_DESCRIPTOR);
             data.writeString(mode);
             data.writeBoolean(enabled);
             ext.transact(TRANSACTION_SET_MODE, data, null, IBinder.FLAG_ONEWAY);
         } catch (RemoteException e) {
+            clearExtensionIfMatching(ext);
             Slog.e(TAG, "Failed to send setMode transaction for " + mode, e);
         } finally {
             data.recycle();
@@ -294,15 +360,29 @@ public class ExtremeChargingController {
     }
 
     public void dump(PrintWriter pw) {
+        final boolean supported;
+        final boolean enabled;
+        final boolean eligible;
+        final int lastPlugType;
+        final int lastLevel;
+        final int lastStatus;
+        final int lastChargingState;
         synchronized (mLock) {
-            pw.println("Extreme Charging (Bodega) State:");
-            pw.println("  Supported: " + mSupported);
-            pw.println("  Enabled: " + mEnabled);
-            pw.println("  Eligible: " + mEligible);
-            pw.println("  Last Plugged: " + (mLastPlugType != 0));
-            pw.println("  Last Level: " + mLastLevel);
-            pw.println("  Last Status: " + mLastStatus);
-            pw.println("  Last ChargingState: " + mLastChargingState);
+            supported = mSupported;
+            enabled = mEnabled;
+            eligible = mEligible;
+            lastPlugType = mLastPlugType;
+            lastLevel = mLastLevel;
+            lastStatus = mLastStatus;
+            lastChargingState = mLastChargingState;
         }
+        pw.println("Extreme Charging (Bodega) State:");
+        pw.println("  Supported: " + supported);
+        pw.println("  Enabled: " + enabled);
+        pw.println("  Eligible: " + eligible);
+        pw.println("  Last Plugged: " + (lastPlugType != 0));
+        pw.println("  Last Level: " + lastLevel);
+        pw.println("  Last Status: " + lastStatus);
+        pw.println("  Last ChargingState: " + lastChargingState);
     }
 }
