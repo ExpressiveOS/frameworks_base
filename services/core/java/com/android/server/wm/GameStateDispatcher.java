@@ -22,12 +22,15 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.BatteryManager;
 import android.os.Binder;
+import android.os.IBinder;
 import android.os.RemoteException;
 import android.os.ServiceManager;
 import android.os.SystemProperties;
 import android.os.UserHandle;
 import android.provider.Settings;
 import android.util.Slog;
+
+import com.android.internal.annotations.GuardedBy;
 
 import vendor.expressiveos.health.ChargingControlSupportedMode;
 import vendor.expressiveos.health.ChargingLimitInfo;
@@ -47,10 +50,17 @@ class GameStateDispatcher {
     private static final String KEY_SAVED_CHARGE_LIMIT = "ax_gaming_saved_charge_limit";
     private static final String KEY_POWER_MODE_PERF_BY_USER = "power_mode_perf_by_user";
     private static final String KEY_POWER_MODE_PERF = "persist.sys.power_mode_perf";
+    private static final String CHARGING_CONTROL_SERVICE = IChargingControl.DESCRIPTOR + "/default";
     private static final int DEFAULT_CHARGE_LIMIT = 100;
 
     private final Context mContext;
     private final IActivityManager mActivityManager;
+    private final Object mHalLock = new Object();
+
+    @GuardedBy("mHalLock")
+    private IChargingControl mChargingControl;
+    @GuardedBy("mHalLock")
+    private IBinder mChargingControlBinder;
 
     private int mChargeControlLimit = DEFAULT_CHARGE_LIMIT;
     private boolean mWasChargingControlEnabled;
@@ -166,17 +176,66 @@ class GameStateDispatcher {
     }
 
     private IChargingControl getChargingControl() {
-        final String fqName = IChargingControl.DESCRIPTOR + "/default";
-        if (!ServiceManager.isDeclared(fqName)) {
+        synchronized (mHalLock) {
+            if (mChargingControl != null
+                    && mChargingControlBinder != null
+                    && mChargingControlBinder.isBinderAlive()) {
+                return mChargingControl;
+            }
+        }
+
+        if (!ServiceManager.isDeclared(CHARGING_CONTROL_SERVICE)) {
             return null;
         }
-        return IChargingControl.Stub.asInterface(
-                Binder.allowBlocking(ServiceManager.waitForDeclaredService(fqName)));
+
+        final IBinder rawBinder = ServiceManager.checkService(CHARGING_CONTROL_SERVICE);
+        if (rawBinder == null) {
+            Slog.w(TAG, "Charging control HAL service unavailable: " + CHARGING_CONTROL_SERVICE);
+            return null;
+        }
+
+        final IBinder binder = Binder.allowBlocking(rawBinder);
+        final IChargingControl hal = IChargingControl.Stub.asInterface(binder);
+        if (hal == null) {
+            return null;
+        }
+
+        final IBinder.DeathRecipient deathRecipient = () -> {
+            synchronized (mHalLock) {
+                if (mChargingControlBinder == binder) {
+                    Slog.w(TAG, "Charging control HAL binder died, clearing cached proxy");
+                    mChargingControl = null;
+                    mChargingControlBinder = null;
+                }
+            }
+        };
+        try {
+            binder.linkToDeath(deathRecipient, 0);
+        } catch (RemoteException e) {
+            Slog.w(TAG, "Charging control HAL binder died before linkToDeath", e);
+            return null;
+        }
+
+        synchronized (mHalLock) {
+            mChargingControl = hal;
+            mChargingControlBinder = binder;
+        }
+        return hal;
+    }
+
+    private void clearChargingControlIfMatching(IChargingControl hal) {
+        synchronized (mHalLock) {
+            if (mChargingControl == hal) {
+                mChargingControl = null;
+                mChargingControlBinder = null;
+            }
+        }
     }
 
     private int getChargingLimit() {
+        IChargingControl hal = null;
         try {
-            final IChargingControl hal = getChargingControl();
+            hal = getChargingControl();
             if (hal != null && (hal.getSupportedMode() & ChargingControlSupportedMode.LIMIT) != 0) {
                 final ChargingLimitInfo info = hal.getChargingLimit();
                 if (info != null && info.max > 0 && info.max < 100) {
@@ -184,6 +243,9 @@ class GameStateDispatcher {
                     return info.max;
                 }
             }
+        } catch (RemoteException e) {
+            clearChargingControlIfMatching(hal);
+            Slog.w(TAG, "Failed to get charging limit", e);
         } catch (Exception e) {
             Slog.w(TAG, "Failed to get charging limit", e);
         }
@@ -203,14 +265,18 @@ class GameStateDispatcher {
         if (value < 0) {
             return;
         }
+        IChargingControl hal = null;
         try {
-            final IChargingControl hal = getChargingControl();
+            hal = getChargingControl();
             if (hal != null && (hal.getSupportedMode() & ChargingControlSupportedMode.LIMIT) != 0) {
                 final ChargingLimitInfo info = new ChargingLimitInfo();
                 info.max = Math.min(100, Math.max(0, value));
                 info.min = value >= 100 ? 0 : Math.max(0, info.max - 5);
                 hal.setChargingLimit(info);
             }
+        } catch (RemoteException e) {
+            clearChargingControlIfMatching(hal);
+            Slog.w(TAG, "Failed to set charging limit", e);
         } catch (Exception e) {
             Slog.w(TAG, "Failed to set charging limit", e);
         }
