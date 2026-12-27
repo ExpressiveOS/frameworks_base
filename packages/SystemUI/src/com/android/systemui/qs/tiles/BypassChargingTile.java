@@ -148,7 +148,7 @@ public class BypassChargingTile extends QSTileImpl<BooleanState>
         try {
             return ServiceManager.isDeclared(HEALTH_SERVICE);
         } catch (RuntimeException e) {
-            Log.w(TAG, "Failed to check declaration for " + HEALTH_SERVICE, e);
+            Log.w("BypassChargingTile", "Failed to check declaration for " + HEALTH_SERVICE, e);
             return false;
         }
     }
