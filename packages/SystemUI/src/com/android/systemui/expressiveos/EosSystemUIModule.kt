@@ -24,6 +24,7 @@ import com.android.systemui.qs.tiles.AmbientDisplayTile
 import com.android.systemui.qs.tiles.AODTile
 import com.android.systemui.qs.tiles.AutoBrightnessTile
 import com.android.systemui.qs.tiles.BlurTile
+import com.android.systemui.qs.tiles.BypassChargingTile
 import com.android.systemui.qs.tiles.CPUInfoTile
 import com.android.systemui.qs.tiles.ExtremeChargingTile
 import com.android.systemui.qs.tiles.CaffeineTile
@@ -80,6 +81,12 @@ interface EosSystemUIModule {
     @IntoMap
     @StringKey(BlurTile.TILE_SPEC)
     fun bindBlurTile(blurTile: BlurTile): QSTileImpl<*>
+
+    /** Inject BypassChargingTile into tileMap in QSModule */
+    @Binds
+    @IntoMap
+    @StringKey(BypassChargingTile.TILE_SPEC)
+    fun bindBypassChargingTile(bypassChargingTile: BypassChargingTile): QSTileImpl<*>
 
     /** Inject CPUInfoTile into tileMap in QSModule */
     @Binds
@@ -211,6 +218,7 @@ interface EosSystemUIModule {
         const val AMBIENT_DISPLAY_TILE_SPEC = "ambient_display"
         const val AOD_TILE_SPEC = "aod"
         const val AUTO_BRIGHTNESS_TILE_SPEC = "autobrightness"
+        const val BYPASS_CHARGING_TILE_SPEC = "bypass_charging"
         const val CAFFEINE_TILE_SPEC = "caffeine"
         const val COMPASS_TILE_SPEC = "compass"
         const val CPU_INFO_TILE_SPEC = "cpuinfo"
@@ -331,6 +339,21 @@ interface EosSystemUIModule {
                     QSTileUIConfig.Resource(
                         iconRes = R.drawable.ic_qs_extreme_charging,
                         labelRes = R.string.quick_settings_extreme_charging_label
+                    ),
+                instanceId = uiEventLogger.getNewInstanceId(),
+                category = TileCategory.UTILITIES,
+            )
+
+        @Provides
+        @IntoMap
+        @StringKey(BYPASS_CHARGING_TILE_SPEC)
+        fun provideBypassChargingTileConfig(uiEventLogger: QsEventLogger): QSTileConfig =
+            QSTileConfig(
+                tileSpec = TileSpec.create(BYPASS_CHARGING_TILE_SPEC),
+                uiConfig =
+                    QSTileUIConfig.Resource(
+                        iconRes = R.drawable.ic_qs_bypass_charging,
+                        labelRes = R.string.quick_settings_bypass_charging_label
                     ),
                 instanceId = uiEventLogger.getNewInstanceId(),
                 category = TileCategory.UTILITIES,
