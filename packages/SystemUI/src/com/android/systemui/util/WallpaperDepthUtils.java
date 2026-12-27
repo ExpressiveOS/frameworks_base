@@ -24,16 +24,24 @@ import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.ImageDecoder;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.LayerDrawable;
 import android.graphics.Point;
 import android.graphics.Rect;
 import android.net.Uri;
+import java.io.FileDescriptor;
 import java.util.List;
-import android.os.AsyncTask;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.provider.Settings;
+import android.system.Os;
+import android.system.OsConstants;
 import android.util.DisplayMetrics;
 import android.util.MathUtils;
 import android.util.Log;
@@ -68,9 +76,13 @@ public class WallpaperDepthUtils {
     private static final String WALLPAPER_DEPTH_BOTTOM_INSET_KEY = "system:depth_wallpaper_bottom_inset";
     private static final String WALLPAPER_DEPTH_SPATIAL_KEY = "system:depth_wallpaper_spatial_effect";
 
+    private static final String TAG = "WallpaperDepthUtils";
+
     private static final int DEFAULT_FADE_CURVE_PERCENT = 50;
     private static final int DEFAULT_BOTTOM_FADE_DP = 100;
     private static final int DEFAULT_BOTTOM_INSET_DP = 180;
+    private static final int MIN_DECODE_BOUND = 1024;
+    private static final int MAX_DECODE_BOUND = 4096;
 
     private static WallpaperDepthUtils instance;
     private FrameLayout mLockScreenBackground;
@@ -80,6 +92,13 @@ public class WallpaperDepthUtils {
     private final ScrimController mScrimController;
     private final TunerService mTunerService;
     private final SpatialEffectController mSpatialEffectController;
+    private final Handler mMainHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService mBgExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "WallpaperDepthLoader");
+        t.setPriority(Thread.NORM_PRIORITY - 1);
+        return t;
+    });
+    private final AtomicInteger mLoadGeneration = new AtomicInteger(0);
 
     private boolean mDWallpaperEnabled;
     private boolean mSpatialEffectEnabled;
@@ -654,16 +673,25 @@ public class WallpaperDepthUtils {
 
     public Bitmap getResizedBitmap(
             Bitmap wallpaperBitmap, float xOffsetDp, float yOffsetDp) {
-        Rect displayBounds = mContext
-                .getSystemService(WindowManager.class)
-                .getCurrentWindowMetrics()
-                .getBounds();
+        if (wallpaperBitmap == null
+                || wallpaperBitmap.getWidth() <= 0
+                || wallpaperBitmap.getHeight() <= 0) {
+            return null;
+        }
+        WindowManager wm = mContext.getSystemService(WindowManager.class);
+        if (wm == null) {
+            return null;
+        }
+        Rect displayBounds = wm.getCurrentWindowMetrics().getBounds();
 
         DisplayMetrics displayMetrics =
                 mContext.getResources().getDisplayMetrics();
 
         int targetWidth = Math.min(displayBounds.width(), displayBounds.height());
         int targetHeight = Math.max(displayBounds.width(), displayBounds.height());
+        if (targetWidth <= 0 || targetHeight <= 0) {
+            return null;
+        }
 
         float xOffsetPx = xOffsetDp * displayMetrics.density;
         float yOffsetPx = yOffsetDp * displayMetrics.density;
@@ -678,8 +706,8 @@ public class WallpaperDepthUtils {
         int desiredWidth = Math.round(
                 Math.max(ratioH, ratioW) * wallpaperBitmap.getWidth());
 
-        desiredHeight = Math.max(desiredHeight, 0);
-        desiredWidth = Math.max(desiredWidth, 0);
+        desiredHeight = Math.max(desiredHeight, 1);
+        desiredWidth = Math.max(desiredWidth, 1);
 
         Bitmap scaledWallpaperBitmap = Bitmap.createScaledBitmap(
                 wallpaperBitmap, desiredWidth, desiredHeight, true);
@@ -692,32 +720,42 @@ public class WallpaperDepthUtils {
                 (desiredHeight - targetHeight) / 2, 0)
                 - Math.round(yOffsetPx);
 
-        int cropWidth = Math.min(
-                targetWidth,
-                scaledWallpaperBitmap.getWidth() - xPixelShift);
+        int cropX = Math.max(0, Math.min(xPixelShift, scaledWallpaperBitmap.getWidth() - 1));
+        int cropY = Math.max(0, Math.min(yPixelShift, scaledWallpaperBitmap.getHeight() - 1));
+        int cropWidth = Math.min(targetWidth, scaledWallpaperBitmap.getWidth() - cropX);
+        int cropHeight = Math.min(targetHeight, scaledWallpaperBitmap.getHeight() - cropY);
+        if (cropWidth <= 0 || cropHeight <= 0) {
+            if (scaledWallpaperBitmap != wallpaperBitmap && !scaledWallpaperBitmap.isRecycled()) {
+                scaledWallpaperBitmap.recycle();
+            }
+            return null;
+        }
 
-        int cropHeight = Math.min(
-                targetHeight,
-                scaledWallpaperBitmap.getHeight() - yPixelShift);
-
-        scaledWallpaperBitmap = Bitmap.createBitmap(
+        Bitmap croppedBitmap = Bitmap.createBitmap(
                 scaledWallpaperBitmap,
-                Math.max(xPixelShift, 0),
-                Math.max(yPixelShift, 0),
+                cropX,
+                cropY,
                 cropWidth,
                 cropHeight);
 
-        return scaledWallpaperBitmap;
+        if (scaledWallpaperBitmap != wallpaperBitmap
+                && scaledWallpaperBitmap != croppedBitmap
+                && !scaledWallpaperBitmap.isRecycled()) {
+            scaledWallpaperBitmap.recycle();
+        }
+
+        return croppedBitmap;
     }
 
-    private Bitmap cropToDisplay(Bitmap bitmap) {
+    private Bitmap cropToDisplay(Bitmap bitmap, int origWidth, int origHeight) {
         if (bitmap == null || bitmap.getWidth() <= 0 || bitmap.getHeight() <= 0) {
             return bitmap;
         }
-        Rect displayBounds = mContext
-                .getSystemService(WindowManager.class)
-                .getCurrentWindowMetrics()
-                .getBounds();
+        WindowManager wmService = mContext.getSystemService(WindowManager.class);
+        if (wmService == null) {
+            return bitmap;
+        }
+        Rect displayBounds = wmService.getCurrentWindowMetrics().getBounds();
         int targetWidth = Math.min(displayBounds.width(), displayBounds.height());
         int targetHeight = Math.max(displayBounds.width(), displayBounds.height());
         if (targetWidth <= 0 || targetHeight <= 0) {
@@ -729,7 +767,7 @@ public class WallpaperDepthUtils {
             return bitmap;
         }
 
-        int which = (wm.getWallpaperFile(WallpaperManager.FLAG_LOCK) != null)
+        int which = (wm.getWallpaperId(WallpaperManager.FLAG_LOCK) >= 0)
                 ? WallpaperManager.FLAG_LOCK
                 : WallpaperManager.FLAG_SYSTEM;
 
@@ -762,17 +800,36 @@ public class WallpaperDepthUtils {
                                 wallpaperFrame.top + topOffset + visibleH);
                     }
 
-                    Log.i("WallpaperDepthUtils", "=== DEPTH WALLPAPER DIAGNOSTIC LOG (BACKGROUND CROP) ===");
-                    Log.i("WallpaperDepthUtils", "bg bitmap: width=" + bitmap.getWidth() + ", height=" + bitmap.getHeight());
-                    Log.i("WallpaperDepthUtils", "display: width=" + targetWidth + ", height=" + targetHeight + ", screenRatio=" + screenRatio + ", frameRatio=" + frameRatio + ", isRtl=" + isRtl);
-                    Log.i("WallpaperDepthUtils", "wallpaperFrame: left=" + wallpaperFrame.left + ", top=" + wallpaperFrame.top + ", right=" + wallpaperFrame.right + ", bottom=" + wallpaperFrame.bottom);
-                    Log.i("WallpaperDepthUtils", "visibleCrop: left=" + visibleCrop.left + ", top=" + visibleCrop.top + ", right=" + visibleCrop.right + ", bottom=" + visibleCrop.bottom);
-                    Log.i("WallpaperDepthUtils", "==========================================================");
+                    // Scale crop coordinates if the background bitmap was downsampled during decode.
+                    int scaledLeft = visibleCrop.left;
+                    int scaledTop = visibleCrop.top;
+                    int scaledWidth = visibleCrop.width();
+                    int scaledHeight = visibleCrop.height();
+                    if (origWidth > 0 && origHeight > 0
+                            && (origWidth != bitmap.getWidth() || origHeight != bitmap.getHeight())) {
+                        float scaleX = bitmap.getWidth() / (float) origWidth;
+                        float scaleY = bitmap.getHeight() / (float) origHeight;
+                        scaledLeft = Math.round(visibleCrop.left * scaleX);
+                        scaledTop = Math.round(visibleCrop.top * scaleY);
+                        scaledWidth = Math.round(visibleCrop.width() * scaleX);
+                        scaledHeight = Math.round(visibleCrop.height() * scaleY);
+                    }
 
-                    int cl = Math.max(0, Math.min(visibleCrop.left, bitmap.getWidth() - 1));
-                    int ct = Math.max(0, Math.min(visibleCrop.top, bitmap.getHeight() - 1));
-                    int cw = Math.min(visibleCrop.width(), bitmap.getWidth() - cl);
-                    int ch = Math.min(visibleCrop.height(), bitmap.getHeight() - ct);
+                    Log.i(TAG, "=== DEPTH WALLPAPER DIAGNOSTIC LOG (BACKGROUND CROP) ===");
+                    Log.i(TAG, "bg bitmap: width=" + bitmap.getWidth() + ", height=" + bitmap.getHeight()
+                            + ", orig=" + origWidth + "x" + origHeight);
+                    Log.i(TAG, "display: width=" + targetWidth + ", height=" + targetHeight
+                            + ", screenRatio=" + screenRatio + ", frameRatio=" + frameRatio + ", isRtl=" + isRtl);
+                    Log.i(TAG, "wallpaperFrame: left=" + wallpaperFrame.left + ", top=" + wallpaperFrame.top
+                            + ", right=" + wallpaperFrame.right + ", bottom=" + wallpaperFrame.bottom);
+                    Log.i(TAG, "visibleCrop: left=" + visibleCrop.left + ", top=" + visibleCrop.top
+                            + ", right=" + visibleCrop.right + ", bottom=" + visibleCrop.bottom);
+                    Log.i(TAG, "==========================================================");
+
+                    int cl = Math.max(0, Math.min(scaledLeft, bitmap.getWidth() - 1));
+                    int ct = Math.max(0, Math.min(scaledTop, bitmap.getHeight() - 1));
+                    int cw = Math.min(scaledWidth, bitmap.getWidth() - cl);
+                    int ch = Math.min(scaledHeight, bitmap.getHeight() - ct);
                     if (cw > 0 && ch > 0 && (cl > 0 || ct > 0
                             || cw < bitmap.getWidth() || ch < bitmap.getHeight())) {
                         Bitmap cropped = Bitmap.createBitmap(bitmap, cl, ct, cw, ch);
@@ -783,8 +840,10 @@ public class WallpaperDepthUtils {
                     }
                 }
             }
+        } catch (OutOfMemoryError e) {
+            Log.e(TAG, "OOM cropping background bitmap to display", e);
         } catch (Exception e) {
-            Log.w("WallpaperDepthUtils", "Failed to crop background bitmap to display", e);
+            Log.w(TAG, "Failed to crop background bitmap to display", e);
         }
         return bitmap;
     }
@@ -799,13 +858,13 @@ public class WallpaperDepthUtils {
 
         if (!mWallpaperLoaded || pathChanged || forced) {
             Log.d(
-                    "WallpaperDepthUtils",
+                    TAG,
                     "updateDepthWallpaper: "
                             + (mWallpaperLoaded || forced
                             ? "update required"
                             : "first load"));
 
-            new LoadWallpaperTask().execute();
+            loadWallpaperAsync();
 
             mWallpaperLoaded = true;
             mPreviousWallpaperPath = mWallpaperSubjectPath;
@@ -814,42 +873,165 @@ public class WallpaperDepthUtils {
         updateDepthWallpaperVisibility();
     }
 
-    private Bitmap loadSystemWallpaperBitmap() {
+    private int getMaxDecodeDimension() {
+        try {
+            WindowManager wm = mContext.getSystemService(WindowManager.class);
+            if (wm != null) {
+                Rect bounds = wm.getCurrentWindowMetrics().getBounds();
+                int maxDim = Math.max(bounds.width(), bounds.height());
+                if (maxDim > 0) {
+                    return Math.max(MIN_DECODE_BOUND, Math.min(maxDim, MAX_DECODE_BOUND));
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return 2048;
+    }
+
+    private static int calculateInSampleSize(int width, int height, int maxDim) {
+        int inSampleSize = 1;
+        if (width <= 0 || height <= 0 || maxDim <= 0) {
+            return inSampleSize;
+        }
+        while ((width / inSampleSize) > maxDim || (height / inSampleSize) > maxDim) {
+            inSampleSize *= 2;
+        }
+        return inSampleSize;
+    }
+
+    private Bitmap decodeSubjectBitmap(String path, int maxDim) {
+        if (path == null || path.isEmpty()) {
+            return null;
+        }
+        try {
+            Uri uri = Uri.parse(path);
+            ImageDecoder.Source source;
+            if (uri.getScheme() == null || uri.getScheme().isEmpty()
+                    || "file".equals(uri.getScheme())) {
+                String filePath = "file".equals(uri.getScheme()) && uri.getPath() != null
+                        ? uri.getPath()
+                        : path;
+                source = ImageDecoder.createSource(new File(filePath));
+            } else {
+                source = ImageDecoder.createSource(mContext.getContentResolver(), uri);
+            }
+            return ImageDecoder.decodeBitmap(source, (decoder, info, src) -> {
+                int w = info.getSize().getWidth();
+                int h = info.getSize().getHeight();
+                int largest = Math.max(w, h);
+                if (largest > maxDim) {
+                    float scale = maxDim / (float) largest;
+                    decoder.setTargetSize(
+                            Math.max(1, Math.round(w * scale)),
+                            Math.max(1, Math.round(h * scale)));
+                }
+                decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+            });
+        } catch (OutOfMemoryError e) {
+            Log.e(TAG, "OOM decoding depth subject via ImageDecoder", e);
+            return null;
+        } catch (Exception e) {
+            return decodeBoundedFile(path, maxDim);
+        }
+    }
+
+    private Bitmap decodeBoundedFile(String path, int maxDim) {
+        if (path == null || path.isEmpty()) {
+            return null;
+        }
+        try {
+            BitmapFactory.Options boundsOpts = new BitmapFactory.Options();
+            boundsOpts.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(path, boundsOpts);
+            if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) {
+                return null;
+            }
+            BitmapFactory.Options decodeOpts = new BitmapFactory.Options();
+            decodeOpts.inSampleSize = calculateInSampleSize(
+                    boundsOpts.outWidth, boundsOpts.outHeight, maxDim);
+            return BitmapFactory.decodeFile(path, decodeOpts);
+        } catch (OutOfMemoryError e) {
+            Log.e(TAG, "OOM decoding bitmap file: " + path, e);
+            return null;
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to decode bitmap file: " + path, e);
+            return null;
+        }
+    }
+
+    private static final class DecodedBitmap {
+        final Bitmap bitmap;
+        final int origWidth;
+        final int origHeight;
+
+        DecodedBitmap(Bitmap bitmap, int origWidth, int origHeight) {
+            this.bitmap = bitmap;
+            this.origWidth = origWidth;
+            this.origHeight = origHeight;
+        }
+    }
+
+    private DecodedBitmap decodeBoundedFileDescriptor(FileDescriptor fd, int maxDim) {
+        if (fd == null) {
+            return null;
+        }
+        try {
+            BitmapFactory.Options boundsOpts = new BitmapFactory.Options();
+            boundsOpts.inJustDecodeBounds = true;
+            BitmapFactory.decodeFileDescriptor(fd, null, boundsOpts);
+            int origWidth = boundsOpts.outWidth;
+            int origHeight = boundsOpts.outHeight;
+            if (origWidth <= 0 || origHeight <= 0) {
+                return null;
+            }
+            Os.lseek(fd, 0, OsConstants.SEEK_SET);
+            BitmapFactory.Options decodeOpts = new BitmapFactory.Options();
+            decodeOpts.inSampleSize = calculateInSampleSize(origWidth, origHeight, maxDim);
+            Bitmap bmp = BitmapFactory.decodeFileDescriptor(fd, null, decodeOpts);
+            return bmp != null ? new DecodedBitmap(bmp, origWidth, origHeight) : null;
+        } catch (OutOfMemoryError e) {
+            Log.e(TAG, "OOM decoding wallpaper file descriptor", e);
+            return null;
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to decode wallpaper file descriptor", e);
+            return null;
+        }
+    }
+
+    private DecodedBitmap loadSystemWallpaperBitmap(int maxDim) {
         WallpaperManager wm = WallpaperManager.getInstance(mContext);
 
         if (wm == null) {
             return null;
         }
 
-        try {
-            ParcelFileDescriptor pfd =
-                    wm.getWallpaperFile(WallpaperManager.FLAG_LOCK);
-
-            if (pfd != null) {
-                Bitmap bmp = BitmapFactory.decodeFileDescriptor(
-                        pfd.getFileDescriptor());
-                pfd.close();
-
-                if (bmp != null) {
-                    return bmp;
+        if (wm.getWallpaperId(WallpaperManager.FLAG_LOCK) >= 0) {
+            try (ParcelFileDescriptor pfd =
+                    wm.getWallpaperFile(WallpaperManager.FLAG_LOCK)) {
+                if (pfd != null) {
+                    DecodedBitmap decoded =
+                            decodeBoundedFileDescriptor(pfd.getFileDescriptor(), maxDim);
+                    if (decoded != null) {
+                        return decoded;
+                    }
                 }
+            } catch (OutOfMemoryError e) {
+                Log.e(TAG, "OOM loading lock wallpaper", e);
+            } catch (Exception ignored) {
             }
-        } catch (Exception ignored) {
         }
 
-        try {
-            ParcelFileDescriptor pfd =
-                    wm.getWallpaperFile(WallpaperManager.FLAG_SYSTEM);
-
+        try (ParcelFileDescriptor pfd =
+                wm.getWallpaperFile(WallpaperManager.FLAG_SYSTEM)) {
             if (pfd != null) {
-                Bitmap bmp = BitmapFactory.decodeFileDescriptor(
-                        pfd.getFileDescriptor());
-                pfd.close();
-
-                if (bmp != null) {
-                    return bmp;
+                DecodedBitmap decoded =
+                        decodeBoundedFileDescriptor(pfd.getFileDescriptor(), maxDim);
+                if (decoded != null) {
+                    return decoded;
                 }
             }
+        } catch (OutOfMemoryError e) {
+            Log.e(TAG, "OOM loading system wallpaper", e);
         } catch (Exception ignored) {
         }
 
@@ -858,10 +1040,14 @@ public class WallpaperDepthUtils {
 
             if (drawable instanceof BitmapDrawable
                     && ((BitmapDrawable) drawable).getBitmap() != null) {
-                return ((BitmapDrawable) drawable)
-                        .getBitmap()
-                        .copy(Bitmap.Config.ARGB_8888, false);
+                Bitmap src = ((BitmapDrawable) drawable).getBitmap();
+                Bitmap copy = src.copy(Bitmap.Config.ARGB_8888, false);
+                if (copy != null) {
+                    return new DecodedBitmap(copy, copy.getWidth(), copy.getHeight());
+                }
             }
+        } catch (OutOfMemoryError e) {
+            Log.e(TAG, "OOM copying wallpaper drawable", e);
         } catch (Exception ignored) {
         }
 
@@ -872,9 +1058,13 @@ public class WallpaperDepthUtils {
                     "wallpaper.jpg");
 
             if (deFile.exists()) {
-                return BitmapFactory.decodeFile(
-                        deFile.getAbsolutePath());
+                Bitmap bmp = decodeBoundedFile(deFile.getAbsolutePath(), maxDim);
+                if (bmp != null) {
+                    return new DecodedBitmap(bmp, bmp.getWidth(), bmp.getHeight());
+                }
             }
+        } catch (OutOfMemoryError e) {
+            Log.e(TAG, "OOM loading DE wallpaper fallback", e);
         } catch (Exception ignored) {
         }
 
@@ -884,165 +1074,180 @@ public class WallpaperDepthUtils {
     private static final class WallpaperLayers {
         final Drawable background;
         final Drawable subject;
+        final Bitmap bgBitmap;
+        final Bitmap subjectBitmap;
 
-        WallpaperLayers(Drawable bg, Drawable fg) {
+        WallpaperLayers(Drawable bg, Drawable fg, Bitmap bgBitmap, Bitmap subjectBitmap) {
             this.background = bg;
             this.subject = fg;
+            this.bgBitmap = bgBitmap;
+            this.subjectBitmap = subjectBitmap;
         }
     }
 
-    private class LoadWallpaperTask
-            extends AsyncTask<Void, Void, WallpaperLayers> {
+    private void loadWallpaperAsync() {
+        if (mBgExecutor.isShutdown()) {
+            return;
+        }
+        final int generation = mLoadGeneration.incrementAndGet();
+        final String subjectPath = mWallpaperSubjectPath;
+        final int offsetX = mOffsetX;
+        final int offsetY = mOffsetY;
+        final int bottomFadePx = dpToPx(mBottomFadeDp);
+        final float fadeCurveExponent = computeFadeCurveExponent();
+        final int bottomInsetPx = dpToPx(mBottomInsetDp);
+        final int maxDim = getMaxDecodeDimension();
 
-        @Override
-        protected WallpaperLayers doInBackground(Void... voids) {
-            try {
-                Log.d(
-                        "LoadWallpaperTask",
-                        "Wallpaper path: " + mWallpaperSubjectPath);
+        mBgExecutor.execute(() -> {
+            if (generation != mLoadGeneration.get()) {
+                return;
+            }
+            WallpaperLayers layers = decodeWallpaperLayers(
+                    subjectPath, offsetX, offsetY, bottomFadePx,
+                    fadeCurveExponent, bottomInsetPx, maxDim);
+            mMainHandler.post(() -> applyLoadedLayers(generation, layers));
+        });
+    }
 
-                Bitmap bitmap =
-                        BitmapFactory.decodeFile(mWallpaperSubjectPath);
+    private WallpaperLayers decodeWallpaperLayers(
+            String subjectPath,
+            int offsetX,
+            int offsetY,
+            int bottomFadePx,
+            float fadeCurveExponent,
+            int bottomInsetPx,
+            int maxDim) {
+        Bitmap rawSubject = null;
+        Bitmap resizedSubject = null;
+        Bitmap bgRaw = null;
+        Bitmap resizedBg = null;
+        try {
+            Log.d(TAG, "Wallpaper path: " + subjectPath);
 
-                if (bitmap == null) {
-                    Log.d(
-                            "LoadWallpaperTask",
-                            "Failed to decode bitmap from file");
-                    return null;
-                }
+            rawSubject = decodeSubjectBitmap(subjectPath, maxDim);
 
-                Bitmap resizedBitmap =
-                        getResizedBitmap(bitmap, mOffsetX, mOffsetY);
+            if (rawSubject == null) {
+                Log.d(TAG, "Failed to decode bitmap from file");
+                return null;
+            }
 
-                Log.i("WallpaperDepthUtils", "=== LOAD SUBJECT DIAGNOSTIC ===");
-                Log.i("WallpaperDepthUtils", "subject raw file: width=" + bitmap.getWidth() + ", height=" + bitmap.getHeight());
-                Log.i("WallpaperDepthUtils", "subject resized: width=" + (resizedBitmap != null ? resizedBitmap.getWidth() : 0)
-                        + ", height=" + (resizedBitmap != null ? resizedBitmap.getHeight() : 0)
-                        + ", mOffsetX=" + mOffsetX + ", mOffsetY=" + mOffsetY);
-                Log.i("WallpaperDepthUtils", "===============================");
+            resizedSubject = getResizedBitmap(rawSubject, offsetX, offsetY);
 
-                if (resizedBitmap == null) {
-                    Log.d(
-                            "LoadWallpaperTask",
-                            "Failed to decode resized bitmap from file");
-                    return null;
-                }
+            Log.i(TAG, "=== LOAD SUBJECT DIAGNOSTIC ===");
+            Log.i(TAG, "subject raw file: width=" + rawSubject.getWidth()
+                    + ", height=" + rawSubject.getHeight());
+            Log.i(TAG, "subject resized: width="
+                    + (resizedSubject != null ? resizedSubject.getWidth() : 0)
+                    + ", height="
+                    + (resizedSubject != null ? resizedSubject.getHeight() : 0)
+                    + ", offsetX=" + offsetX + ", offsetY=" + offsetY);
+            Log.i(TAG, "===============================");
 
-                if (mWallpaperBitmap != null) {
-                    mWallpaperBitmap = null;
-                }
+            if (rawSubject != resizedSubject && !rawSubject.isRecycled()) {
+                rawSubject.recycle();
+            }
+            rawSubject = null;
 
-                mWallpaperBitmap = resizedBitmap;
+            if (resizedSubject == null) {
+                Log.d(TAG, "Failed to decode resized bitmap from file");
+                return null;
+            }
 
-                Drawable bitmapDrawable =
-                        new FadeBottomDrawable(
-                                mWallpaperBitmap,
-                                dpToPx(mBottomFadeDp));
+            FadeBottomDrawable subjectDrawable =
+                    new FadeBottomDrawable(resizedSubject, bottomFadePx);
+            subjectDrawable.setFadeCurveExponent(fadeCurveExponent);
+            subjectDrawable.setBottomInsetPx(bottomInsetPx);
+            subjectDrawable.setAlpha(255);
 
-                ((FadeBottomDrawable) bitmapDrawable)
-                        .setFadeCurveExponent(
-                                computeFadeCurveExponent());
+            Drawable backgroundDrawable = null;
+            DecodedBitmap bgDecoded = loadSystemWallpaperBitmap(maxDim);
 
-                ((FadeBottomDrawable) bitmapDrawable)
-                        .setBottomInsetPx(
-                                dpToPx(mBottomInsetDp));
-
-                bitmapDrawable.setAlpha(255);
-
-                Drawable backgroundDrawable = null;
-                Bitmap bgRaw = loadSystemWallpaperBitmap();
-
+            if (bgDecoded != null && bgDecoded.bitmap != null) {
+                bgRaw = cropToDisplay(bgDecoded.bitmap, bgDecoded.origWidth, bgDecoded.origHeight);
                 if (bgRaw != null) {
-                    bgRaw = cropToDisplay(bgRaw);
-                    Bitmap resizedBg =
-                            getResizedBitmap(
-                                    bgRaw,
-                                    mOffsetX,
-                                    mOffsetY);
+                    resizedBg = getResizedBitmap(bgRaw, offsetX, offsetY);
+                    if (bgRaw != resizedBg && !bgRaw.isRecycled()) {
+                        bgRaw.recycle();
+                    }
+                    bgRaw = null;
 
                     if (resizedBg != null) {
-                        if (mBackgroundBitmap != null) {
-                            mBackgroundBitmap = null;
-                        }
-
-                        mBackgroundBitmap = resizedBg;
-
                         backgroundDrawable =
-                                new BitmapDrawable(
-                                        mContext.getResources(),
-                                        mBackgroundBitmap);
-
+                                new BitmapDrawable(mContext.getResources(), resizedBg);
                         backgroundDrawable.setAlpha(255);
                     }
                 }
-
-                return new WallpaperLayers(
-                        backgroundDrawable,
-                        bitmapDrawable);
-
-            } catch (OutOfMemoryError e) {
-                Log.e(
-                        "LoadWallpaperTask",
-                        "Out of memory error",
-                        e);
-                return null;
-
-            } catch (Exception e) {
-                Log.e(
-                        "LoadWallpaperTask",
-                        "Error loading wallpaper",
-                        e);
-                return null;
             }
+
+            return new WallpaperLayers(
+                    backgroundDrawable,
+                    subjectDrawable,
+                    resizedBg,
+                    resizedSubject);
+        } catch (OutOfMemoryError e) {
+            Log.e(TAG, "Out of memory loading depth wallpaper", e);
+            recycleQuietly(rawSubject);
+            recycleQuietly(resizedSubject);
+            recycleQuietly(bgRaw);
+            recycleQuietly(resizedBg);
+            return null;
+        } catch (Exception e) {
+            Log.e(TAG, "Error loading depth wallpaper", e);
+            recycleQuietly(rawSubject);
+            recycleQuietly(resizedSubject);
+            recycleQuietly(bgRaw);
+            recycleQuietly(resizedBg);
+            return null;
+        }
+    }
+
+    private static void recycleQuietly(Bitmap bitmap) {
+        if (bitmap != null && !bitmap.isRecycled()) {
+            bitmap.recycle();
+        }
+    }
+
+    private void applyLoadedLayers(int generation, WallpaperLayers layers) {
+        if (generation != mLoadGeneration.get()) {
+            if (layers != null) {
+                recycleQuietly(layers.subjectBitmap);
+                recycleQuietly(layers.bgBitmap);
+            }
+            return;
+        }
+        if (layers == null || layers.subject == null || layers.subjectBitmap == null) {
+            Log.d(
+                    TAG,
+                    "decodeFile returned nothing, skipping application of subject as background");
+            mWallpaperLoaded = false;
+            return;
         }
 
-        @Override
-        protected void onPostExecute(WallpaperLayers layers) {
-            if (layers == null
-                    || layers.subject == null
-                    || mWallpaperBitmap == null) {
-                Log.d(
-                        "LoadWallpaperTask",
-                        "decodeFile returned nothing, skipping "
-                                + "application of subject as background");
-                mWallpaperLoaded = false;
-                return;
-            }
-
-            if (mLockScreenBackground != null
-                    && layers.background != null) {
-                mLockScreenBackground.setBackground(
-                        layers.background);
-            }
-
-            if (mLockScreenSubject != null
-                    && layers.subject != null) {
-                mLockScreenSubject.setBackground(
-                        layers.subject);
-
-                mLockScreenSubject.getBackground()
-                        .setAlpha(mDWallOpacity);
-
-                Log.d(
-                        "LoadWallpaperTask",
-                        "Subject Loaded!");
-
-                updateSpatialEffectActive();
-
-            } else {
-                updateDepthWallpaperVisibility();
-            }
+        mWallpaperBitmap = layers.subjectBitmap;
+        if (layers.bgBitmap != null) {
+            mBackgroundBitmap = layers.bgBitmap;
         }
 
-        @Override
-        protected void onCancelled() {
-            super.onCancelled();
-            mWallpaperBitmap = null;
-            mBackgroundBitmap = null;
+        if (mLockScreenBackground != null && layers.background != null) {
+            mLockScreenBackground.setBackground(layers.background);
+        }
+
+        if (mLockScreenSubject != null && layers.subject != null) {
+            mLockScreenSubject.setBackground(layers.subject);
+            mLockScreenSubject.getBackground().setAlpha(mDWallOpacity);
+
+            Log.d(TAG, "Subject Loaded!");
+
+            updateSpatialEffectActive();
+        } else {
+            updateDepthWallpaperVisibility();
         }
     }
 
     public void onDetachedFromWindow() {
+        mLoadGeneration.incrementAndGet();
+        mMainHandler.removeCallbacksAndMessages(null);
+        mBgExecutor.shutdownNow();
         if (mTunerService != null) {
             mTunerService.removeTunable(mTunable);
         }
