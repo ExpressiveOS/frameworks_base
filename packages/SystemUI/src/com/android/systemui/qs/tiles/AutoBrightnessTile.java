@@ -22,13 +22,13 @@ import static com.android.internal.logging.MetricsLogger.VIEW_UNKNOWN;
 import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.UserHandle;
 import android.provider.Settings;
 import android.service.quicksettings.Tile;
 
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.ServiceConnection;
-import android.os.Handler;
 import android.os.IBinder;
 import android.os.Message;
 import android.os.Messenger;
@@ -116,13 +116,14 @@ public class AutoBrightnessTile extends QSTileImpl<BooleanState> {
     }
 
     private void setEnabled(boolean enabled) {
-        Settings.System.putInt(mContext.getContentResolver(), SYSTEM_KEY,
-                enabled ? SCREEN_BRIGHTNESS_MODE_AUTOMATIC : DEFAULT_VALUE);
+        Settings.System.putIntForUser(mContext.getContentResolver(), SYSTEM_KEY,
+                enabled ? SCREEN_BRIGHTNESS_MODE_AUTOMATIC : DEFAULT_VALUE,
+                UserHandle.USER_CURRENT);
     }
 
     private boolean isChecked() {
-        return Settings.System.getInt(mContext.getContentResolver(),
-                SYSTEM_KEY, DEFAULT_VALUE) != DEFAULT_VALUE;
+        return Settings.System.getIntForUser(mContext.getContentResolver(),
+                SYSTEM_KEY, DEFAULT_VALUE, UserHandle.USER_CURRENT) != DEFAULT_VALUE;
     }
 
     @Override

@@ -24,16 +24,18 @@ import android.content.IntentFilter;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.ConnectivityManager;
-import android.net.NetworkInfo;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
-import android.os.PowerManager;
 import android.os.UserHandle;
 import android.provider.Settings;
+import android.util.DisplayMetrics;
 import android.util.Log;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -53,8 +55,12 @@ public class LockGlympsService extends Service {
     private static final String TAG = "LockGlympsService";
     private static final int MAX_CACHE_SIZE = 10;
     private static final long MIN_TIMER_INTERVAL_MS = 60_000L;
-    private static final int CONNECTION_TIMEOUT = 15000;
-    private static final int READ_TIMEOUT = 15000;
+    private static final int CONNECTION_TIMEOUT = 10_000;
+    private static final int READ_TIMEOUT = 10_000;
+    private static final int MAX_RESPONSE_BYTES = 10 * 1024 * 1024; // 10 MiB hard cap
+    private static final int MAX_REDIRECTS = 3;
+    private static final int MIN_DECODE_BOUND = 1024;
+    private static final int MAX_DECODE_BOUND = 4096;
     private static final int SCREEN_ON_DELAY = 800;
     private static final int SCREEN_OFF_DELAY = 450;
 
@@ -74,7 +80,6 @@ public class LockGlympsService extends Service {
     private static final int TARGET_BOTH = 2;
 
     private final AtomicBoolean mDestroyed = new AtomicBoolean(false);
-    private final Object mWakeLockLock = new Object();
 
     private WallpaperManager mWallpaperManager;
     private ExecutorService mExecutor;
@@ -82,7 +87,6 @@ public class LockGlympsService extends Service {
     private File mCacheDir;
     private Random mRandom;
     private ScreenStateReceiver mScreenReceiver;
-    private PowerManager.WakeLock mWakeLock;
     private Runnable mTimerRunnable;
 
     private volatile boolean mEnabled = false;
@@ -110,12 +114,6 @@ public class LockGlympsService extends Service {
         mCacheDir = new File(getCacheDir(), "lock_glymps");
         if (!mCacheDir.exists()) {
             mCacheDir.mkdirs();
-        }
-
-        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-        if (pm != null) {
-            mWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, TAG + ":WallpaperChange");
-            mWakeLock.setReferenceCounted(false);
         }
 
         loadSettings();
@@ -238,37 +236,11 @@ public class LockGlympsService extends Service {
         if (mExecutor != null) {
             mExecutor.shutdownNow();
         }
-
-        releaseWakeLockSafely();
     }
 
     @Override
     public IBinder onBind(Intent intent) {
         return null;
-    }
-
-    private void acquireWakeLockSafely(long timeoutMs) {
-        synchronized (mWakeLockLock) {
-            if (mWakeLock != null && !mDestroyed.get()) {
-                try {
-                    mWakeLock.acquire(timeoutMs);
-                } catch (Exception e) {
-                    Log.e(TAG, "Failed to acquire wake lock", e);
-                }
-            }
-        }
-    }
-
-    private void releaseWakeLockSafely() {
-        synchronized (mWakeLockLock) {
-            if (mWakeLock != null && mWakeLock.isHeld()) {
-                try {
-                    mWakeLock.release();
-                } catch (Exception e) {
-                    Log.e(TAG, "Failed to release wake lock", e);
-                }
-            }
-        }
     }
 
     private void loadSettings() {
@@ -347,10 +319,88 @@ public class LockGlympsService extends Service {
         ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
         if (cm == null) return false;
 
-        NetworkInfo activeNetwork = cm.getActiveNetworkInfo();
-        return activeNetwork != null
-                && activeNetwork.isConnected()
-                && activeNetwork.getType() == ConnectivityManager.TYPE_WIFI;
+        Network activeNetwork = cm.getActiveNetwork();
+        if (activeNetwork == null) return false;
+
+        NetworkCapabilities caps = cm.getNetworkCapabilities(activeNetwork);
+        return caps != null
+                && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+    }
+
+    private int getMaxDecodeDimension() {
+        try {
+            DisplayMetrics dm = getResources().getDisplayMetrics();
+            if (dm != null) {
+                int maxDim = Math.max(dm.widthPixels, dm.heightPixels);
+                if (maxDim > 0) {
+                    return Math.max(MIN_DECODE_BOUND, Math.min(maxDim, MAX_DECODE_BOUND));
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return 2048;
+    }
+
+    private static int calculateInSampleSize(int width, int height, int maxDim) {
+        int inSampleSize = 1;
+        if (width <= 0 || height <= 0 || maxDim <= 0) {
+            return inSampleSize;
+        }
+        while ((width / inSampleSize) > maxDim || (height / inSampleSize) > maxDim) {
+            inSampleSize *= 2;
+        }
+        return inSampleSize;
+    }
+
+    private Bitmap decodeBoundedBitmap(byte[] data) {
+        if (data == null || data.length == 0) {
+            return null;
+        }
+        int maxDim = getMaxDecodeDimension();
+        try {
+            BitmapFactory.Options boundsOpts = new BitmapFactory.Options();
+            boundsOpts.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(data, 0, data.length, boundsOpts);
+            if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) {
+                return null;
+            }
+            BitmapFactory.Options decodeOpts = new BitmapFactory.Options();
+            decodeOpts.inSampleSize = calculateInSampleSize(
+                    boundsOpts.outWidth, boundsOpts.outHeight, maxDim);
+            return BitmapFactory.decodeByteArray(data, 0, data.length, decodeOpts);
+        } catch (OutOfMemoryError e) {
+            Log.e(TAG, "OOM decoding downloaded wallpaper", e);
+            return null;
+        } catch (Exception e) {
+            Log.e(TAG, "Error decoding downloaded wallpaper", e);
+            return null;
+        }
+    }
+
+    private Bitmap decodeBoundedBitmap(File file) {
+        if (file == null || !file.exists()) {
+            return null;
+        }
+        int maxDim = getMaxDecodeDimension();
+        try {
+            BitmapFactory.Options boundsOpts = new BitmapFactory.Options();
+            boundsOpts.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(file.getPath(), boundsOpts);
+            if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) {
+                return null;
+            }
+            BitmapFactory.Options decodeOpts = new BitmapFactory.Options();
+            decodeOpts.inSampleSize = calculateInSampleSize(
+                    boundsOpts.outWidth, boundsOpts.outHeight, maxDim);
+            return BitmapFactory.decodeFile(file.getPath(), decodeOpts);
+        } catch (OutOfMemoryError e) {
+            Log.e(TAG, "OOM decoding wallpaper file: " + file.getPath(), e);
+            return null;
+        } catch (Exception e) {
+            Log.e(TAG, "Error decoding wallpaper file: " + file.getPath(), e);
+            return null;
+        }
     }
 
     private void preFetchWallpapers() {
@@ -387,45 +437,92 @@ public class LockGlympsService extends Service {
         if (mDestroyed.get() || !mEnabled) {
             return null;
         }
-        String url = getWallpaperUrl();
-        if (url == null) {
+        String urlStr = getWallpaperUrl();
+        if (urlStr == null) {
             Log.w(TAG, "No URL available");
             return null;
         }
 
-        HttpURLConnection connection = null;
-        InputStream input = null;
-
         try {
-            connection = (HttpURLConnection) new URL(url).openConnection();
-            connection.setDoInput(true);
-            connection.setConnectTimeout(CONNECTION_TIMEOUT);
-            connection.setReadTimeout(READ_TIMEOUT);
-            connection.setRequestProperty("User-Agent", "LockGlymps/1.0");
-            connection.connect();
+            URL currentUrl = new URL(urlStr);
+            for (int redirect = 0; redirect <= MAX_REDIRECTS; redirect++) {
+                if (mDestroyed.get() || !mEnabled) {
+                    return null;
+                }
+                if (!"https".equalsIgnoreCase(currentUrl.getProtocol())) {
+                    Log.w(TAG, "Rejecting non-HTTPS wallpaper URL scheme: "
+                            + currentUrl.getProtocol());
+                    return null;
+                }
 
-            int responseCode = connection.getResponseCode();
-            if (responseCode != HttpURLConnection.HTTP_OK) {
-                Log.e(TAG, "HTTP error code: " + responseCode);
-                return null;
+                HttpURLConnection connection = null;
+                try {
+                    connection = (HttpURLConnection) currentUrl.openConnection();
+                    connection.setInstanceFollowRedirects(false);
+                    connection.setDoInput(true);
+                    connection.setConnectTimeout(CONNECTION_TIMEOUT);
+                    connection.setReadTimeout(READ_TIMEOUT);
+                    connection.setRequestProperty("User-Agent", "LockGlymps/1.0");
+                    connection.connect();
+
+                    int responseCode = connection.getResponseCode();
+                    if (responseCode == HttpURLConnection.HTTP_MOVED_PERM
+                            || responseCode == HttpURLConnection.HTTP_MOVED_TEMP
+                            || responseCode == HttpURLConnection.HTTP_SEE_OTHER
+                            || responseCode == 307
+                            || responseCode == 308) {
+                        String location = connection.getHeaderField("Location");
+                        if (location == null || location.isEmpty()) {
+                            return null;
+                        }
+                        currentUrl = new URL(currentUrl, location);
+                        continue;
+                    }
+
+                    if (responseCode != HttpURLConnection.HTTP_OK) {
+                        Log.e(TAG, "HTTP error code: " + responseCode);
+                        return null;
+                    }
+
+                    long contentLength = connection.getContentLengthLong();
+                    if (contentLength > MAX_RESPONSE_BYTES) {
+                        Log.w(TAG, "Wallpaper response exceeds byte cap: " + contentLength);
+                        return null;
+                    }
+
+                    ByteArrayOutputStream out = new ByteArrayOutputStream();
+                    byte[] buf = new byte[8192];
+                    int totalRead = 0;
+                    try (InputStream input = connection.getInputStream()) {
+                        int read;
+                        while ((read = input.read(buf)) != -1) {
+                            if (mDestroyed.get() || !mEnabled) {
+                                return null;
+                            }
+                            if (totalRead + read > MAX_RESPONSE_BYTES) {
+                                Log.w(TAG, "Wallpaper stream exceeded byte cap");
+                                return null;
+                            }
+                            out.write(buf, 0, read);
+                            totalRead += read;
+                        }
+                    }
+
+                    return decodeBoundedBitmap(out.toByteArray());
+                } finally {
+                    if (connection != null) {
+                        connection.disconnect();
+                    }
+                }
             }
-
-            input = connection.getInputStream();
-            return BitmapFactory.decodeStream(input);
+            Log.w(TAG, "Exceeded maximum HTTPS redirects downloading wallpaper");
+            return null;
+        } catch (OutOfMemoryError e) {
+            Log.e(TAG, "OOM downloading wallpaper", e);
+            return null;
         } catch (Exception e) {
             Log.e(TAG, "Error downloading wallpaper", e);
             return null;
-        } finally {
-            if (input != null) {
-                try {
-                    input.close();
-                } catch (IOException e) {
-                    Log.e(TAG, "Error closing input stream", e);
-                }
-            }
-            if (connection != null) {
-                connection.disconnect();
-            }
         }
     }
 
@@ -508,14 +605,13 @@ public class LockGlympsService extends Service {
             return;
         }
 
-        acquireWakeLockSafely(10000L);
         Bitmap bitmap = null;
 
         try {
             if (mWallpaperSource == 2) {
                 File localFile = getLocalWallpaper();
                 if (localFile != null) {
-                    bitmap = BitmapFactory.decodeFile(localFile.getPath());
+                    bitmap = decodeBoundedBitmap(localFile);
                 }
             } else {
                 File[] cachedFiles = mCacheDir.listFiles();
@@ -530,7 +626,7 @@ public class LockGlympsService extends Service {
                     File wallpaperFile = cachedFiles[mCurrentIndex];
                     mCurrentIndex++;
 
-                    bitmap = BitmapFactory.decodeFile(wallpaperFile.getPath());
+                    bitmap = decodeBoundedBitmap(wallpaperFile);
                     if (bitmap != null) {
                         wallpaperFile.delete();
                         if (!mDestroyed.get() && mEnabled && !mExecutor.isShutdown()) {
@@ -545,13 +641,14 @@ public class LockGlympsService extends Service {
             if (bitmap != null && !mDestroyed.get() && mEnabled) {
                 setWallpaperFromBitmap(bitmap);
             }
+        } catch (OutOfMemoryError e) {
+            Log.e(TAG, "OOM changing wallpaper", e);
         } catch (Exception e) {
             Log.e(TAG, "Error changing wallpaper", e);
         } finally {
             if (bitmap != null) {
                 bitmap.recycle();
             }
-            releaseWakeLockSafely();
         }
     }
 

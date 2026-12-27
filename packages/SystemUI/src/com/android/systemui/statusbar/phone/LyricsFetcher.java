@@ -64,6 +64,7 @@ public class LyricsFetcher {
     private static final long RETRY_DELAY_MS = 4000L;
     private static final int MAX_RETRIES = 2;
     private static final int MAX_RESPONSE_CHARS = 256 * 1024;
+    private static final long MAX_RESPONSE_BYTES = 512L * 1024L;
 
     private static volatile LyricsFetcher sInstance;
     private volatile HttpURLConnection mInFlightConnection;
@@ -257,7 +258,8 @@ public class LyricsFetcher {
             IntentFilter filter = new IntentFilter();
             filter.addAction(Intent.ACTION_SCREEN_OFF);
             filter.addAction(Intent.ACTION_SCREEN_ON);
-            mContext.registerReceiver(mScreenReceiver, filter, null, mMainHandler);
+            mContext.registerReceiver(
+                    mScreenReceiver, filter, null, mMainHandler, Context.RECEIVER_NOT_EXPORTED);
             mScreenReceiverRegistered = true;
         }
         ComponentName listenerComponent =
@@ -388,7 +390,12 @@ public class LyricsFetcher {
 
             String query = URLEncoder.encode(artist + " " + song, "UTF-8");
             URL url = new URL(LRCLIB_URL + query);
+            if (!"https".equalsIgnoreCase(url.getProtocol())) {
+                failed = true;
+                return;
+            }
             conn = (HttpURLConnection) url.openConnection();
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(5000);
             conn.setReadTimeout(5000);
@@ -397,7 +404,12 @@ public class LyricsFetcher {
             mInFlightConnection = conn;
             if (generation != mFetchGeneration.get()) return;
 
-            if (conn.getResponseCode() == 200) {
+            if (conn.getResponseCode() == HttpURLConnection.HTTP_OK) {
+                long contentLength = conn.getContentLengthLong();
+                if (contentLength > MAX_RESPONSE_BYTES) {
+                    failed = true;
+                    return;
+                }
                 StringBuilder sb = new StringBuilder();
                 boolean exceededCap = false;
                 try (BufferedReader reader = new BufferedReader(
@@ -433,6 +445,9 @@ public class LyricsFetcher {
             } else {
                 failed = true;
             }
+        } catch (OutOfMemoryError e) {
+            Log.e(TAG, "OOM fetching lyrics", e);
+            failed = (generation == mFetchGeneration.get());
         } catch (Exception e) {
             if (generation == mFetchGeneration.get() && DEBUG) Log.e(TAG, "Failed to fetch lyrics", e);
             failed = (generation == mFetchGeneration.get());

@@ -275,7 +275,8 @@ public class AutoAODService extends SystemService {
             Slog.v(TAG, "Registering mTimeChangedReceiver");
             final IntentFilter intentFilter = new IntentFilter(Intent.ACTION_TIME_CHANGED);
             intentFilter.addAction(Intent.ACTION_TIMEZONE_CHANGED);
-            mContext.registerReceiver(mTimeChangedReceiver, intentFilter);
+            mContext.registerReceiver(
+                    mTimeChangedReceiver, intentFilter, Context.RECEIVER_NOT_EXPORTED);
             mTimeRegistered = true;
             return;
         }

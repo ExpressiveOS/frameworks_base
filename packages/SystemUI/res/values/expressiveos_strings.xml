@@ -315,6 +315,12 @@
     <string name="quick_settings_extreme_charging_unplugged">Plug in charger</string>
     <string name="quick_settings_extreme_charging_unavailable">Available below 50%</string>
 
+    <!-- Bypass Charging Tile -->
+    <string name="quick_settings_bypass_charging_label">Bypass Charging</string>
+    <string name="quick_settings_bypass_charging_on">On</string>
+    <string name="quick_settings_bypass_charging_off">Off</string>
+    <string name="quick_settings_bypass_charging_unplugged">Plug in charger</string>
+
     <!-- Notification counter -->
     <string name="status_bar_notification_info_overflow" translatable="false">\u221E</string>
 

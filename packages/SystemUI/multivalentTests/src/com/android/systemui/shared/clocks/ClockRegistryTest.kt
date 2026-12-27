@@ -300,7 +300,44 @@ class ClockRegistryTest : SysuiTestCase() {
         assertEquals(pickerConfig, registry.getClockPickerConfig("clock_1"))
         assertEquals(pickerConfig, registry.getClockPickerConfig("clock_2"))
         verify(lifecycle1, never()).unloadPlugin()
-        verify(lifecycle2, times(2)).unloadPlugin()
+        verify(lifecycle2, times(1)).unloadPlugin()
+    }
+
+    @Test
+    fun detachedManager_lateLoadIgnored_doesNotRegisterClocks() {
+        val plugin = FakeClockPlugin().addClock("clock_late")
+        val lifecycle = spy(FakeLifecycle("late", plugin))
+
+        pluginListener.onPluginDetached(lifecycle)
+        pluginListener.onPluginLoaded(plugin, mockContext, lifecycle)
+
+        assertEquals(setOf(ClockMetadata(DEFAULT_CLOCK_ID)), registry.getClocks().toSet())
+        verify(lifecycle, times(1)).unloadPlugin()
+    }
+
+    @Test
+    fun samePackageNewManager_replacesStaleClocks() {
+        val pluginOld = FakeClockPlugin().addClock("clock_a")
+        val lifecycleOld =
+            spy(FakeLifecycle(ComponentName("com.example.clock", "ClockOld"), pluginOld))
+
+        val pluginNew = FakeClockPlugin().addClock("clock_a", { mockClock }).addClock("clock_b")
+        val lifecycleNew =
+            spy(FakeLifecycle(ComponentName("com.example.clock", "ClockNew"), pluginNew))
+
+        pluginListener.onPluginLoaded(pluginOld, mockContext, lifecycleOld)
+        pluginListener.onPluginLoaded(pluginNew, mockContext, lifecycleNew)
+
+        assertEquals(
+            setOf(
+                ClockMetadata(DEFAULT_CLOCK_ID),
+                ClockMetadata("clock_a"),
+                ClockMetadata("clock_b"),
+            ),
+            registry.getClocks().toSet(),
+        )
+        assertEquals(mockClock, registry.createExampleClock(mockContext, "clock_a"))
+        verify(lifecycleNew, never()).unloadPlugin()
     }
 
     @Test
