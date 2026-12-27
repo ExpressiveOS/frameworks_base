@@ -50,8 +50,21 @@ class GameStateDispatcher {
     private static final String KEY_SAVED_CHARGE_LIMIT = "ax_gaming_saved_charge_limit";
     private static final String KEY_POWER_MODE_PERF_BY_USER = "power_mode_perf_by_user";
     private static final String KEY_POWER_MODE_PERF = "persist.sys.power_mode_perf";
+    // Shared 1:1 with Settings ChargingControlHal & SystemUI BypassChargingTile.
+    private static final String KEY_CHARGE_OPTIMIZATION_MODE =
+            Settings.Secure.CHARGE_OPTIMIZATION_MODE;
+    private static final String KEY_EOS_CHARGING_ENABLED = "eos_charging_control_enabled";
+    private static final String KEY_EOS_CHARGING_LIMIT = "eos_charging_control_limit";
+    private static final String KEY_EOS_CHARGING_BYPASS = "eos_charging_control_bypass";
     private static final String CHARGING_CONTROL_SERVICE = IChargingControl.DESCRIPTOR + "/default";
     private static final int DEFAULT_CHARGE_LIMIT = 100;
+    private static final int MIN_MANUAL_LIMIT_PERCENT = 50;
+    private static final int MAX_MANUAL_LIMIT_PERCENT = 95;
+    private static final int DEFAULT_MANUAL_LIMIT_PERCENT = 80;
+    private static final int LIMIT_STEP = 5;
+    private static final int LIMIT_HYSTERESIS = 5;
+    private static final int MIN_BYPASS_LEVEL_PERCENT = 20;
+    private static final int MAX_BYPASS_LEVEL_PERCENT = 99;
 
     private final Context mContext;
     private final IActivityManager mActivityManager;
@@ -88,12 +101,10 @@ class GameStateDispatcher {
             final int savedLimit = Settings.Secure.getIntForUser(
                     mContext.getContentResolver(), KEY_SAVED_CHARGE_LIMIT, -1,
                     UserHandle.USER_CURRENT);
-            if (savedLimit > 0) {
-                setSmartChargeLevel(savedLimit);
+            if (savedLimit > 0 || bypassChargeEnabled()) {
+                restoreChargingAfterGame(savedLimit > 0 ? savedLimit : DEFAULT_CHARGE_LIMIT);
                 Settings.Secure.putIntForUser(mContext.getContentResolver(),
                         KEY_SAVED_CHARGE_LIMIT, -1, UserHandle.USER_CURRENT);
-            } else if (bypassChargeEnabled()) {
-                setSmartChargeLevel(DEFAULT_CHARGE_LIMIT);
             }
             mBypassChargeActive = false;
         }
@@ -149,14 +160,21 @@ class GameStateDispatcher {
 
     private void updateBypassCharge(boolean active) {
         if (active) {
-            if (!bypassChargeEnabled()) {
+            if (!bypassChargeEnabled() || mBypassChargeActive) {
+                return;
+            }
+            // Yield to stock 80% Charging Optimization or manual Bypass Charging so we never
+            // fight over charger sysfs nodes or clobber user-managed state on exit.
+            if (isStockChargingOptimizationActive() || isManualBypassActive()) {
                 return;
             }
             mChargeControlLimit = getChargingLimit();
+            if (!applyGameBypassToHal()) {
+                return;
+            }
             Settings.Secure.putIntForUser(mContext.getContentResolver(), KEY_SAVED_CHARGE_LIMIT,
                     mWasChargingControlEnabled ? mChargeControlLimit : DEFAULT_CHARGE_LIMIT,
                     UserHandle.USER_CURRENT);
-            setSmartChargeLevel(batteryLevel());
             mBypassChargeActive = true;
             return;
         }
@@ -164,10 +182,106 @@ class GameStateDispatcher {
         if (!mBypassChargeActive) {
             return;
         }
-        setSmartChargeLevel(mWasChargingControlEnabled ? mChargeControlLimit : DEFAULT_CHARGE_LIMIT);
+        restoreChargingAfterGame(
+                mWasChargingControlEnabled ? mChargeControlLimit : DEFAULT_CHARGE_LIMIT);
         Settings.Secure.putIntForUser(mContext.getContentResolver(), KEY_SAVED_CHARGE_LIMIT,
                 -1, UserHandle.USER_CURRENT);
         mBypassChargeActive = false;
+    }
+
+    private boolean isStockChargingOptimizationActive() {
+        return Settings.Secure.getIntForUser(mContext.getContentResolver(),
+                KEY_CHARGE_OPTIMIZATION_MODE, 0, UserHandle.USER_CURRENT) != 0;
+    }
+
+    private boolean isManualChargingControlEnabled() {
+        return Settings.Secure.getIntForUser(mContext.getContentResolver(),
+                KEY_EOS_CHARGING_ENABLED, 0, UserHandle.USER_CURRENT) != 0;
+    }
+
+    private boolean isManualBypassActive() {
+        return !isStockChargingOptimizationActive()
+                && isManualChargingControlEnabled()
+                && Settings.Secure.getIntForUser(mContext.getContentResolver(),
+                        KEY_EOS_CHARGING_BYPASS, 0, UserHandle.USER_CURRENT) != 0;
+    }
+
+    private int getManualChargingLimitPercent() {
+        final int raw = Settings.Secure.getIntForUser(mContext.getContentResolver(),
+                KEY_EOS_CHARGING_LIMIT, DEFAULT_MANUAL_LIMIT_PERCENT, UserHandle.USER_CURRENT);
+        final int clamped = Math.max(MIN_MANUAL_LIMIT_PERCENT,
+                Math.min(MAX_MANUAL_LIMIT_PERCENT, raw));
+        final int steps = (clamped - MIN_MANUAL_LIMIT_PERCENT + LIMIT_STEP / 2) / LIMIT_STEP;
+        return Math.max(MIN_MANUAL_LIMIT_PERCENT,
+                Math.min(MAX_MANUAL_LIMIT_PERCENT, MIN_MANUAL_LIMIT_PERCENT + steps * LIMIT_STEP));
+    }
+
+    private static boolean supportsHardwareBypassOrToggle(int mode) {
+        return (mode & (ChargingControlSupportedMode.BYPASS
+                | ChargingControlSupportedMode.TOGGLE)) != 0;
+    }
+
+    private static boolean supportsLimit(int mode) {
+        return (mode & ChargingControlSupportedMode.LIMIT) != 0;
+    }
+
+    private boolean applyGameBypassToHal() {
+        IChargingControl hal = null;
+        try {
+            hal = getChargingControl();
+            if (hal == null) {
+                return false;
+            }
+            final int mode = hal.getSupportedMode();
+            if (supportsHardwareBypassOrToggle(mode)) {
+                hal.setChargingEnabled(false);
+                return true;
+            }
+            if (supportsLimit(mode)) {
+                final int level = batteryLevel();
+                final int holdLevel = level > 0
+                        ? Math.max(MIN_BYPASS_LEVEL_PERCENT,
+                                Math.min(MAX_BYPASS_LEVEL_PERCENT, level))
+                        : DEFAULT_MANUAL_LIMIT_PERCENT;
+                setSmartChargeLevelLocked(hal, holdLevel);
+                return true;
+            }
+        } catch (RemoteException e) {
+            clearChargingControlIfMatching(hal);
+            Slog.w(TAG, "Failed to apply game bypass charging", e);
+        } catch (Exception e) {
+            Slog.w(TAG, "Failed to apply game bypass charging", e);
+        }
+        return false;
+    }
+
+    private void restoreChargingAfterGame(int fallbackLimit) {
+        // Respect stock 80% Charging Optimization or manual Bypass Charging enabled mid-game.
+        if (isStockChargingOptimizationActive() || isManualBypassActive()) {
+            return;
+        }
+        IChargingControl hal = null;
+        try {
+            hal = getChargingControl();
+            if (hal == null) {
+                return;
+            }
+            final int mode = hal.getSupportedMode();
+            if (supportsHardwareBypassOrToggle(mode)) {
+                hal.setChargingEnabled(true);
+            }
+            if (supportsLimit(mode)) {
+                final int targetLimit = isManualChargingControlEnabled()
+                        ? getManualChargingLimitPercent()
+                        : fallbackLimit;
+                setSmartChargeLevelLocked(hal, targetLimit);
+            }
+        } catch (RemoteException e) {
+            clearChargingControlIfMatching(hal);
+            Slog.w(TAG, "Failed to restore charging control after game", e);
+        } catch (Exception e) {
+            Slog.w(TAG, "Failed to restore charging control after game", e);
+        }
     }
 
     private boolean bypassChargeEnabled() {
@@ -261,30 +375,16 @@ class GameStateDispatcher {
         return batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
     }
 
-    private void setSmartChargeLevel(int value) {
-        if (value < 0) {
+    private static void setSmartChargeLevelLocked(IChargingControl hal, int value)
+            throws RemoteException {
+        if (value <= 0) {
             return;
         }
-        IChargingControl hal = null;
-        try {
-            hal = getChargingControl();
-            if (hal != null && (hal.getSupportedMode() & ChargingControlSupportedMode.LIMIT) != 0) {
-                final ChargingLimitInfo info = new ChargingLimitInfo();
-                info.max = Math.min(100, Math.max(0, value));
-                info.min = value >= 100 ? 0 : Math.max(0, info.max - 5);
-                hal.setChargingLimit(info);
-            }
-        } catch (RemoteException e) {
-            clearChargingControlIfMatching(hal);
-            Slog.w(TAG, "Failed to set charging limit", e);
-        } catch (Exception e) {
-            Slog.w(TAG, "Failed to set charging limit", e);
-        }
-    }
-
-    private void setBypassActive(boolean value) {
-        if (!value && !mWasChargingControlEnabled) {
-            setSmartChargeLevel(100);
-        }
+        final ChargingLimitInfo info = new ChargingLimitInfo();
+        info.max = Math.min(DEFAULT_CHARGE_LIMIT, Math.max(MIN_BYPASS_LEVEL_PERCENT, value));
+        info.min = info.max >= DEFAULT_CHARGE_LIMIT
+                ? 0
+                : Math.max(0, info.max - LIMIT_HYSTERESIS);
+        hal.setChargingLimit(info);
     }
 }

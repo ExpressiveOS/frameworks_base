@@ -80,6 +80,7 @@ public class BypassChargingTile extends QSTileImpl<BooleanState>
     private static final String KEY_ENABLED = "eos_charging_control_enabled";
     private static final String KEY_LIMIT = "eos_charging_control_limit";
     private static final String KEY_BYPASS = "eos_charging_control_bypass";
+    private static final String KEY_ENABLED_BY_TILE = "eos_charging_control_enabled_by_tile";
 
     private static final int MIN_LIMIT_PERCENT = 50;
     private static final int MAX_LIMIT_PERCENT = 95;
@@ -101,7 +102,6 @@ public class BypassChargingTile extends QSTileImpl<BooleanState>
     private volatile boolean mPluggedIn;
 
     private boolean mSettingsObserverRegistered;
-    private boolean mEnabledByTile;
 
     private final ContentObserver mSettingsObserver;
 
@@ -133,8 +133,12 @@ public class BypassChargingTile extends QSTileImpl<BooleanState>
             @Override
             public void onChange(boolean selfChange) {
                 reconcileWithStockOptimization();
-                if (!isBypassSettingEnabled()) {
-                    mEnabledByTile = false;
+                if (!isBypassSettingEnabled() && isEnabledByTileSetting()) {
+                    Settings.Secure.putIntForUser(
+                            mContext.getContentResolver(),
+                            KEY_ENABLED_BY_TILE,
+                            0,
+                            UserHandle.USER_CURRENT);
                 }
                 refreshState();
             }
@@ -218,6 +222,9 @@ public class BypassChargingTile extends QSTileImpl<BooleanState>
             cr.registerContentObserver(
                     Settings.Secure.getUriFor(KEY_BYPASS),
                     false, mSettingsObserver, UserHandle.USER_ALL);
+            cr.registerContentObserver(
+                    Settings.Secure.getUriFor(KEY_ENABLED_BY_TILE),
+                    false, mSettingsObserver, UserHandle.USER_ALL);
             mSettingsObserverRegistered = true;
         } else {
             try {
@@ -281,9 +288,6 @@ public class BypassChargingTile extends QSTileImpl<BooleanState>
 
         reconcileWithStockOptimization();
         boolean bypassActive = isEffectiveBypassActive();
-        if (!bypassActive) {
-            mEnabledByTile = false;
-        }
 
         boolean plugged = isPluggedIn();
         state.value = bypassActive;
@@ -332,25 +336,26 @@ public class BypassChargingTile extends QSTileImpl<BooleanState>
             return;
         }
 
-        mEnabledByTile = !wasControlEnabled;
+        Settings.Secure.putIntForUser(
+                cr, KEY_ENABLED_BY_TILE, wasControlEnabled ? 0 : 1, UserHandle.USER_CURRENT);
         Settings.Secure.putIntForUser(cr, KEY_ENABLED, 1, UserHandle.USER_CURRENT);
         Settings.Secure.putIntForUser(cr, KEY_BYPASS, 1, UserHandle.USER_CURRENT);
     }
 
     private void disableBypass(IChargingControl service, int mode) {
         ContentResolver cr = mContext.getContentResolver();
-        boolean disableControlCompletely = mEnabledByTile;
+        boolean disableControlCompletely = isEnabledByTileSetting();
 
         // Do not clobber HAL sysfs if stock 80% Charging Optimization owns the HAL now.
         if (isStockChargingOptimizationActive()) {
-            mEnabledByTile = false;
+            Settings.Secure.putIntForUser(cr, KEY_ENABLED_BY_TILE, 0, UserHandle.USER_CURRENT);
             Settings.Secure.putIntForUser(cr, KEY_ENABLED, 0, UserHandle.USER_CURRENT);
             Settings.Secure.putIntForUser(cr, KEY_BYPASS, 0, UserHandle.USER_CURRENT);
             return;
         }
 
         try {
-            if (supportsToggle(mode)) {
+            if (supportsHardwareBypass(mode) || supportsToggle(mode)) {
                 service.setChargingEnabled(true);
             }
             if (supportsLimit(mode)) {
@@ -369,7 +374,7 @@ public class BypassChargingTile extends QSTileImpl<BooleanState>
             return;
         }
 
-        mEnabledByTile = false;
+        Settings.Secure.putIntForUser(cr, KEY_ENABLED_BY_TILE, 0, UserHandle.USER_CURRENT);
         Settings.Secure.putIntForUser(cr, KEY_BYPASS, 0, UserHandle.USER_CURRENT);
         if (disableControlCompletely) {
             Settings.Secure.putIntForUser(cr, KEY_ENABLED, 0, UserHandle.USER_CURRENT);
@@ -377,7 +382,7 @@ public class BypassChargingTile extends QSTileImpl<BooleanState>
     }
 
     private boolean applyBypassToHal(IChargingControl service, int mode) throws RemoteException {
-        if (supportsToggle(mode)) {
+        if (supportsHardwareBypass(mode) || supportsToggle(mode)) {
             service.setChargingEnabled(false);
             return true;
         }
@@ -428,6 +433,14 @@ public class BypassChargingTile extends QSTileImpl<BooleanState>
                 UserHandle.USER_CURRENT) != 0;
     }
 
+    private boolean isEnabledByTileSetting() {
+        return Settings.Secure.getIntForUser(
+                mContext.getContentResolver(),
+                KEY_ENABLED_BY_TILE,
+                0,
+                UserHandle.USER_CURRENT) != 0;
+    }
+
     private boolean isEffectiveBypassActive() {
         return !isStockChargingOptimizationActive()
                 && isChargingControlEnabled()
@@ -451,11 +464,11 @@ public class BypassChargingTile extends QSTileImpl<BooleanState>
         if (!isStockChargingOptimizationActive()) {
             return;
         }
-        if (isChargingControlEnabled() || isBypassSettingEnabled()) {
+        if (isChargingControlEnabled() || isBypassSettingEnabled() || isEnabledByTileSetting()) {
             ContentResolver cr = mContext.getContentResolver();
+            Settings.Secure.putIntForUser(cr, KEY_ENABLED_BY_TILE, 0, UserHandle.USER_CURRENT);
             Settings.Secure.putIntForUser(cr, KEY_ENABLED, 0, UserHandle.USER_CURRENT);
             Settings.Secure.putIntForUser(cr, KEY_BYPASS, 0, UserHandle.USER_CURRENT);
-            mEnabledByTile = false;
             Log.i(TAG, "Stock 80% Charging Optimization active; yielded custom Charging Control");
         }
     }
@@ -468,12 +481,16 @@ public class BypassChargingTile extends QSTileImpl<BooleanState>
         return (mode & ChargingControlSupportedMode.TOGGLE) != 0;
     }
 
+    private static boolean supportsHardwareBypass(int mode) {
+        return (mode & ChargingControlSupportedMode.BYPASS) != 0;
+    }
+
     private static boolean supportsLimit(int mode) {
         return (mode & ChargingControlSupportedMode.LIMIT) != 0;
     }
 
     private static boolean supportsBypass(int mode) {
-        return supportsToggle(mode) || supportsLimit(mode);
+        return supportsHardwareBypass(mode) || supportsToggle(mode) || supportsLimit(mode);
     }
 
     private int getBatteryLevel() {
