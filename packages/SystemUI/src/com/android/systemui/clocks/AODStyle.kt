@@ -271,6 +271,9 @@ class AODStyle @JvmOverloads constructor(
         imageHandler.post {
             val drawable = try {
                 decodeAvatar(path, targetSize)
+            } catch (e: OutOfMemoryError) {
+                Log.e(TAG, "OOM loading AOD avatar", e)
+                null
             } catch (e: Exception) {
                 Log.w(TAG, "Could not load AOD avatar", e)
                 null
@@ -287,7 +290,8 @@ class AODStyle @JvmOverloads constructor(
     }
 
     private fun decodeAvatar(path: String, targetSize: Int): Drawable? {
-        val bitmap = decodeBitmapSafely(path) ?: return null
+        val maxDecodeDim = maxOf(targetSize * 2, 256).coerceAtMost(MAX_DECODE_DIMENSION)
+        val bitmap = decodeBitmapSafely(path, maxDecodeDim) ?: return null
         try {
             val side = minOf(bitmap.width, bitmap.height)
             if (side <= 0) return null
@@ -312,7 +316,7 @@ class AODStyle @JvmOverloads constructor(
         }
     }
 
-    private fun decodeBitmapSafely(path: String): Bitmap? {
+    private fun decodeBitmapSafely(path: String, maxDimension: Int): Bitmap? {
         try {
             val uri = Uri.parse(path)
             val source = if (uri.scheme.isNullOrEmpty() || uri.scheme == "file") {
@@ -323,8 +327,8 @@ class AODStyle @JvmOverloads constructor(
             }
             return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
                 val maxDim = maxOf(info.size.width, info.size.height)
-                val scale = if (maxDim > MAX_DECODE_DIMENSION) {
-                    MAX_DECODE_DIMENSION.toFloat() / maxDim
+                val scale = if (maxDim > maxDimension) {
+                    maxDimension.toFloat() / maxDim
                 } else {
                     1f
                 }
@@ -334,8 +338,35 @@ class AODStyle @JvmOverloads constructor(
                 )
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             }
+        } catch (e: OutOfMemoryError) {
+            Log.e(TAG, "OOM decoding AOD avatar via ImageDecoder", e)
+            return null
         } catch (e: Exception) {
-            return BitmapFactory.decodeFile(path)
+            return decodeFileBounded(path, maxDimension)
+        }
+    }
+
+    private fun decodeFileBounded(path: String, maxDimension: Int): Bitmap? {
+        return try {
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, boundsOpts)
+            val outW = boundsOpts.outWidth
+            val outH = boundsOpts.outHeight
+            if (outW <= 0 || outH <= 0) {
+                return null
+            }
+            var sampleSize = 1
+            while ((outW / sampleSize) > maxDimension || (outH / sampleSize) > maxDimension) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            BitmapFactory.decodeFile(path, decodeOpts)
+        } catch (e: OutOfMemoryError) {
+            Log.e(TAG, "OOM decoding AOD avatar via BitmapFactory", e)
+            null
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to decode AOD avatar via BitmapFactory", e)
+            null
         }
     }
 
