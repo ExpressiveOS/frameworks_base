@@ -1,0 +1,254 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     SPDX-FileCopyrightText: ExpressiveOS
+     SPDX-FileCopyrightText: Evolution X / LineageOS / crDroid Crowdin contributors
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+    <string name="flashlight_strength_title">Luminosité de la lampe de poche</string>
+    <string name="flashlight_strength_turn_off">Extinction</string>
+    <string name="flashlight_strength_turn_on">Allumage</string>
+    <string name="face_unlock_recognizing">Détection du visage...</string>
+    <string name="status_bar_call_strength">Signal téléphonique</string>
+    <string name="status_bar_data_saver">Économiseur de données</string>
+    <string name="status_bar_nfc">NFC</string>
+    <string name="status_bar_roaming">Indicateur d\'itinérance</string>
+    <string name="status_bar_hd_calling">Appel HD (VoLTE/VoNR)</string>
+    <string name="status_bar_vowifi">Appel Wi-Fi (VoWiFi)</string>
+    <string name="data_disabled_icon_title">Icône de données désactivée</string>
+    <string name="show_fourg_icon_title">Icône 4G</string>
+    <string name="wifi_standard_icon_title">Norme Wi-Fi</string>
+    <string name="mic_camera_privacy_indicator_title">Indicateur de micro et caméra</string>
+    <string name="location_privacy_indicator_title">Indicateur de localisation</string>
+    <string name="projection_privacy_indicator_title">Indicateur de confidentialité lors de la projection de médias</string>
+    <plurals name="quick_settings_internet_hotspot_summary_num_devices">
+        <item quantity="one">%d appareil connecté</item>
+        <item quantity="other">%d appareils connectés</item>
+    </plurals>
+    <string name="enable_fiveg">Activer la 5G</string>
+    <string name="quick_settings_sound_label">Son</string>
+    <string name="quick_settings_sound_ring">Sonnerie</string>
+    <string name="quick_settings_sound_vibrate">Vibration</string>
+    <string name="quick_settings_sound_mute">Silence</string>
+    <string name="qs_data_switch_label">Changer de SIM de données</string>
+    <string name="quick_settings_volume_panel_label">Panneau de volume</string>
+    <string name="quick_settings_locale_label">Langue</string>
+    <string name="quick_settings_locale_more_locales_toast">Veuillez configurer plusieurs langues pour utiliser cette fonctionnalité</string>
+    <string name="quick_settings_preferred_network_label">Réseau préféré</string>
+    <string name="quick_settings_preferred_network_unsupported">Non supporté</string>
+    <string name="refresh_rate_tile_label">Taux de rafraîchissement</string>
+    <string name="auto_mode_label">Auto</string>
+    <string name="quick_settings_compass_label">Boussole</string>
+    <string name="quick_settings_compass_value"><xliff:g id="degrees">%1$.0f</xliff:g>\u00b0 <xliff:g id="direction">%2$s</xliff:g></string>
+    <string name="quick_settings_compass_init">Initialisation\u2026</string>
+    <string name="quick_settings_compass_N">N</string>
+    <string name="quick_settings_compass_NE">NE</string>
+    <string name="quick_settings_compass_E">E</string>
+    <string name="quick_settings_compass_SE">SE</string>
+    <string name="quick_settings_compass_S">S</string>
+    <string name="quick_settings_compass_SW">SO</string>
+    <string name="quick_settings_compass_W">O</string>
+    <string name="quick_settings_compass_NW">NO</string>
+    <string name="screenshot_long_press">Appui long pour une capture d\'écran partielle</string>
+    <string name="quick_settings_cpuinfo_label">Infos CPU</string>
+    <string name="quick_settings_fpsinfo_label">Infos FPS</string>
+    <string name="fps_text_placeholder">FPS : <xliff:g id="fps" example="90">%1$d</xliff:g></string>
+    <string name="quick_settings_autobrightness_label">Luminosité automatique</string>
+    <string name="vpn_tethering_label">Partage de connexion VPN</string>
+    <string name="vpn_tethering_changed_off">Partage de connexion VPN désactivé.</string>
+    <string name="vpn_tethering_changed_on">Partage de connexion VPN activé.</string>
+    <string name="kilobitspersecond_short">kb/s</string>
+    <string name="megabitspersecond_short">Mb/s</string>
+    <string name="gigabitspersecond_short">Gb/s</string>
+    <string name="kilobytespersecond_short">kB/s</string>
+    <string name="megabytespersecond_short">MB/s</string>
+    <string name="gigabytespersecond_short">GB/s</string>
+    <string name="keyguard_indication_dash_charging_time"><xliff:g id="percentage">%2$s</xliff:g> • Charge Rapide (<xliff:g id="charging_time_left" example="4 heures et 2 minutes">%1$s</xliff:g> restant jusqu\'à charge complète)</string>
+    <string name="keyguard_plugged_in_dash_charging"><xliff:g id="percentage">%s</xliff:g> • Charge Rapide</string>
+    <string name="keyguard_indication_warp_charging_time"><xliff:g id="percentage">%2$s</xliff:g> • Charge Rapide (<xliff:g id="charging_time_left" example="4 heures et 2 minutes">%1$s</xliff:g> restant jusqu\'à charge complète)</string>
+    <string name="keyguard_plugged_in_warp_charging"><xliff:g id="percentage">%s</xliff:g> • Charge Rapide</string>
+    <string name="keyguard_indication_vooc_charging_time"><xliff:g id="percentage">%2$s</xliff:g> • Charge rapide (<xliff:g id="charging_time_left" example="4 hours and 2 minutes">%1$s</xliff:g> jusqu\'à la charge complète)</string>
+    <string name="keyguard_plugged_in_vooc_charging"><xliff:g id="percentage">%s</xliff:g> • Charge rapide</string>
+    <string name="keyguard_indication_turbo_power_time"><xliff:g id="percentage">%2$s</xliff:g> • Charge Turbo (<xliff:g id="charging_time_left" example="4 hours and 2 minutes">%1$s</xliff:g> restant jusqu\'à charge complète)</string>
+    <string name="keyguard_plugged_in_turbo_charging"><xliff:g id="percentage">%s</xliff:g> • Charge Turbo</string>
+    <string name="global_action_restart_systemui">Interface utilisateur</string>
+    <string name="quick_settings_smart_pixels_label">Pixels intelligents</string>
+    <string name="quick_settings_smart_pixels_on">Activé</string>
+    <string name="quick_settings_smart_pixels_off">Désactivé</string>
+    <string name="smart_pixels_percent_label">Pourcentage de pixels</string>
+    <string name="smart_pixels_percent_format"><xliff:g id="percent" example="25">%d</xliff:g>%%</string>
+    <string name="usb_mode_picker_title">Sélectionner le mode USB</string>
+    <string name="usb_mode_file_transfer">Transfert de fichiers</string>
+    <string name="usb_mode_tethering">Partage de connexion USB</string>
+    <string name="usb_mode_midi">MIDI</string>
+    <string name="usb_mode_photo_transfer">Transfert de photos et vidéos</string>
+    <string name="usb_mode_webcam">Webcam USB</string>
+    <string name="usb_mode_charging_only">Charge uniquement</string>
+    <string name="usb_charging_status">Charge USB activée</string>
+    <string name="onthego_notif_ticker">Mode On-The-Go activé</string>
+    <string name="onthego_notif_title">Le mode On-The-Go est activé</string>
+    <string name="onthego_notif_stop">Stop</string>
+    <string name="onthego_notif_options">Paramètres</string>
+    <string name="onthego_notif_error">Impossible de démarrer le mode On-The-Go</string>
+    <string name="onthego_notif_restart">Redémarrer le mode On-The-Go</string>
+    <string name="onthego_notif_camera_changed">Mode de caméra modifié</string>
+    <string name="onthego_service_toggle">Redémarrer automatiquement le service</string>
+    <string name="onthego_channel_name">Général</string>
+    <string name="global_action_onthego">On-The-Go</string>
+    <string name="onthego_dialog_title">On-The-Go</string>
+    <string name="onthego_opacity_title">Opacité de la caméra</string>
+    <string name="onthego_opacity_default" formatted="false">50%</string>
+    <string name="onthego_restart_title">Redémarrer sur l\'interrupteur de l\'appareil photo</string>
+    <string name="onthego_restart_summary">Redémarrez brièvement l\'aperçu lorsque l\'appareil photo change</string>
+    <string name="onthego_front_camera_title">Caméra avant</string>
+    <string name="onthego_front_camera_summary">Utiliser la caméra avant au lieu de l\'arrière</string>
+    <string name="ax_dynamic_bar_timer">Minuteur</string>
+    <string name="ax_dynamic_bar_stopwatch">Chronomètre</string>
+    <string name="ax_dynamic_bar_alarm">Alarme</string>
+    <string name="ax_dynamic_bar_flashlight">Lampe torche</string>
+    <string name="ax_dynamic_bar_hotspot">Partage de connexion</string>
+    <string name="ax_dynamic_bar_hotspot_active">Partage de connexion actif</string>
+    <string name="ax_dynamic_bar_vpn_active">VPN actif</string>
+    <string name="ax_dynamic_bar_screen_recording">Enregistrement de l\'écran</string>
+    <string name="ax_dynamic_bar_now_playing">À l’écoute</string>
+    <string name="ax_dynamic_bar_media_output">Sortie multimédia</string>
+    <string name="ax_dynamic_bar_sound_mode">Mode sonore</string>
+    <string name="ax_dynamic_bar_silent">Silencieux</string>
+    <string name="ax_dynamic_bar_vibrate">Vibreur</string>
+    <string name="ax_dynamic_bar_ring">Sonnerie</string>
+    <string name="ax_dynamic_bar_charging">En charge</string>
+    <string name="ax_dynamic_bar_wireless">Sans fil</string>
+    <string name="ax_dynamic_bar_saver">Économiseur</string>
+    <string name="ax_dynamic_bar_music">Musique</string>
+    <string name="ax_dynamic_bar_copied">Copié</string>
+    <string name="ax_dynamic_bar_copied_feedback">Copié !</string>
+    <string name="ax_dynamic_bar_image_copied">Image copiée</string>
+    <string name="ax_dynamic_bar_copy_image">Copier l\'image</string>
+    <string name="ax_dynamic_bar_clipboard_image_desc">Image du Presse-papiers</string>
+    <string name="ax_dynamic_bar_image">Image</string>
+    <string name="ax_dynamic_bar_url">URL</string>
+    <string name="ax_dynamic_bar_dismiss">Ignorer</string>
+    <string name="ax_dynamic_bar_open">Ouvrir</string>
+    <string name="ax_dynamic_bar_stop">Arrêter</string>
+    <string name="ax_dynamic_bar_stop_recording">Arrêter l\'enregistrement</string>
+    <string name="ax_dynamic_bar_reset">Réinitialiser</string>
+    <string name="ax_dynamic_bar_clear_all">Tout effacer</string>
+    <string name="ax_dynamic_bar_show_more">Afficher plus</string>
+    <string name="ax_dynamic_bar_show_less">Afficher moins</string>
+    <string name="ax_dynamic_bar_play">Lecture</string>
+    <string name="ax_dynamic_bar_pause">Pause</string>
+    <string name="ax_dynamic_bar_paused">En pause</string>
+    <string name="ax_dynamic_bar_saved">Enregistré</string>
+    <string name="ax_dynamic_bar_recording">Enregistrement</string>
+    <string name="ax_dynamic_bar_done">Terminé</string>
+    <string name="ax_dynamic_bar_ringing">Sonnerie en cours</string>
+    <string name="ax_dynamic_bar_running">En cours</string>
+    <string name="ax_dynamic_bar_on">MARCHE</string>
+    <string name="ax_dynamic_bar_recents">Récents</string>
+    <string name="ax_dynamic_bar_kill_app">Forcer l\'arrêt de l\'application</string>
+    <string name="ax_dynamic_bar_unlocked">Déverrouillé</string>
+    <string name="ax_dynamic_bar_device_unlocked">Appareil déverrouillé</string>
+    <string name="ax_dynamic_bar_progress">Progression</string>
+    <string name="ax_dynamic_bar_casting_to">Diffusion sur</string>
+    <string name="ax_dynamic_bar_camera_mic">Caméra &amp; Microphone</string>
+    <string name="ax_dynamic_bar_camera">Appareil photo</string>
+    <string name="ax_dynamic_bar_microphone">Microphone</string>
+    <string name="ax_dynamic_bar_camera_mic_short">Caméra &amp; Micro</string>
+    <string name="ax_dynamic_bar_hotspot_devices">Appareils <xliff:g id="count" example="3">%d</xliff:g></string>
+    <string name="ax_dynamic_bar_wireless_charging">Recharge sans fil</string>
+    <string name="ax_dynamic_bar_until_full">jusqu\'au plein</string>
+    <string name="ax_dynamic_bar_battery_saver">Économiseur de batterie</string>
+    <string name="ax_dynamic_bar_call">Appel</string>
+    <string name="ax_dynamic_bar_incoming_call">Appel Entrant</string>
+    <string name="ax_dynamic_bar_connected">Connecté</string>
+    <string name="ax_dynamic_bar_disconnect">Déconnecter</string>
+    <string name="ax_dynamic_bar_no_devices">Aucun appareil</string>
+    <string name="ax_dynamic_bar_one_device_connected">1 appareil connecté</string>
+    <string name="ax_dynamic_bar_devices_connected"><xliff:g id="count" example="3">%d</xliff:g> appareils connectés</string>
+    <string name="ax_dynamic_bar_vpn_connected">VPN connecté</string>
+    <string name="ax_dynamic_bar_secured">Sécurisé</string>
+    <string name="ax_dynamic_bar_connecting">Connexion à\u2026</string>
+    <string name="ax_dynamic_bar_one_device">1 appareil</string>
+    <string name="ax_dynamic_bar_bluetooth_device">Périphérique bluetooth</string>
+    <string name="ax_dynamic_bar_left_earbud">Écouteur gauche</string>
+    <string name="ax_dynamic_bar_right_earbud">Écouteur droit</string>
+    <string name="ax_dynamic_bar_earbuds_case">Boîtier</string>
+    <string name="ax_dynamic_bar_apps_count"><xliff:g id="count" example="2">%d</xliff:g> applications</string>
+    <string name="ax_dynamic_bar_just_now">À l\'instant</string>
+    <string name="ax_dynamic_bar_mins_ago">Il y a <xliff:g id="count" example="5">%d</xliff:g>m</string>
+    <string name="ax_dynamic_bar_hours_ago">Il y a <xliff:g id="count" example="2">%d</xliff:g>h</string>
+    <string name="ax_dynamic_bar_days_ago">Il y a <xliff:g id="count" example="3">%d</xliff:g>d</string>
+    <string name="ax_dynamic_bar_weeks_ago">Il y a <xliff:g id="count" example="1">%d</xliff:g>w</string>
+    <string name="ax_dynamic_bar_resume">Reprendre</string>
+    <string name="ax_dynamic_bar_clipboard">Presse-papiers</string>
+    <string name="ax_dynamic_bar_previous">Précédent</string>
+    <string name="ax_dynamic_bar_next">Suivant</string>
+    <string name="ax_dynamic_bar_shuffle">Aléatoire</string>
+    <string name="ax_dynamic_bar_output">Sortie</string>
+    <string name="ax_dynamic_bar_rec_short">Enregistrer</string>
+    <string name="ax_dynamic_bar_cast_short">Diffuser</string>
+    <string name="ax_dynamic_bar_active">Actif</string>
+    <string name="ax_dynamic_bar_biometric">Biométrique</string>
+    <string name="ax_dynamic_bar_trust">Faire confiance</string>
+    <string name="ax_dynamic_bar_alignment">Alignement</string>
+    <string name="ax_dynamic_bar_cam_short">Caméra</string>
+    <string name="ax_dynamic_bar_mic_short">Micro</string>
+    <string name="ax_dynamic_bar_recent_apps">Applications récentes</string>
+    <string name="ax_dynamic_bar_count_running"><xliff:g id="count" example="3">%d</xliff:g> en cours d\'exécution</string>
+    <string name="ax_dynamic_bar_sports_vs">vs</string>
+    <string name="ax_dynamic_bar_sports_live">EN DIRECT</string>
+    <string name="ax_dynamic_bar_sports_final">Finale</string>
+    <string name="ax_dynamic_bar_sports_halftime">Mi-temps</string>
+    <string name="ax_dynamic_bar_sports_upcoming">À venir</string>
+    <string name="quick_settings_screenshot_label">Capture d\'écran</string>
+    <string name="reevaluating_system_theme">Réévaluation du thème système\u2026 Veuillez patienter quelques secondes</string>
+    <string name="weather_condition_clouds">Nuageux</string>
+    <string name="weather_condition_rain">Pluvieux</string>
+    <string name="weather_condition_clear">Ciel dégagé</string>
+    <string name="weather_condition_storm">Orageux</string>
+    <string name="weather_condition_snow">Neigeux</string>
+    <string name="weather_condition_wind">Venteux</string>
+    <string name="weather_condition_mist">Brumeux</string>
+    <string name="omnijaws_service_error">Erreur de chargement des données météo</string>
+    <string name="omnijaws_service_unknown">Pas de données météo</string>
+    <string name="omnijaws_label_default">Météo</string>
+    <string name="usage_data">utilisé aujourd\'hui</string>
+    <string name="usage_data_weekly">utilisée cette semaine</string>
+    <string name="usage_data_default_suffix">Données</string>
+    <string name="usage_wifi_default_suffix">Wi-Fi</string>
+    <string name="screenshot_save_to_storage_label">Enregistrer dans le stockage</string>
+    <string name="screenshot_lens_label">Lens</string>
+    <string name="accessibility_assistant_button">Assistant IA</string>
+    <string name="quick_settings_blur_label">Flou</string>
+    <string name="force_stop_dlg_title">Forcer l\'arrêt ?</string>
+    <string name="force_stop_dlg_text">Si vous forcez l\'arrêt d\'une application, cela peut provoquer son dysfonctionnement.</string>
+    <string name="quick_settings_extreme_charging_label">Charge extrême</string>
+    <string name="quick_settings_extreme_charging_active">Actif</string>
+    <string name="quick_settings_extreme_charging_ready">Prêt</string>
+    <string name="quick_settings_extreme_charging_unplugged">Brancher le chargeur</string>
+    <string name="quick_settings_extreme_charging_unavailable" formatted="false">Disponible sous 50 %</string>
+    <string name="quick_settings_bypass_charging_label">Charge directe</string>
+    <string name="quick_settings_bypass_charging_on">Activé</string>
+    <string name="quick_settings_bypass_charging_off">Désactivé</string>
+    <string name="quick_settings_bypass_charging_unplugged">Brancher le chargeur</string>
+    <string name="app_volume_panel_title">Volume de l\'application</string>
+    <string name="app_volume_panel_subtitle_idle">Régler le volume de chaque application diffusant de l\'audio</string>
+    <plurals name="app_volume_panel_subtitle_active">
+        <item quantity="one"><xliff:g id="count" example="1">%d</xliff:g> application diffuse de l\'audio</item>
+        <item quantity="other"><xliff:g id="count" example="3">%d</xliff:g> applications diffusent de l\'audio</item>
+    </plurals>
+    <string name="app_volume_panel_empty">Aucune application ne diffuse de son actuellement</string>
+    <string name="app_volume_panel_percent"><xliff:g id="percent" example="50">%d</xliff:g> pour cent</string>
+    <string name="eos_pie_overlay_title">Commandes Pie</string>
+    <string name="eos_pie_status_header"><xliff:g id="time" example="12:30">%1$s</xliff:g> · <xliff:g id="battery" example="85%">%2$s</xliff:g></string>
+    <string name="eos_pie_action_back">Précédent</string>
+    <string name="eos_pie_action_home">Accueil</string>
+    <string name="eos_pie_action_recents">Récents</string>
+    <string name="eos_pie_action_notifications">Notifications</string>
+    <string name="eos_pie_action_qs">Réglages rapides</string>
+    <string name="eos_pie_action_flashlight">Lampe torche</string>
+    <string name="eos_pie_action_screenshot">Capture d\'écran</string>
+    <string name="eos_pie_action_power">Menu marche/arrêt</string>
+    <string name="eos_pie_action_assistant">Assistant</string>
+    <string name="eos_pie_action_camera">Appareil photo</string>
+</resources>

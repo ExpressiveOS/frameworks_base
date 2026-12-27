@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     SPDX-FileCopyrightText: ExpressiveOS
+     SPDX-FileCopyrightText: Evolution X / LineageOS / crDroid Crowdin contributors
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+    <string name="usb_mode_picker_settings_desc">USB 환경설정</string>
+    <string name="usb_mode_picker_close_desc">닫기</string>
+    <string name="qs_page_indicator_content_description">빠른 설정 <xliff:g id="total" example="2">%2$d</xliff:g>페이지 중 <xliff:g id="page" example="1">%1$d</xliff:g>페이지</string>
+</resources>
