@@ -19,6 +19,7 @@ package com.android.systemui.shade
 import android.content.Context
 import android.database.ContentObserver
 import android.os.PowerManager
+import android.os.UserHandle
 import android.view.GestureDetector
 import android.view.MotionEvent
 import com.android.systemui.dagger.SysUISingleton
@@ -44,15 +45,16 @@ class QQSGestureListener @Inject constructor(
     init {
         val contentObserver = object : ContentObserver(null) {
             override fun onChange(selfChange: Boolean) {
-                doubleTapToSleepEnabled = Settings.System.getInt(
+                doubleTapToSleepEnabled = Settings.System.getIntForUser(
                         context.contentResolver, Settings.System.DOUBLE_TAP_SLEEP_GESTURE,
                         if (context.resources.getBoolean(com.android.internal.
-                                R.bool.config_dt2sGestureEnabledByDefault)) 1 else 0) != 0
+                                R.bool.config_dt2sGestureEnabledByDefault)) 1 else 0,
+                        UserHandle.USER_CURRENT) != 0
             }
         }
         context.contentResolver.registerContentObserver(
                 Settings.System.getUriFor(Settings.System.DOUBLE_TAP_SLEEP_GESTURE),
-                false, contentObserver)
+                false, contentObserver, UserHandle.USER_ALL)
         contentObserver.onChange(true)
 
         quickQsOffsetHeight = context.resources.getDimensionPixelSize(

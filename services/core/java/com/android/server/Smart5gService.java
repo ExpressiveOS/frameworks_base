@@ -184,7 +184,8 @@ public class Smart5gService extends SystemService {
                 for (int subId : subs) {
                     dlog("registering content observer for subId " + subId);
                     mContext.getContentResolver().registerContentObserver(
-                            Settings.System.getUriFor(SMART_5G + subId), false, mSettingObserver);
+                            Settings.System.getUriFor(SMART_5G + subId), false, mSettingObserver,
+                            UserHandle.USER_ALL);
                     mContext.getContentResolver().registerContentObserver(
                             Settings.Global.getUriFor(MOBILE_DATA + subId), false, mSettingObserver);
                 }
@@ -223,7 +224,9 @@ public class Smart5gService extends SystemService {
             filter.addAction(Intent.ACTION_SCREEN_OFF);
             filter.addAction(Intent.ACTION_SCREEN_ON);
             filter.addAction(Intent.ACTION_BATTERY_CHANGED);
-            mContext.registerReceiver(mIntentReceiver, filter);
+            // ACTION_DEFAULT_DATA_SUBSCRIPTION_CHANGED originates from PHONE_UID (distinct from
+            // SYSTEM_UID), so RECEIVER_EXPORTED is required; all actions are protected broadcasts.
+            mContext.registerReceiver(mIntentReceiver, filter, Context.RECEIVER_EXPORTED);
             mConnectivityManager.registerNetworkCallback(INTERNET_NETWORK_REQUEST, mNetworkCallback);
             mSubManager.addOnSubscriptionsChangedListener(mExecutor, mSubListener);
         }

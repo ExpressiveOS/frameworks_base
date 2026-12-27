@@ -17,6 +17,7 @@ package com.android.systemui.qs.tiles
 
 import android.os.Handler
 import android.os.Looper
+import android.os.UserHandle
 import android.provider.Settings
 import com.android.systemui.animation.Expandable;
 import com.android.systemui.plugins.qs.QSTile
@@ -56,8 +57,12 @@ abstract class SecureQSTile<TState : QSTile.State?> protected constructor(
     }
 
     private fun isKeyguardSecureAndShowing(): Boolean {
-        val enabled: Boolean = Settings.Secure.getInt(mContext.getContentResolver(),
-            Settings.Secure.QSTILE_REQUIRES_UNLOCKING, 1) == 1
+        val enabled: Boolean = Settings.Secure.getIntForUser(
+            mContext.getContentResolver(),
+            Settings.Secure.QSTILE_REQUIRES_UNLOCKING,
+            1,
+            UserHandle.USER_CURRENT,
+        ) == 1
         return enabled && keyguardController.isMethodSecure && keyguardController.isShowing
     }
 

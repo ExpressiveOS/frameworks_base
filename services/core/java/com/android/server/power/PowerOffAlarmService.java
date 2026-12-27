@@ -91,7 +91,8 @@ public class PowerOffAlarmService extends SystemService {
         mIsAvailable = true;
         final IntentFilter intentFilter = new IntentFilter(Intent.ACTION_TIME_CHANGED);
         intentFilter.addAction(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED);
-        mContext.registerReceiver(mAlarmChangedReceiver, intentFilter);
+        mContext.registerReceiver(
+                mAlarmChangedReceiver, intentFilter, Context.RECEIVER_NOT_EXPORTED);
         Slog.v(TAG, "Registered alarm receiver");
     }
 

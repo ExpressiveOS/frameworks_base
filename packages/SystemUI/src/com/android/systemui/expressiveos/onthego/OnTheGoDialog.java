@@ -27,6 +27,7 @@ import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.UserHandle;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
@@ -107,8 +108,8 @@ public class OnTheGoDialog extends AlertDialog {
         mAlphaValue = (TextView) findViewById(R.id.alpha_value);
 
         final SeekBar slider = (SeekBar) findViewById(R.id.alpha_slider);
-        final float alpha = Settings.System.getFloat(resolver,
-                Settings.System.ON_THE_GO_ALPHA, 0.5f);
+        final float alpha = Settings.System.getFloatForUser(resolver,
+                Settings.System.ON_THE_GO_ALPHA, 0.5f, UserHandle.USER_CURRENT);
         final int progress = alphaToProgress(alpha);
         slider.setProgress(progress);
         updateAlphaLabel(progress);
@@ -138,30 +139,30 @@ public class OnTheGoDialog extends AlertDialog {
             findViewById(R.id.onthego_category_1).setVisibility(View.GONE);
         } else {
             final CompoundButton mServiceToggle = findViewById(R.id.onthego_service_toggle);
-            final boolean restartService = Settings.System.getInt(resolver,
-                    Settings.System.ON_THE_GO_SERVICE_RESTART, 0) == 1;
+            final boolean restartService = Settings.System.getIntForUser(resolver,
+                    Settings.System.ON_THE_GO_SERVICE_RESTART, 0, UserHandle.USER_CURRENT) == 1;
             mServiceToggle.setChecked(restartService);
             mServiceToggle.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
                 @Override
                 public void onCheckedChanged(CompoundButton compoundButton, boolean b) {
-                    Settings.System.putInt(resolver,
+                    Settings.System.putIntForUser(resolver,
                             Settings.System.ON_THE_GO_SERVICE_RESTART,
-                            (b ? 1 : 0));
+                            (b ? 1 : 0), UserHandle.USER_CURRENT);
                     dismissOnTheGoDialog(mOnTheGoDialogShortTimeout);
                 }
             });
 
             final CompoundButton mCamSwitch = findViewById(R.id.onthego_camera_toggle);
-            final boolean useFrontCam = (Settings.System.getInt(resolver,
+            final boolean useFrontCam = (Settings.System.getIntForUser(resolver,
                     Settings.System.ON_THE_GO_CAMERA,
-                    0) == 1);
+                    0, UserHandle.USER_CURRENT) == 1);
             mCamSwitch.setChecked(useFrontCam);
             mCamSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
                 @Override
                 public void onCheckedChanged(CompoundButton compoundButton, boolean b) {
-                    Settings.System.putInt(resolver,
+                    Settings.System.putIntForUser(resolver,
                             Settings.System.ON_THE_GO_CAMERA,
-                            (b ? 1 : 0));
+                            (b ? 1 : 0), UserHandle.USER_CURRENT);
                     sendCameraBroadcast();
                     dismissOnTheGoDialog(mOnTheGoDialogShortTimeout);
                 }
