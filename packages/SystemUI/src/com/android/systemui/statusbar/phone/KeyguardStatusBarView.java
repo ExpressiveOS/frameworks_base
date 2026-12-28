@@ -123,6 +123,12 @@ public class KeyguardStatusBarView extends RelativeLayout {
     private int mStatusBarExtraPaddingStart = 0;
     private int mStatusBarExtraPaddingTop = 0;
     private int mStatusBarExtraPaddingEnd = 0;
+    // The safe-area padding from updatePadding(), kept so that the user's extra padding can be
+    // applied against it in updatePaddings().
+    private int mSafePaddingLeft = 0;
+    private int mSafePaddingTop = 0;
+    private int mSafePaddingRight = 0;
+    private boolean mHasSafePadding = false;
 
     public KeyguardStatusBarView(Context context, AttributeSet attrs) {
         super(context, attrs);
@@ -304,22 +310,60 @@ public class KeyguardStatusBarView extends RelativeLayout {
                 R.dimen.rounded_corner_content_padding);
     }
 
+    /**
+     * Applies the normal plus extra (user-set) padding to the carrier label (start) and the status
+     * icon area (end), together with the safe-area padding of this view. Extra padding that moves
+     * them outward past their normal padding is taken from the safe area on that side instead: a
+     * negative padding would draw them outside their own bounds, where they are clipped. Never past
+     * the screen edge at the sides; upward, what the top safe area cannot absorb shifts them up.
+     */
     void updatePaddings() {
+        final boolean rtl = isLayoutRtl();
+        int start = getResources().getDimensionPixelSize(R.dimen.status_bar_padding_start)
+                + mStatusBarExtraPaddingStart;
+        int end = getResources().getDimensionPixelSize(R.dimen.status_bar_padding_end)
+                + mStatusBarExtraPaddingEnd;
+        int top = getResources().getDimensionPixelSize(R.dimen.status_bar_padding_top)
+                + mStatusBarExtraPaddingTop;
+        int safeStart = rtl ? mSafePaddingRight : mSafePaddingLeft;
+        int safeEnd = rtl ? mSafePaddingLeft : mSafePaddingRight;
+        int safeTop = mSafePaddingTop;
+        if (start < 0) {
+            safeStart = Math.max(0, safeStart + start);
+            start = 0;
+        }
+        if (end < 0) {
+            safeEnd = Math.max(0, safeEnd + end);
+            end = 0;
+        }
+        int shiftUp = 0;
+        if (top < 0) {
+            int absorbed = Math.min(safeTop, -top);
+            safeTop -= absorbed;
+            shiftUp = -top - absorbed;
+            top = 0;
+        }
+        if (mHasSafePadding) {
+            setPadding(rtl ? safeEnd : safeStart, safeTop, rtl ? safeStart : safeEnd, 0);
+        }
+
         // mStatusIconArea
         mStatusIconArea.setPaddingRelative(
                 mStatusIconArea.getPaddingStart(),
-                getResources().getDimensionPixelSize(R.dimen.status_bar_padding_top) + mStatusBarExtraPaddingTop,
-                getResources().getDimensionPixelSize(R.dimen.status_bar_padding_end) + mStatusBarExtraPaddingEnd,
+                top,
+                end,
                 mStatusIconArea.getPaddingBottom()
         );
+        mStatusIconArea.setTranslationY(-shiftUp);
 
         // mCarrierLabel
         mCarrierLabel.setPaddingRelative(
-                getResources().getDimensionPixelSize(R.dimen.status_bar_padding_start) + mStatusBarExtraPaddingStart,
-                getResources().getDimensionPixelSize(R.dimen.status_bar_padding_top) + mStatusBarExtraPaddingTop,
+                start,
+                top,
                 mCarrierLabel.getPaddingEnd(),
                 mCarrierLabel.getPaddingBottom()
         );
+        mCarrierLabel.setTranslationY(-shiftUp);
     }
 
     private void updateVisibilities() {
@@ -430,7 +474,11 @@ public class KeyguardStatusBarView extends RelativeLayout {
             top = waterfallTop + mPadding.top;
         }
 
-        setPadding(minLeft, top, minRight, 0);
+        mSafePaddingLeft = minLeft;
+        mSafePaddingTop = top;
+        mSafePaddingRight = minRight;
+        mHasSafePadding = true;
+        updatePaddings();
     }
 
     private boolean updateLayoutParamsNoCutout() {
