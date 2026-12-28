@@ -51,12 +51,18 @@ final class TwistGesture implements SensorEventListener {
     private int mLastSign;
     private boolean mArmed = true;
     private long mFirstPeakMs;
-    private long mLastTriggerMs;
+    private long mLastTriggerMs = -COOLDOWN_MS;
 
     private final BroadcastReceiver mScreenReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            mInteractive = Intent.ACTION_SCREEN_ON.equals(intent.getAction());
+            final String action = intent.getAction();
+            if (Intent.ACTION_SCREEN_ON.equals(action)) {
+                mInteractive = true;
+            } else if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                mInteractive = false;
+            }
+            // ACTION_USER_SWITCHED: the setting is per user, read it again
             update();
         }
     };
@@ -75,7 +81,11 @@ final class TwistGesture implements SensorEventListener {
         mInteractive = pm == null || pm.isInteractive();
         IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_ON);
         filter.addAction(Intent.ACTION_SCREEN_OFF);
-        mContext.registerReceiver(mScreenReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        filter.addAction(Intent.ACTION_USER_SWITCHED);
+        // On mHandler, like the settings observer and the sensor events, so all state is
+        // touched from one thread
+        mContext.registerReceiver(mScreenReceiver, filter, null, mHandler,
+                Context.RECEIVER_NOT_EXPORTED);
         mContext.getContentResolver().registerContentObserver(
                 Settings.System.getUriFor(SETTING), false,
                 new ContentObserver(mHandler) {
@@ -133,10 +143,13 @@ final class TwistGesture implements SensorEventListener {
         mPeakCount++;
         mLastSign = sign;
         mArmed = false;
-        if (mPeakCount >= PEAKS && now - mLastTriggerMs > COOLDOWN_MS) {
-            mLastTriggerMs = now;
+        if (mPeakCount >= PEAKS) {
             reset();
-            mHandler.post(mOnTwist);
+            // A double twist right after the last one is ignored rather than counted on
+            if (now - mLastTriggerMs > COOLDOWN_MS) {
+                mLastTriggerMs = now;
+                mHandler.post(mOnTwist);
+            }
         }
     }
 
