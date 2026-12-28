@@ -1045,6 +1045,7 @@ systemui_tests_common_static_libs = [
     "testables",
     "tracinglib-platform",
     "usertypelib",
+    "vendor.expressiveos.health-V1-java",
 ]
 
 android_library {
@@ -1121,7 +1122,6 @@ android_library {
         "androidx.preference_preference",
         "androidx.room_room-testing",
         "ax_blur",
-        "vendor.expressiveos.health-V1-java",
         "vendor.expressiveos.powershare-V1-java",
         "androidx.test.ext.junit",
         "androidx.test.ext.truth",
