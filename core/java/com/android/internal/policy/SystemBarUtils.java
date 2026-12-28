@@ -48,9 +48,10 @@ public final class SystemBarUtils {
         final int defaultSize = res.getDimensionPixelSize(R.dimen.status_bar_height_default);
         final int safeInsetTop = cutout == null ? 0 : cutout.getSafeInsetTop();
         final int waterfallInsetTop = cutout == null ? 0 : cutout.getWaterfallInsets().top;
+        final int cutoutTop = cutout == null ? 0 : cutout.getBoundingRectTop().bottom;
         // The status bar height should be:
         // Max(top cutout size, (status bar default height + waterfall top size))
-        return Math.max(safeInsetTop, defaultSize + waterfallInsetTop);
+        return applyHeightPercent(res, safeInsetTop, cutoutTop, defaultSize + waterfallInsetTop);
     }
 
     /**
@@ -66,6 +67,7 @@ public final class SystemBarUtils {
         final DisplayCutout cutout = display.getCutout();
         Insets insets;
         Insets waterfallInsets;
+        int cutoutTop = 0;
         final int localWidth = context.getResources().getDisplayMetrics().widthPixels;
         final int localHeight = context.getResources().getDisplayMetrics().heightPixels;
         if (cutout == null) {
@@ -76,12 +78,43 @@ public final class SystemBarUtils {
                     cutout.getRotated(localWidth, localHeight, rotation, targetRot);
             insets = Insets.of(rotated.getSafeInsets());
             waterfallInsets = rotated.getWaterfallInsets();
+            cutoutTop = rotated.getBoundingRectTop().bottom;
         }
         final int defaultSize =
                 context.getResources().getDimensionPixelSize(R.dimen.status_bar_height_default);
         // The status bar height should be:
         // Max(top cutout size, (status bar default height + waterfall top size))
-        return Math.max(insets.top, defaultSize + waterfallInsets.top);
+        return applyHeightPercent(context.getResources(), insets.top, cutoutTop,
+                defaultSize + waterfallInsets.top);
+    }
+
+    /**
+     * Max(safeInsetTop, minHeight), scaled by config_statusBarHeightPercent when that is not 100.
+     * The scaled height starts from the top cutout's bounding rect rather than the safe inset,
+     * since the window manager lowers the safe inset to a smaller scaled height and the result
+     * must not shrink again.
+     */
+    private static int applyHeightPercent(Resources res, int safeInsetTop, int cutoutTop,
+            int minHeight) {
+        final int percent = res.getInteger(R.integer.config_statusBarHeightPercent);
+        if (percent == 100 || percent <= 0) {
+            return Math.max(safeInsetTop, minHeight);
+        }
+        return Math.max(1, Math.round(Math.max(cutoutTop, minHeight) * percent / 100f));
+    }
+
+    /**
+     * The top safe inset a display cutout should have for the status bar height chosen with
+     * config_statusBarHeightPercent: unchanged at 100% or more, otherwise no taller than the
+     * smaller status bar, so apps use the space beside the camera instead of leaving a gap.
+     */
+    public static int getCutoutSafeInsetTopForStatusBar(Resources res, DisplayCutout cutout) {
+        final int safeInsetTop = cutout == null ? 0 : cutout.getSafeInsetTop();
+        final int percent = res.getInteger(R.integer.config_statusBarHeightPercent);
+        if (cutout == null || percent >= 100 || percent <= 0) {
+            return safeInsetTop;
+        }
+        return Math.min(safeInsetTop, getStatusBarHeight(res, cutout));
     }
 
     /**
