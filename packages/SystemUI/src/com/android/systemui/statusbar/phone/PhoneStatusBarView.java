@@ -457,8 +457,8 @@ public class PhoneStatusBarView extends FrameLayout {
                 + mStatusBarPaddingStart;
         int end = getResources().getDimensionPixelSize(R.dimen.status_bar_padding_end)
                 + mStatusBarPaddingEnd;
-        int top = getResources().getDimensionPixelSize(R.dimen.status_bar_padding_top)
-                + mStatusBarPaddingTop;
+        final int baseTop = getResources().getDimensionPixelSize(R.dimen.status_bar_padding_top);
+        int top = baseTop + mStatusBarPaddingTop;
         int insetStart = rtl ? mSafeInsetRight : mSafeInsetLeft;
         int insetEnd = rtl ? mSafeInsetLeft : mSafeInsetRight;
         int insetTop = mSafeInsetTop;
@@ -479,11 +479,19 @@ public class PhoneStatusBarView extends FrameLayout {
             shiftUp = -top - absorbed;
             top = 0;
         }
+        // Downward: move the whole contents row instead of padding it. The icons are centred in
+        // the height left under the padding while the clock is not, so as padding they moved at
+        // half the clock's rate and fell out of line.
+        int shiftDown = 0;
+        if (top > baseTop) {
+            shiftDown = top - baseTop;
+            top = baseTop;
+        }
         setPadding(rtl ? insetEnd : insetStart, insetTop, rtl ? insetStart : insetEnd,
                 getPaddingBottom());
         View contents = findViewById(R.id.status_bar_contents);
         contents.setPaddingRelative(start, top, end, 0);
-        contents.setTranslationY(-shiftUp);
+        contents.setTranslationY(shiftDown - shiftUp);
     }
 
     interface HasCornerCutoutFetcher {
