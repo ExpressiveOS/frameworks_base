@@ -5,6 +5,8 @@
 
 package com.android.systemui.eos.volume
 
+import android.content.res.Configuration
+import android.graphics.Color
 import android.media.AudioManager
 import android.os.UserHandle
 import android.provider.Settings
@@ -15,6 +17,7 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SmallTest
+import com.android.internal.graphics.ColorUtils
 import com.android.systemui.SysuiTestCase
 import com.android.systemui.cos.VolumePanelLook
 import com.android.systemui.eos.EosSameThreadWatchdogRule
@@ -26,8 +29,10 @@ import com.android.systemui.volume.dialog.appvolume.ui.binder.VolumeDialogAppVol
 import com.android.systemui.volume.dialog.appvolume.ui.viewmodel.VolumeDialogAppVolumeButtonViewModel
 import com.android.systemui.volume.dialog.domain.interactor.ExpandedAudioTileDetailsFeatureInteractor
 import com.android.systemui.volume.dialog.domain.interactor.VolumeDialogExpansionInteractor
+import com.android.systemui.volume.dialog.sliders.ui.resolveOneUiPillIconColorRes
 import com.android.systemui.volume.dialog.ui.viewmodel.VolumeDialogViewModel
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import java.util.Optional
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -256,5 +261,199 @@ class VolumePanelStyleTest : SysuiTestCase() {
                 job.cancel()
             }
         }
+    }
+
+    @Test
+    fun oneUiColors_meetWcagAaContrastAcrossLightAndDarkThemesOverBlackAndWhite() {
+        val modes =
+            listOf(
+                "day" to Configuration.UI_MODE_NIGHT_NO,
+                "night" to Configuration.UI_MODE_NIGHT_YES,
+            )
+        val backdrops =
+            listOf(
+                "BLACK" to Color.BLACK,
+                "WHITE" to Color.WHITE,
+            )
+
+        for ((modeName, nightFlag) in modes) {
+            val config =
+                Configuration(mContext.resources.configuration).apply {
+                    uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or nightFlag
+                }
+            val themedContext = mContext.createConfigurationContext(config)
+            val blurCard = themedContext.getColor(R.color.volume_panel_oneui_background_blur)
+            val fallbackCard =
+                themedContext.getColor(R.color.volume_panel_oneui_background_fallback)
+            val labelColor = themedContext.getColor(R.color.volume_panel_oneui_label)
+            val iconColor = themedContext.getColor(R.color.volume_panel_oneui_icon)
+            val trackActive = themedContext.getColor(R.color.volume_panel_oneui_track_active)
+            val trackInactive = themedContext.getColor(R.color.volume_panel_oneui_track_inactive)
+            val pillIconOnActive =
+                themedContext.getColor(R.color.volume_panel_oneui_pill_icon_on_active)
+            val pillIconOnInactive =
+                themedContext.getColor(R.color.volume_panel_oneui_pill_icon_on_inactive)
+
+            assertWithMessage("One UI active pill icon contrast ($modeName)")
+                .that(
+                    ColorUtils.calculateContrast(
+                        ColorUtils.compositeColors(pillIconOnActive, trackActive),
+                        trackActive,
+                    )
+                )
+                .isAtLeast(4.5)
+
+            for ((backdropName, backdropColor) in backdrops) {
+                val blurBg = ColorUtils.compositeColors(blurCard, backdropColor)
+                val fallbackBg = ColorUtils.compositeColors(fallbackCard, backdropColor)
+                val inactiveTrackOnBlur = ColorUtils.compositeColors(trackInactive, blurBg)
+                val inactiveTrackOnFallback = ColorUtils.compositeColors(trackInactive, fallbackBg)
+
+                val pillInactiveOnBlur =
+                    ColorUtils.calculateContrast(
+                        ColorUtils.compositeColors(pillIconOnInactive, inactiveTrackOnBlur),
+                        inactiveTrackOnBlur,
+                    )
+                val pillInactiveOnFallback =
+                    ColorUtils.calculateContrast(
+                        ColorUtils.compositeColors(pillIconOnInactive, inactiveTrackOnFallback),
+                        inactiveTrackOnFallback,
+                    )
+                assertWithMessage(
+                        "One UI inactive pill icon WCAG non-text contrast on blur ($modeName over $backdropName)"
+                    )
+                    .that(pillInactiveOnBlur)
+                    .isAtLeast(3.0)
+                assertWithMessage(
+                        "One UI inactive pill icon WCAG non-text contrast on fallback ($modeName over $backdropName)"
+                    )
+                    .that(pillInactiveOnFallback)
+                    .isAtLeast(3.0)
+
+                val labelOnBlur =
+                    ColorUtils.calculateContrast(
+                        ColorUtils.compositeColors(labelColor, blurBg),
+                        blurBg,
+                    )
+                val iconOnBlur =
+                    ColorUtils.calculateContrast(
+                        ColorUtils.compositeColors(iconColor, blurBg),
+                        blurBg,
+                    )
+                val labelOnFallback =
+                    ColorUtils.calculateContrast(
+                        ColorUtils.compositeColors(labelColor, fallbackBg),
+                        fallbackBg,
+                    )
+                val iconOnFallback =
+                    ColorUtils.calculateContrast(
+                        ColorUtils.compositeColors(iconColor, fallbackBg),
+                        fallbackBg,
+                    )
+
+                assertWithMessage("One UI label contrast on blur card ($modeName over $backdropName)")
+                    .that(labelOnBlur)
+                    .isAtLeast(4.5)
+                assertWithMessage("One UI icon contrast on blur card ($modeName over $backdropName)")
+                    .that(iconOnBlur)
+                    .isAtLeast(4.5)
+                assertWithMessage(
+                        "One UI label contrast on fallback card ($modeName over $backdropName)"
+                    )
+                    .that(labelOnFallback)
+                    .isAtLeast(4.5)
+                assertWithMessage(
+                        "One UI icon contrast on fallback card ($modeName over $backdropName)"
+                    )
+                    .that(iconOnFallback)
+                    .isAtLeast(4.5)
+            }
+        }
+    }
+
+    @Test
+    fun oneUiPillIconTint_switchesBetweenInactiveAndActiveFillThresholds() {
+        val expandedPillHeightDp = 248f - 26f
+        val trackSizeDp = 52f
+
+        // Muted (0%) and Voice Call minimum (1f on 1f..7f) are uncovered -> on_inactive.
+        assertThat(
+                resolveOneUiPillIconColorRes(
+                    value = 0f,
+                    valueRange = 0f..25f,
+                    pillHeightDp = expandedPillHeightDp,
+                    trackSizeDp = trackSizeDp,
+                )
+            )
+            .isEqualTo(R.color.volume_panel_oneui_pill_icon_on_inactive)
+        assertThat(
+                resolveOneUiPillIconColorRes(
+                    value = 1f,
+                    valueRange = 1f..7f,
+                    pillHeightDp = expandedPillHeightDp,
+                    trackSizeDp = trackSizeDp,
+                )
+            )
+            .isEqualTo(R.color.volume_panel_oneui_pill_icon_on_inactive)
+        assertThat(
+                resolveOneUiPillIconColorRes(
+                    value = 1f,
+                    valueRange = 0f..25f,
+                    pillHeightDp = expandedPillHeightDp,
+                    trackSizeDp = trackSizeDp,
+                )
+            )
+            .isEqualTo(R.color.volume_panel_oneui_pill_icon_on_inactive)
+        assertThat(
+                resolveOneUiPillIconColorRes(
+                    value = 0f,
+                    valueRange = 0f..0f,
+                    pillHeightDp = expandedPillHeightDp,
+                    trackSizeDp = trackSizeDp,
+                )
+            )
+            .isEqualTo(R.color.volume_panel_oneui_pill_icon_on_inactive)
+
+        // Step 1/7 (14.3%), 50%, and 100% cover the bottom icon -> on_active.
+        assertThat(
+                resolveOneUiPillIconColorRes(
+                    value = 1f,
+                    valueRange = 0f..7f,
+                    pillHeightDp = expandedPillHeightDp,
+                    trackSizeDp = trackSizeDp,
+                )
+            )
+            .isEqualTo(R.color.volume_panel_oneui_pill_icon_on_active)
+        assertThat(
+                resolveOneUiPillIconColorRes(
+                    value = 12.5f,
+                    valueRange = 0f..25f,
+                    pillHeightDp = expandedPillHeightDp,
+                    trackSizeDp = trackSizeDp,
+                )
+            )
+            .isEqualTo(R.color.volume_panel_oneui_pill_icon_on_active)
+        assertThat(
+                resolveOneUiPillIconColorRes(
+                    value = 25f,
+                    valueRange = 0f..25f,
+                    pillHeightDp = expandedPillHeightDp,
+                    trackSizeDp = trackSizeDp,
+                )
+            )
+            .isEqualTo(R.color.volume_panel_oneui_pill_icon_on_active)
+
+        // Verify dark mode uses crisp white for uncovered (0%) pill icons and dark for covered.
+        val nightConfig =
+            Configuration(mContext.resources.configuration).apply {
+                uiMode =
+                    (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                        Configuration.UI_MODE_NIGHT_YES
+            }
+        val nightContext = mContext.createConfigurationContext(nightConfig)
+        val nightInactiveIcon =
+            nightContext.getColor(R.color.volume_panel_oneui_pill_icon_on_inactive)
+        val nightActiveIcon = nightContext.getColor(R.color.volume_panel_oneui_pill_icon_on_active)
+        assertThat(nightInactiveIcon).isNotEqualTo(nightActiveIcon)
     }
 }

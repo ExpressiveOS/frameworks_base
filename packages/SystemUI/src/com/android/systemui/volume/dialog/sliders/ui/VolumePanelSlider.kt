@@ -193,11 +193,28 @@ fun VolumePanelSlider(
         }
     val trackOutline = colorResource(R.color.volume_panel_expandable_track_outline)
 
+    val oneUiLabelReservedHeight =
+        if (isOneUi && showLabel) {
+            10.dp + with(LocalDensity.current) { 16.sp.toDp() }
+        } else {
+            0.dp
+        }
     val bottomIcon: (@Composable BoxScope.(iconsState: SliderIconsState) -> Unit)? =
         if (isPillStyle && !isMyUi && !isCos) {
             val iconTint =
                 if (isOneUi) {
-                    colorResource(R.color.volume_panel_oneui_icon)
+                    val pillHeight =
+                        (dimensionResource(R.dimen.volume_panel_oneui_slider_container_height) -
+                                oneUiLabelReservedHeight)
+                            .coerceAtLeast(trackSize)
+                    colorResource(
+                        resolveOneUiPillIconColorRes(
+                            value = sliderStateModel.value,
+                            valueRange = sliderStateModel.valueRange,
+                            pillHeightDp = pillHeight.value,
+                            trackSizeDp = trackSize.value,
+                        )
+                    )
                 } else {
                     val range = sliderStateModel.valueRange
                     val span = range.endInclusive - range.start
@@ -524,6 +541,23 @@ fun VolumePanelSlider(
         }
     } else {
         slider(modifier)
+    }
+}
+
+internal fun resolveOneUiPillIconColorRes(
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    pillHeightDp: Float,
+    trackSizeDp: Float,
+): Int {
+    val span = valueRange.endInclusive - valueRange.start
+    val fraction = if (span <= 0f) 0f else ((value - valueRange.start) / span).coerceIn(0f, 1f)
+    val safePillHeightDp = pillHeightDp.coerceAtLeast(trackSizeDp).coerceAtLeast(1f)
+    val iconCoveredFraction = (trackSizeDp * 0.5f) / safePillHeightDp
+    return if (fraction > iconCoveredFraction) {
+        R.color.volume_panel_oneui_pill_icon_on_active
+    } else {
+        R.color.volume_panel_oneui_pill_icon_on_inactive
     }
 }
 

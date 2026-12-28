@@ -18,18 +18,19 @@
     <color name="volume_panel_expandable_icon_on_inactive">#FFFFFFFF</color>
     <!-- Buttons are darker than the pills so they read as controls, not as sliders. -->
     <color name="volume_panel_expandable_button_background">#59000000</color>
-    <!-- Colors for the One UI volume panel style: white pills with dark icons on a frosted card.
-         Fixed rather than themed, because the card is translucent over the wallpaper and these are
-         the colors the design uses whichever theme is in use. -->
-    <!-- Tint over the blurred wallpaper. -->
-    <color name="volume_panel_oneui_background_blur">#4DFFFFFF</color>
-    <!-- Card drawn when blur is unavailable: opaque, or the pills would sit on the wallpaper. -->
-    <color name="volume_panel_oneui_background_fallback">#E6C7C7C9</color>
-    <color name="volume_panel_oneui_track_active">#FFF7F7F7</color>
-    <color name="volume_panel_oneui_track_inactive">#59FFFFFF</color>
+    <!-- One UI volume panel style, light theme; values-night has the dark frosted card.
+         70% frosted card opacity keeps header controls and bottom stream labels above WCAG AA
+         (4.5:1) contrast over both pure black and pure white wallpaper backdrops. -->
+    <color name="volume_panel_oneui_background_blur">#B3F2F2F7</color>
+    <!-- Card drawn when blur is unavailable: near-opaque so pills stay separated from wallpaper. -->
+    <color name="volume_panel_oneui_background_fallback">#F2F2F2F7</color>
+    <color name="volume_panel_oneui_track_active">#FFFFFFFF</color>
+    <color name="volume_panel_oneui_track_inactive">#26000000</color>
     <color name="volume_panel_oneui_icon">#FF1B1B1B</color>
-    <color name="volume_panel_oneui_label">#FF3C3C3C</color>
-    <color name="volume_panel_oneui_button_selected">#33000000</color>
+    <color name="volume_panel_oneui_pill_icon_on_active">#FF1B1B1B</color>
+    <color name="volume_panel_oneui_pill_icon_on_inactive">#FF1B1B1B</color>
+    <color name="volume_panel_oneui_label">#FF262626</color>
+    <color name="volume_panel_oneui_button_selected">#26000000</color>
     <!-- MyUI volume panel style, light theme; values-night has the dark one. -->
     <color name="volume_panel_myui_background_blur">#B3F4F5F8</color>
     <color name="volume_panel_myui_background_fallback">#F2F4F5F8</color>
