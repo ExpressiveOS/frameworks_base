@@ -99,13 +99,13 @@ fun resolveQsTileGlassColor(
     val safeArgb = ExpressiveGlassSpec.resolveContrastSafeFillForThreeInks(
         baseTintRgb = baseColor.toArgb(),
         ink1 = labelColor.toArgb(),
-        minRatio1 = 4.5,
+        minRatio1 = spec.inkContrastRatio(4.5),
         ink2 = secondaryLabelColor.toArgb(),
-        minRatio2 = 4.5,
+        minRatio2 = spec.inkContrastRatio(4.5),
         ink3 = iconColor.toArgb(),
-        minRatio3 = if (includeIconContrast) 3.0 else 0.0,
+        minRatio3 = if (includeIconContrast) spec.inkContrastRatio(3.0) else 0.0,
         tintPercent = spec.tint,
-        minAlpha = 0x8C,
+        minAlpha = spec.surfaceMinAlpha(0x8C),
     )
     val resolvedAlpha = ((safeArgb ushr 24) / 255f).coerceIn(0f, 1f)
     return baseColor.copy(alpha = resolvedAlpha)

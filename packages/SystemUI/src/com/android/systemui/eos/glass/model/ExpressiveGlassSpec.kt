@@ -57,7 +57,20 @@ data class ExpressiveGlassSpec(
     val pureBlackDarkActive: Boolean = false,
     val animationsEnabled: Boolean = true,
     val highContrastActive: Boolean = false,
+    /**
+     * Keep glass fills opaque enough for text and icons to stay readable over any backdrop
+     * (WCAG AA over both black and white). Off: the tint slider alone sets how see-through glass
+     * is, down to [SEE_THROUGH_MIN_ALPHA].
+     */
+    val readabilityFirst: Boolean = true,
 ) {
+    /** [standard] when [readabilityFirst], otherwise 0: no contrast requirement. */
+    fun inkContrastRatio(standard: Double): Double = if (readabilityFirst) standard else 0.0
+
+    /** [standard] when [readabilityFirst], otherwise the lowest fill alpha glass allows. */
+    fun surfaceMinAlpha(standard: Int): Int =
+        if (readabilityFirst) standard else SEE_THROUGH_MIN_ALPHA
+
     val isEffectiveActive: Boolean
         get() = material != GlassMaterial.SOLID &&
             windowBlurAllowed &&
@@ -117,6 +130,8 @@ data class ExpressiveGlassSpec(
         const val MAX_RIM_WIDTH_DP = 6
         const val DEFAULT_DISPERSION = 25
         const val DEFAULT_TINT = 20
+        /** Lowest fill alpha when readability is not prioritised (the solvers' own floor). */
+        const val SEE_THROUGH_MIN_ALPHA = 0x38
         const val MAX_BLUR_RADIUS_PX = 160
         const val DEFAULT_SURFACES_RAW =
             "qs_tiles,shade_notifications,volume_panel,power_menu,dialogs,pie"

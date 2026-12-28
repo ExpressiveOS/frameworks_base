@@ -1137,13 +1137,13 @@ public final class SystemUIDialog extends AlertDialog {
                     final int fixedInk = resolveThemeTextColor(
                             context, isNight ? Color.WHITE : 0xFF1A1C1E);
                     final int baseAlpha = Color.alpha(baseBlurColor);
-                    final int floorAlpha =
-                            (baseAlpha > 0x38 && baseAlpha < 0xF0) ? baseAlpha : 0x38;
+                    final int floorAlpha = mGlassSpec.surfaceMinAlpha(
+                            (baseAlpha > 0x38 && baseAlpha < 0xF0) ? baseAlpha : 0x38);
                     resolvedTintColor = ExpressiveGlassSpec.resolveContrastSafeFillForFixedInk(
                             baseBlurColor,
                             fixedInk,
                             mGlassSpec.getTint(),
-                            4.5,
+                            mGlassSpec.inkContrastRatio(4.5),
                             floorAlpha);
                 } else {
                     resolvedTintColor = baseBlurColor;
