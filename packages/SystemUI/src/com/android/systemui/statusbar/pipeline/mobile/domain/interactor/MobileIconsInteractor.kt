@@ -17,6 +17,9 @@
 package com.android.systemui.statusbar.pipeline.mobile.domain.interactor
 
 import android.content.Context
+import android.database.ContentObserver
+import android.os.UserHandle
+import android.provider.Settings
 import android.telephony.CarrierConfigManager
 import android.telephony.SubscriptionManager
 import android.telephony.SubscriptionManager.PROFILE_CLASS_PROVISIONING
@@ -44,9 +47,11 @@ import java.lang.ref.WeakReference
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -346,8 +351,34 @@ constructor(
             }
             .stateIn(scope, SharingStarted.WhileSubscribed(), emptyList())
 
+    /**
+     * Settings.System status_bar_stacked_mobile_icons (on when unset): whether two SIMs may share one
+     * stacked signal icon. Off shows a separate signal icon for each SIM.
+     */
+    private val stackingAllowed: Flow<Boolean> =
+        callbackFlow {
+                val resolver = context.contentResolver
+                fun read() =
+                    Settings.System.getIntForUser(
+                        resolver, STACKED_MOBILE_ICONS, 1, UserHandle.USER_CURRENT) != 0
+                val observer =
+                    object : ContentObserver(null) {
+                        override fun onChange(selfChange: Boolean) {
+                            trySend(read())
+                        }
+                    }
+                resolver.registerContentObserver(
+                    Settings.System.getUriFor(STACKED_MOBILE_ICONS), false, observer,
+                    UserHandle.USER_ALL)
+                trySend(read())
+                awaitClose { resolver.unregisterContentObserver(observer) }
+            }
+            .distinctUntilChanged()
+
     override val isStackable =
         if (NewStatusBarIcons.isEnabled) {
+            stackingAllowed.flatMapLatest { allowed ->
+            if (!allowed) flowOf(false) else
             icons.flatMapLatest { icons ->
                 if (icons.isEmpty()) {
                     flowOf(false)
@@ -373,6 +404,7 @@ constructor(
                         }
                     }
                 }
+            }
             }
         } else {
             flowOf(false)
@@ -520,5 +552,6 @@ constructor(
 
     companion object {
         private const val LOGGING_PREFIX = "Intr"
+        private const val STACKED_MOBILE_ICONS = "status_bar_stacked_mobile_icons"
     }
 }
