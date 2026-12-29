@@ -274,6 +274,7 @@ import com.android.internal.annotations.VisibleForTesting;
 import com.android.internal.logging.MetricsLogger;
 import com.android.internal.logging.nano.MetricsProto.MetricsEvent;
 import com.android.internal.os.IResultReceiver;
+import com.android.internal.policy.SystemBarUtils;
 import com.android.internal.policy.TransitionAnimation;
 import com.android.internal.protolog.ProtoLog;
 import com.android.internal.util.ToBooleanFunction;
@@ -2858,9 +2859,13 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
     }
 
     DisplayCutout calculateDisplayCutoutForRotation(int rotation) {
-        return mDisplayCutoutCache.getOrCompute(
-                mIsSizeForced ? mBaseDisplayCutout : mInitialDisplayCutout, rotation)
-                        .getDisplayCutout();
+        final WmDisplayCutout cutout = mDisplayCutoutCache.getOrCompute(
+                mIsSizeForced ? mBaseDisplayCutout : mInitialDisplayCutout, rotation);
+        // Not cached: the user's status bar height comes from a per-user overlay, which is
+        // applied after the cutout is first computed and can change at run time
+        return limitCutoutToStatusBar(cutout, rotation,
+                mIsSizeForced ? mBaseDisplayWidth : mInitialDisplayWidth,
+                mIsSizeForced ? mBaseDisplayHeight : mInitialDisplayHeight).getDisplayCutout();
     }
 
     InsetsState getInsetsStateForRotation(int rotation) {
@@ -2904,6 +2909,32 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
         return calculateDisplayCutoutForRotationAndDisplaySizeUncached(cutout, rotation,
                 mIsSizeForced ? mBaseDisplayWidth : mInitialDisplayWidth,
                 mIsSizeForced ? mBaseDisplayHeight : mInitialDisplayHeight);
+    }
+
+    /**
+     * Lowers the cutout's top safe inset to the status bar height when the user made the status
+     * bar thinner than the camera cutout (config_statusBarHeightPercent below 100), so apps lay
+     * out beside the camera instead of leaving a gap under the thinner bar.
+     */
+    private WmDisplayCutout limitCutoutToStatusBar(WmDisplayCutout wmCutout, int rotation,
+            int width, int height) {
+        final DisplayCutout inner = wmCutout.getDisplayCutout();
+        if (inner == null || inner == DisplayCutout.NO_CUTOUT) {
+            return wmCutout;
+        }
+        // The current user's resources, which carry the per-user status bar height overlay
+        final Resources res = mDisplayPolicy != null
+                ? mDisplayPolicy.getCurrentUserResources()
+                : mWmService.mContext.getResources();
+        final int top = SystemBarUtils.getCutoutSafeInsetTopForStatusBar(res, inner);
+        if (top >= inner.getSafeInsetTop()) {
+            return wmCutout;
+        }
+        final Rect safeInsets = inner.getSafeInsets();
+        safeInsets.top = top;
+        final boolean rotated = (rotation == ROTATION_90 || rotation == ROTATION_270);
+        return new WmDisplayCutout(inner.replaceSafeInsets(safeInsets),
+                new Size(rotated ? height : width, rotated ? width : height));
     }
 
     RoundedCorners calculateRoundedCornersForRotation(int rotation) {

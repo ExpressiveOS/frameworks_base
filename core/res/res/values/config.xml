@@ -8618,5 +8618,11 @@
          Enable only where the display stack independently enforces safe operation. -->
     <bool name="config_allowHbmWithoutTimeLimit">false</bool>
 
+    <!-- The status bar height in percent of its normal height (the larger of the top cutout and
+         status_bar_height_default). Below 100 the bar can be thinner than the camera cutout, and
+         the cutout's top safe inset is lowered to match so apps use the space beside it. Set by
+         Expressive Studio's status bar height slider through a runtime overlay. -->
+    <integer name="config_statusBarHeightPercent">100</integer>
+
 </resources>
 
