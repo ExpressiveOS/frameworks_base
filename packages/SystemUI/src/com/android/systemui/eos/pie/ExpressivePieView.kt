@@ -500,7 +500,7 @@ class ExpressivePieView(context: Context) : FrameLayout(context) {
                             preferredLightInk = Color.WHITE,
                             preferredDarkInk = darkInk,
                             tintPercent = glassSpec.tint,
-                            minRatio = 4.5,
+                            minRatio = glassSpec.inkContrastRatio(4.5),
                         )
                     } else {
                         resolveContrastPair(

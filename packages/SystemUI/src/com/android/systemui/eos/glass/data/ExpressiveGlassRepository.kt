@@ -58,6 +58,9 @@ class ExpressiveGlassRepository @Inject constructor(
 
     companion object {
         private const val SETTING_BERRY_BLACK_THEME = "berry_black_theme"
+        /** Settings.System: 1 (default) keeps glass readable over any backdrop, 0 lets it be
+         *  as see-through as the tint slider says. */
+        private const val SETTING_GLASS_READABILITY = "eos_glass_readability"
 
         @Volatile
         private var INSTANCE: ExpressiveGlassRepository? = null
@@ -76,6 +79,7 @@ class ExpressiveGlassRepository @Inject constructor(
             Settings.System.EOS_GLASS_TILT_ENABLED,
             Settings.System.EOS_GLASS_TOUCH_GLOW,
             Settings.System.EOS_GLASS_SURFACES,
+            SETTING_GLASS_READABILITY,
         )
 
         private val OBSERVED_SECURE_KEYS = listOf(
@@ -335,6 +339,7 @@ class ExpressiveGlassRepository @Inject constructor(
         )
         val tiltEnabled = readSystemInt(Settings.System.EOS_GLASS_TILT_ENABLED, 1, userId) != 0
         val touchGlow = readSystemInt(Settings.System.EOS_GLASS_TOUCH_GLOW, 1, userId) != 0
+        val readabilityFirst = readSystemInt(SETTING_GLASS_READABILITY, 1, userId) != 0
         val rawSurfaces = runCatching {
             systemSettings.getStringForUser(Settings.System.EOS_GLASS_SURFACES, userId)
         }.getOrNull()
@@ -382,6 +387,7 @@ class ExpressiveGlassRepository @Inject constructor(
             pureBlackDarkActive = pureBlackDark,
             animationsEnabled = animationsEnabled,
             highContrastActive = highContrastActive,
+            readabilityFirst = readabilityFirst,
         ).normalized()
 
         val prevSpec = _spec.value
