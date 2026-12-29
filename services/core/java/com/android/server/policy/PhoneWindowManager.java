@@ -673,6 +673,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
     Intent mVrHeadsetHomeIntent;
 
     private ShakeGestureService mShakeGestures;
+    private TwistGesture mTwistGesture;
+    private static final String TWIST_GESTURES_ACTION = "twist_gestures_action";
 
     // Tracks user-customisable actions for the edge long swipe, three-finger swipe and
     // shake gestures
@@ -6521,6 +6523,21 @@ public class PhoneWindowManager implements WindowManagerPolicy {
             }
         });
         mShakeGestures.onStart();
+
+        // Double twist: runs the action chosen in Settings.System twist_gestures_action, from the
+        // same list as the shake gesture and the hardware keys (default: launch camera).
+        mTwistGesture = new TwistGesture(mContext, mHandler, () -> {
+            Action action = Action.fromSettings(mContext.getContentResolver(),
+                    TWIST_GESTURES_ACTION, Action.LAUNCH_CAMERA);
+            if (action == Action.NOTHING) return;
+            long now = SystemClock.uptimeMillis();
+            KeyEvent event = new KeyEvent(now, now, KeyEvent.ACTION_DOWN,
+                    KeyEvent.KEYCODE_SYSRQ, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0,
+                    KeyEvent.FLAG_FROM_SYSTEM, InputDevice.SOURCE_TOUCHSCREEN);
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS, "Twist Gesture");
+            performKeyAction(action, event);
+        });
+        mTwistGesture.start();
 
         mDockObserverInternal = LocalServices.getService(DockObserverInternal.class);
         if (mDockObserverInternal != null) {
