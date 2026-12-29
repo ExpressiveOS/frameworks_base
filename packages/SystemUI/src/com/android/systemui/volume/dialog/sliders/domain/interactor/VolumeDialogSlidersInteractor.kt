@@ -22,6 +22,7 @@ import android.media.AudioSystem
 import com.android.systemui.volume.VolumeDialogControllerImpl
 import com.android.systemui.volume.dialog.dagger.scope.VolumeDialog
 import com.android.systemui.volume.dialog.dagger.scope.VolumeDialogScope
+import com.android.systemui.volume.dialog.domain.interactor.VolumeDialogExpansionInteractor
 import com.android.systemui.volume.dialog.domain.interactor.VolumeDialogStateInteractor
 import com.android.systemui.volume.dialog.shared.model.VolumeDialogStateModel
 import com.android.systemui.volume.dialog.shared.model.VolumeDialogStreamModel
@@ -31,6 +32,7 @@ import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
@@ -45,12 +47,13 @@ class VolumeDialogSlidersInteractor
 @Inject
 constructor(
     volumeDialogStateInteractor: VolumeDialogStateInteractor,
+    private val expansionInteractor: VolumeDialogExpansionInteractor,
     private val packageManager: PackageManager,
     @VolumeDialog private val coroutineScope: CoroutineScope,
 ) {
 
     private val streamsSorter = StreamsSorter()
-    val sliders: Flow<VolumeDialogSlidersModel> =
+    private val sliderTypes: Flow<LinkedHashSet<VolumeDialogSliderType>> =
         volumeDialogStateInteractor.volumeDialogState
             .filter { it.streamModels.isNotEmpty() }
             .map { stateModel ->
@@ -62,14 +65,26 @@ constructor(
                 LinkedHashSet(sliderTypes)
             }
             .runningReduce { sliderTypes, newSliderTypes ->
-                sliderTypes.apply { addAll(newSliderTypes) }
+                LinkedHashSet<VolumeDialogSliderType>(sliderTypes.size + newSliderTypes.size)
+                    .apply {
+                        addAll(sliderTypes)
+                        addAll(newSliderTypes)
+                    }
             }
-            .map { sliderTypes ->
+
+    val sliders: Flow<VolumeDialogSlidersModel> =
+        combine(sliderTypes, expansionInteractor.isExpanded) { sliderTypes, isExpanded ->
                 val primarySlider = sliderTypes.firstOrNull()
-                primarySlider ?: return@map null
+                primarySlider ?: return@combine null
+                val floatingSliders =
+                    when {
+                        expansionInteractor.look == null -> sliderTypes.drop(1)
+                        isExpanded -> sliderTypes.drop(1).reversed()
+                        else -> emptyList()
+                    }
                 VolumeDialogSlidersModel(
                     slider = primarySlider,
-                    floatingSliders = sliderTypes.drop(1),
+                    floatingSliders = floatingSliders,
                 )
             }
             .stateIn(coroutineScope, SharingStarted.Eagerly, null)
@@ -84,6 +99,9 @@ constructor(
         }
 
         if (!packageManager.isTv()) {
+            if (expansionInteractor.look?.streams?.contains(streamModel.stream) == true) {
+                return true
+            }
             if (streamModel.stream == AudioSystem.STREAM_ACCESSIBILITY) {
                 return stateModel.shouldShowA11ySlider
             }

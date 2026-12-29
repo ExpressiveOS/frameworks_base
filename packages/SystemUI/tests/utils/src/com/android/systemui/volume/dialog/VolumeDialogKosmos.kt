@@ -21,6 +21,7 @@ import com.android.systemui.kosmos.Kosmos
 import com.android.systemui.volume.dialog.dagger.volumeDialogComponentFactory
 import com.android.systemui.volume.dialog.domain.interactor.expandedAudioTileDetailsFeatureInteractor
 import com.android.systemui.volume.dialog.domain.interactor.volumeDialogVisibilityInteractor
+import com.android.systemui.volume.dialog.domain.interactor.volumePanelLooks
 
 val Kosmos.volumeDialogFactory by
     Kosmos.Fixture {
@@ -33,6 +34,7 @@ val Kosmos.volumeDialogFactory by
                     context = applicationContext,
                     componentFactory = volumeDialogComponentFactory,
                     visibilityInteractor = volumeDialogVisibilityInteractor,
+                    looks = volumePanelLooks,
                     isVolumeDialogVertical = isVolumeDialogVertical,
                     animation = animation,
                 )

@@ -19,6 +19,8 @@ package com.android.systemui.volume.dialog.ui.binder
 import android.animation.ValueAnimator
 import android.app.Dialog
 import android.content.Context
+import android.os.UserHandle
+import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -47,6 +49,7 @@ import com.android.systemui.util.view.listenToComputeInternalInsets
 import com.android.systemui.volume.dialog.captions.ui.viewmodel.VolumeDialogCaptionsButtonViewModel
 import com.android.systemui.volume.dialog.dagger.scope.VolumeDialog
 import com.android.systemui.volume.dialog.dagger.scope.VolumeDialogScope
+import com.android.systemui.volume.dialog.domain.interactor.VolumeDialogExpansionInteractor
 import com.android.systemui.volume.dialog.settings.ui.viewmodel.VolumeDialogSettingsButtonViewModel
 import com.android.systemui.volume.dialog.shared.model.VolumeDialogVisibilityModel
 import com.android.systemui.volume.dialog.ui.utils.JankListenerFactory
@@ -85,8 +88,12 @@ constructor(
     private val settingsButtonViewModel: VolumeDialogSettingsButtonViewModel,
     private val jankListenerFactory: JankListenerFactory,
     private val tracer: VolumeTracer,
+    private val expansionInteractor: VolumeDialogExpansionInteractor,
     @param:VolumeDialog private val viewBinders: List<@JvmSuppressWildcards ViewBinder>,
 ) {
+
+    private val isCard: Boolean
+        get() = expansionInteractor.look?.cardLayout != null
 
     private val halfOpenedOffsetPx: Float =
         context.resources.getDimensionPixelSize(R.dimen.volume_dialog_half_opened_offset).toFloat()
@@ -183,6 +190,9 @@ constructor(
                                 WindowInsets.Type.navigationBars() or
                                 WindowInsets.Type.statusBars()
                         )
+                    if (isCard) {
+                        return@onApplyWindowInsets WindowInsets.CONSUMED
+                    }
                     view.updatePadding(
                         left = insetsValues.left,
                         top = insetsValues.top,
@@ -213,7 +223,7 @@ constructor(
         }
 
         val backgroundView: View? = root.findViewById(R.id.volume_dialog_background)
-        if (backgroundView != null) {
+        if (backgroundView != null && expansionInteractor.look == null) {
             val cornerRadiusPx =
                 root.resources.getDimension(R.dimen.volume_dialog_background_corner_radius)
             launchTraced("VDVB#expressiveGlass") {
@@ -226,6 +236,27 @@ constructor(
                     awaitCancellation()
                 } finally {
                     binder.detach()
+                }
+            }
+        }
+
+        if (isCard) {
+            launchTraced("VDVB#cardGravity") {
+                expansionInteractor.isExpanded.collect { isExpanded ->
+                    val isLeft =
+                        Settings.Secure.getIntForUser(
+                            root.context.contentResolver,
+                            Settings.Secure.VOLUME_PANEL_ON_LEFT,
+                            0,
+                            UserHandle.USER_CURRENT,
+                        ) != 0
+                    dialog.window?.setGravity(
+                        if (isExpanded) {
+                            Gravity.CENTER
+                        } else {
+                            (if (isLeft) Gravity.LEFT else Gravity.RIGHT) or Gravity.CENTER_VERTICAL
+                        }
+                    )
                 }
             }
         }
@@ -320,6 +351,11 @@ constructor(
      * @param isLeft whether the dialog is positioned on the left side of the screen.
      */
     private fun View.applyAnimationProgress(fraction: Float, isLeft: Boolean) {
+        if (isCard) {
+            alpha = fraction.coerceIn(0f, 1f)
+            translationX = 0f
+            return
+        }
         alpha = ceil(fraction.coerceIn(0f, 1f))
 
         val startTranslationX = if (isLeft) {

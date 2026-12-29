@@ -19,12 +19,14 @@ package com.android.systemui.volume.dialog.sliders.domain.interactor
 import android.content.packageManager
 import com.android.systemui.kosmos.Kosmos
 import com.android.systemui.kosmos.applicationCoroutineScope
+import com.android.systemui.volume.dialog.domain.interactor.volumeDialogExpansionInteractor
 import com.android.systemui.volume.dialog.domain.interactor.volumeDialogStateInteractor
 
 val Kosmos.volumeDialogSlidersInteractor: VolumeDialogSlidersInteractor by
     Kosmos.Fixture {
         VolumeDialogSlidersInteractor(
             volumeDialogStateInteractor,
+            volumeDialogExpansionInteractor,
             packageManager,
             applicationCoroutineScope,
         )
