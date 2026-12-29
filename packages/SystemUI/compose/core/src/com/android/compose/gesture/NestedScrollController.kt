@@ -24,11 +24,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScrollModifierNode
+import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.node.DelegatingNode
 import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.util.fastAll
 import androidx.compose.ui.util.fastForEach
 
 /**
@@ -173,7 +179,7 @@ private data class NestedScrollControllerElement(
 internal class NestedScrollControllerNode(
     private var states: List<NestedScrollControlState>,
     private var bounds: NestedScrollableBound,
-) : DelegatingNode(), NestedScrollConnection {
+) : DelegatingNode(), NestedScrollConnection, PointerInputModifierNode {
     private var childrenConsumedAnyScroll = false
     private var availableOnPreScroll = Offset.Zero
 
@@ -182,6 +188,30 @@ internal class NestedScrollControllerNode(
     }
 
     override fun onDetach() {
+        childrenConsumedAnyScroll = false
+        releaseAllOuterScroll()
+    }
+
+    override fun onPointerEvent(
+        pointerEvent: PointerEvent,
+        pass: PointerEventPass,
+        bounds: IntSize,
+    ) {
+        if (pass == PointerEventPass.Initial) {
+            // A fresh pointer-down gesture starts a new scroll interaction; clear any stale hold
+            // left behind if an earlier fling was interrupted before onPostFling() completed.
+            if (
+                pointerEvent.changes.isNotEmpty() &&
+                    pointerEvent.changes.fastAll { it.changedToDownIgnoreConsumed() }
+            ) {
+                childrenConsumedAnyScroll = false
+                releaseAllOuterScroll()
+            }
+        }
+    }
+
+    override fun onCancelPointerInput() {
+        childrenConsumedAnyScroll = false
         releaseAllOuterScroll()
     }
 

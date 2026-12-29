@@ -276,4 +276,41 @@ class NestedScrollControllerTest {
         // Cleanup: Lift the finger
         rule.onRoot().performTouchInput { up() }
     }
+
+    @Test
+    fun newGestureDown_releasesStaleHoldBeforePostFling() =
+        withVelocityTrackerMinSampleSizeFixDisabled {
+            val state = NestedScrollControlState()
+            var nestedScrollConsumesDelta = true
+            rule.setContent {
+                Box(
+                    Modifier.fillMaxSize()
+                        .nestedScrollController(state)
+                        .scrollable(
+                            rememberScrollableState { if (nestedScrollConsumesDelta) it else 0f },
+                            Orientation.Vertical,
+                        )
+                )
+            }
+
+            // First gesture consumes nested scroll and locks outer drags.
+            rule.onRoot().performTouchInput {
+                down(center)
+                moveBy(Offset(0f, -100f))
+            }
+            assertThat(state.isOuterScrollAllowed).isFalse()
+
+            // Cancel pointer input (simulating an interrupted gesture/fling before onPostFling).
+            rule.onRoot().performTouchInput { cancel() }
+            assertThat(state.isOuterScrollAllowed).isTrue()
+
+            // Next gesture starts at the scroll bound (consumes 0) and must keep outer drags open.
+            nestedScrollConsumesDelta = false
+            rule.onRoot().performTouchInput {
+                down(center)
+                moveBy(Offset(0f, -100f))
+            }
+            assertThat(state.isOuterScrollAllowed).isTrue()
+            rule.onRoot().performTouchInput { up() }
+        }
 }
