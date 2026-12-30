@@ -37,6 +37,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.ImageView
+import androidx.annotation.VisibleForTesting
 import com.android.internal.graphics.ColorUtils
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.media.MediaScrimState.STATE_SCRIM_HIDDEN
@@ -411,7 +412,7 @@ class MediaViewController @Inject constructor(
 
         val sharedOriginal = (drawable as? BitmapDrawable)?.bitmap
         val bitmap = drawableToBitmap(drawable)
-        val resizedBitmap = getResizedBitmap(bitmap, sharedOriginal)
+        val resizedBitmap = getResizedBitmap(bitmap)
         if (resizedBitmap !== bitmap && bitmap !== sharedOriginal && !bitmap.isRecycled) {
             bitmap.recycle()
         }
@@ -524,43 +525,55 @@ class MediaViewController @Inject constructor(
         return bitmap
     }
 
-    private fun getResizedBitmap(bitmap: Bitmap, sharedOriginal: Bitmap?): Bitmap {
+    @VisibleForTesting
+    fun computeCenterCropSrcRect(
+        srcWidth: Int,
+        srcHeight: Int,
+        dstWidth: Int,
+        dstHeight: Int,
+    ): Rect {
+        if (srcWidth <= 0 || srcHeight <= 0 || dstWidth <= 0 || dstHeight <= 0) {
+            return Rect(0, 0, max(1, srcWidth), max(1, srcHeight))
+        }
+        val srcAspect = srcWidth.toFloat() / srcHeight.toFloat()
+        val dstAspect = dstWidth.toFloat() / dstHeight.toFloat()
+        return if (srcAspect > dstAspect) {
+            val cropW = (srcHeight * dstAspect).roundToInt().coerceIn(1, srcWidth)
+            val left = (srcWidth - cropW) / 2
+            Rect(left, 0, left + cropW, srcHeight)
+        } else {
+            val cropH = (srcWidth / dstAspect).roundToInt().coerceIn(1, srcHeight)
+            val top = (srcHeight - cropH) / 2
+            Rect(0, top, srcWidth, top + cropH)
+        }
+    }
+
+    @VisibleForTesting
+    fun resizeAndCropArtwork(bitmap: Bitmap, dstWidth: Int, dstHeight: Int): Bitmap {
+        val targetW = dstWidth.coerceAtLeast(1)
+        val targetH = dstHeight.coerceAtLeast(1)
+        val softwareSource =
+            if (bitmap.config == Bitmap.Config.HARDWARE) {
+                bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: bitmap
+            } else {
+                bitmap
+            }
+        val srcRect =
+            computeCenterCropSrcRect(softwareSource.width, softwareSource.height, targetW, targetH)
+        val output = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+        canvas.drawBitmap(softwareSource, srcRect, Rect(0, 0, targetW, targetH), paint)
+        if (softwareSource !== bitmap && !softwareSource.isRecycled) {
+            softwareSource.recycle()
+        }
+        return output
+    }
+
+    private fun getResizedBitmap(bitmap: Bitmap): Bitmap {
         val displayBounds = context.getSystemService(WindowManager::class.java)
             .currentWindowMetrics.bounds
-
-        val ratioW = displayBounds.width() / bitmap.width.toFloat()
-        val ratioH = displayBounds.height() / bitmap.height.toFloat()
-        val ratio = max(ratioH, ratioW)
-
-        val desiredHeight = (ratio * bitmap.height).roundToInt().coerceAtLeast(1)
-        val desiredWidth = (ratio * bitmap.width).roundToInt().coerceAtLeast(1)
-
-        if (abs(desiredWidth - bitmap.width) <= 1 && abs(desiredHeight - bitmap.height) <= 1) {
-            val xPixelShift = max((bitmap.width - displayBounds.width()) / 2, 0)
-            val yPixelShift = max((bitmap.height - displayBounds.height()) / 2, 0)
-            val cropWidth = min(displayBounds.width(), bitmap.width - xPixelShift)
-            val cropHeight = min(displayBounds.height(), bitmap.height - yPixelShift)
-            return Bitmap.createBitmap(bitmap, xPixelShift, yPixelShift, cropWidth, cropHeight)
-        }
-
-        val scaledBitmap = Bitmap.createScaledBitmap(bitmap, desiredWidth, desiredHeight, true)
-
-        val xPixelShift = max((desiredWidth - displayBounds.width()) / 2, 0)
-        val yPixelShift = max((desiredHeight - displayBounds.height()) / 2, 0)
-        val cropWidth = min(displayBounds.width(), scaledBitmap.width - xPixelShift)
-        val cropHeight = min(displayBounds.height(), scaledBitmap.height - yPixelShift)
-
-        val cropped = Bitmap.createBitmap(
-            scaledBitmap,
-            xPixelShift,
-            yPixelShift,
-            cropWidth,
-            cropHeight
-        )
-        if (scaledBitmap !== cropped && scaledBitmap !== bitmap && scaledBitmap !== sharedOriginal && !scaledBitmap.isRecycled) {
-            scaledBitmap.recycle()
-        }
-        return cropped
+        return resizeAndCropArtwork(bitmap, displayBounds.width(), displayBounds.height())
     }
 
     private fun clearResources() {
