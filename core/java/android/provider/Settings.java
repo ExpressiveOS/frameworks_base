@@ -7245,6 +7245,13 @@ public final class Settings {
         public static final String LS_MEDIA_ART_STATUS_BAR_ABOVE = "ls_media_art_status_bar_above";
 
         /**
+         * Lockscreen media cover art style.
+         * 0 = Fullscreen background, 1 = Floating square cover (tap to expand).
+         */
+        @Hide
+        public static final String LS_MEDIA_ART_STYLE = "ls_media_art_style";
+
+        /**
          * Whether to control brightness from status bar
          * 0 = 0ff, 1 = on
          */

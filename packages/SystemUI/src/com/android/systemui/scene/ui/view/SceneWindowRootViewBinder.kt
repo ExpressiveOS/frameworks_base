@@ -90,6 +90,7 @@ import com.android.tunable.LocalTunableRegistry
 import com.android.tunable.TunableRegistry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 
 /** View binder that wires up scene container specific view bindings. */
 object SceneWindowRootViewBinder {
@@ -219,6 +220,37 @@ object SceneWindowRootViewBinder {
                         bottomMargin = 0
                     }
 
+                    // Fade and hide the notification overlay while the iOS-style floating
+                    // lockscreen media cover is expanded so notification icons cannot draw
+                    // over or intercept touches on the floating artwork card.
+                    MediaViewController.getOrNull()?.let { mediaViewController ->
+                        launch {
+                            mediaViewController.floatingCoverExpanded.collect { expanded ->
+                                sharedNotificationContainer.animate().cancel()
+                                if (expanded) {
+                                    sharedNotificationContainer
+                                        .animate()
+                                        .alpha(0f)
+                                        .setDuration(180L)
+                                        .withEndAction {
+                                            if (mediaViewController.floatingCoverExpanded.value) {
+                                                sharedNotificationContainer.visibility =
+                                                    View.INVISIBLE
+                                            }
+                                        }
+                                        .start()
+                                } else {
+                                    sharedNotificationContainer.visibility = View.VISIBLE
+                                    sharedNotificationContainer
+                                        .animate()
+                                        .alpha(1f)
+                                        .setDuration(180L)
+                                        .start()
+                                }
+                            }
+                        }
+                    }
+
                     if (enableDualShadeEducationalTooltips(view.context)) {
                         view.addView(
                             createDualShadeEducationalTooltipsView(
@@ -279,6 +311,9 @@ object SceneWindowRootViewBinder {
                     awaitCancellation()
                 } finally {
                     // Here when destroyed.
+                    sharedNotificationContainer.animate().cancel()
+                    sharedNotificationContainer.visibility = View.VISIBLE
+                    sharedNotificationContainer.alpha = 1f
                     cleanupSceneWindowViews(view)
                 }
             }
