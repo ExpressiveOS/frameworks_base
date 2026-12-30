@@ -37,6 +37,7 @@ import androidx.compose.animation.graphics.vector.AnimatedImageVector
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -364,7 +365,7 @@ fun LargeTileContent(
                             onLongClickLabel = longPressLabel,
                             hapticFeedbackEnabled = false,
                             interactionSource = interactionSource,
-                            indication = ripple(focusRingShape = iconShape),
+                            indication = null,
                         )
                         .thenIf(Flags.qsInterceptMouseClicks()) {
                             Modifier.pointerInput(Unit) {
@@ -395,6 +396,10 @@ fun LargeTileContent(
                                 drawRect(animatedBackgroundColorState.value)
                             }
                         }
+                        .indication(
+                            interactionSource = interactionSource,
+                            indication = ripple(focusRingShape = iconShape),
+                        )
                 },
             contentAlignment = if (bareTallGlyph) Alignment.CenterStart else Alignment.Center,
         ) {
