@@ -646,7 +646,9 @@ public class ComputerEngine implements Computer {
             return false;
         }
         final AxSandboxService sandboxService = AxSandboxService.get();
-        if (sandboxService == null || !sandboxService.isPackageSandboxed(packageName, userId)) {
+        if (sandboxService == null
+                || (!sandboxService.isPackageDetached(packageName, userId)
+                        && !sandboxService.isPackageSandboxed(packageName, userId))) {
             return false;
         }
         return isCallingUidPackage(callingUid, VENDING_PACKAGE)
