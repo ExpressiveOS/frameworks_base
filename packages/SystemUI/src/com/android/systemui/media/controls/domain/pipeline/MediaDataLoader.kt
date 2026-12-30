@@ -76,7 +76,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlin.math.min
+import kotlin.math.max
 
 /** Loads media information from media style [StatusBarNotification] classes. */
 @SysUISingleton
@@ -95,15 +95,15 @@ constructor(
 ) {
     private val mediaProcessingJobs = ConcurrentHashMap<String, Job>()
 
-    private val artworkWidth: Int =
-        min(
+    private val artworkMaxSize: Int =
+        max(
             context.resources.getDimensionPixelSize(
                 com.android.internal.R.dimen.config_mediaMetadataBitmapMaxSize
             ),
-            500
+            context.resources.getDimensionPixelSize(R.dimen.qs_media_session_height_expanded),
         )
-    private val artworkHeight: Int =
-        context.resources.getDimensionPixelSize(R.dimen.qs_media_session_height_expanded)
+    private val artworkWidth: Int = artworkMaxSize
+    private val artworkHeight: Int = artworkMaxSize
 
     private val themeText =
         com.android.settingslib.Utils.getColorAttr(
