@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     SPDX-FileCopyrightText: ExpressiveOS
+     SPDX-FileCopyrightText: Evolution X / LineageOS / crDroid Crowdin contributors
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+    <string name="global_actions_slide_to_power_off">Проведите для выключения</string>
+    <string name="global_actions_slide_to_restart">Проведите для перезагрузки</string>
+    <string name="global_actions_restart_title">Перезагрузка</string>
+    <string name="global_actions_cancel">Отмена</string>
+    <string name="global_actions_add_actions">Добавить действия</string>
+    <string name="volume_panel_mute_stream">Отключить звук: %1$s</string>
+    <string name="volume_panel_unmute_stream">Включить звук: %1$s</string>
+</resources>

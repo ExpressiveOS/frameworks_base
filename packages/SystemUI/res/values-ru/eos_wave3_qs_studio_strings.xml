@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     SPDX-FileCopyrightText: ExpressiveOS
+     SPDX-FileCopyrightText: Evolution X / LineageOS / crDroid Crowdin contributors
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+    <string name="eos_qs_customize_pill">Настроить</string>
+    <string name="eos_qs_customize_close_desc">Закрыть редактор стиля быстрых настроек</string>
+    <string name="eos_qs_customize_expanded">Расширенный</string>
+    <string name="eos_qs_customize_collapsed">Свёрнуто</string>
+    <string name="eos_qs_tab_preset">Пользовательский</string>
+    <string name="eos_qs_tab_grid">Сетка</string>
+    <string name="eos_qs_tab_tiles">Плитки</string>
+    <string name="eos_qs_tab_sliders">Ползунки</string>
+    <string name="eos_qs_preset_expressive">Выразительный</string>
+    <string name="eos_qs_preset_classic">Классика</string>
+    <string name="eos_qs_preset_liquid_glass">Жидкое стекло</string>
+    <string name="eos_qs_preset_bento">Бенто</string>
+    <string name="eos_qs_preset_blueprint">Чертёж</string>
+    <string name="eos_qs_preset_soft_tonal">Мягкие тона</string>
+    <string name="eos_qs_action_copy_code">Копировать код</string>
+    <string name="eos_qs_action_paste_code">Вставить код</string>
+    <string name="eos_qs_action_reset">Сбросить</string>
+    <string name="eos_qs_action_save_current_look">Сохранить стиль</string>
+    <string name="eos_qs_auto_look_name">%1$s #%2$d</string>
+    <string name="eos_qs_columns_auto">Авто</string>
+    <string name="eos_qs_feedback_copied">Код стиля скопирован</string>
+    <string name="eos_qs_feedback_applied">Стиль применён</string>
+    <string name="eos_qs_feedback_invalid">Неверный код стиля</string>
+    <string name="eos_qs_feedback_saved">Стиль сохранён</string>
+    <string name="eos_qs_feedback_save_limit">Можно сохранить до 24 стилей</string>
+    <string name="eos_qs_saved_looks_title">Сохранённые стили</string>
+    <string name="eos_qs_columns_label">Столбцы</string>
+    <string name="eos_qs_tile_height_label">Высота плиток</string>
+    <string name="eos_qs_volume_slider_switch">Ползунок громкости в QS</string>
+    <string name="eos_qs_tile_span_label">Размер выбранной плитки</string>
+    <string name="eos_qs_tile_span_hint">Выберите плитку выше, чтобы задать 1x1, 2x1 или 2x2</string>
+    <string name="eos_qs_active_corner_label">Скругление активных плиток</string>
+    <string name="eos_qs_inactive_corner_label">Скругление неактивных плиток</string>
+    <string name="eos_qs_fill_style_label">Стиль заливки</string>
+    <string name="eos_qs_fill_solid">Сплошная</string>
+    <string name="eos_qs_fill_tonal">Тональная</string>
+    <string name="eos_qs_fill_outline">Контур</string>
+    <string name="eos_qs_fill_glass">Стекло</string>
+    <string name="eos_qs_icon_shape_label">Форма значков</string>
+    <string name="eos_qs_shape_circle">Круг</string>
+    <string name="eos_qs_shape_squircle">Квадрокруг</string>
+    <string name="eos_qs_shape_cookie4">Печенье 4</string>
+    <string name="eos_qs_shape_cookie7">Печенье 7</string>
+    <string name="eos_qs_shape_cloudy">Облачно</string>
+    <string name="eos_qs_shape_arch">Арка</string>
+    <string name="eos_qs_label_mode_label">Подписи</string>
+    <string name="eos_qs_label_inside">Внутри</string>
+    <string name="eos_qs_label_below">Снизу</string>
+    <string name="eos_qs_label_hidden">Скрыт</string>
+    <string name="eos_qs_brightness_position_label">Положение ползунка яркости</string>
+    <string name="eos_qs_position_top">Сверху</string>
+    <string name="eos_qs_position_bottom">Внизу</string>
+    <string name="eos_qs_volume_slider_desc">Громкость мультимедиа</string>
+    <string name="eos_qs_volume_muted_desc">Без звука</string>
+    <string name="eos_qs_sheet_title">Студия стилей QS</string>
+    <string name="eos_qs_feedback_reset">Сброшено к настройкам пресета</string>
+    <string name="eos_qs_delete_look_desc">Удалить %1$s</string>
+    <string name="eos_qs_dp_value">%1$d dp</string>
+    <string name="eos_qs_percent_value">%1$d%%</string>
+    <string name="eos_qs_span_1x1">1x1</string>
+    <string name="eos_qs_span_2x1">2x1</string>
+    <string name="eos_qs_span_2x2">2x2</string>
+    <string name="eos_qs_glass_fallback_note">Размытие окон отключено или переопределено режимами «Экономия заряда» / «Чистый чёрный»; используется полупрозрачный Material.</string>
+</resources>

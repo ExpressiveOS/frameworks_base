@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     SPDX-FileCopyrightText: ExpressiveOS
+     SPDX-FileCopyrightText: Evolution X / LineageOS / crDroid Crowdin contributors
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+    <string name="usb_mode_picker_settings_desc">Préférences USB</string>
+    <string name="usb_mode_picker_close_desc">Fermer</string>
+    <string name="qs_page_indicator_content_description">Page des réglages rapides <xliff:g id="page" example="1">%1$d</xliff:g> sur <xliff:g id="total" example="2">%2$d</xliff:g></string>
+</resources>

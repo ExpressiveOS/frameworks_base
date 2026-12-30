@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     SPDX-FileCopyrightText: ExpressiveOS
+     SPDX-FileCopyrightText: Evolution X / LineageOS / crDroid Crowdin contributors
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+    <string name="global_actions_slide_to_power_off">밀어서 전원 끄기</string>
+    <string name="global_actions_slide_to_restart">밀어서 다시 시작</string>
+    <string name="global_actions_restart_title">다시 시작</string>
+    <string name="global_actions_cancel">취소</string>
+    <string name="global_actions_add_actions">작업 추가</string>
+    <string name="volume_panel_mute_stream">%1$s 음소거</string>
+    <string name="volume_panel_unmute_stream">%1$s 음소거 해제</string>
+</resources>

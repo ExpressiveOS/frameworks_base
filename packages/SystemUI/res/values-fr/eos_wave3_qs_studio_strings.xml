@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     SPDX-FileCopyrightText: ExpressiveOS
+     SPDX-FileCopyrightText: Evolution X / LineageOS / crDroid Crowdin contributors
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+    <string name="eos_qs_customize_pill">Personnaliser</string>
+    <string name="eos_qs_customize_close_desc">Fermer la personnalisation des réglages rapides</string>
+    <string name="eos_qs_customize_expanded">Étendu</string>
+    <string name="eos_qs_customize_collapsed">Réduit</string>
+    <string name="eos_qs_tab_preset">Préréglage</string>
+    <string name="eos_qs_tab_grid">Grille</string>
+    <string name="eos_qs_tab_tiles">Tuiles</string>
+    <string name="eos_qs_tab_sliders">Curseurs</string>
+    <string name="eos_qs_preset_expressive">Expressif</string>
+    <string name="eos_qs_preset_classic">Classique</string>
+    <string name="eos_qs_preset_liquid_glass">Liquid Glass</string>
+    <string name="eos_qs_preset_bento">Bento</string>
+    <string name="eos_qs_preset_blueprint">Blueprint</string>
+    <string name="eos_qs_preset_soft_tonal">Tonal doux</string>
+    <string name="eos_qs_action_copy_code">Copier le code</string>
+    <string name="eos_qs_action_paste_code">Coller le code</string>
+    <string name="eos_qs_action_reset">Réinitialiser</string>
+    <string name="eos_qs_action_save_current_look">Enregistrer le style actuel</string>
+    <string name="eos_qs_auto_look_name">%1$s #%2$d</string>
+    <string name="eos_qs_columns_auto">Auto</string>
+    <string name="eos_qs_feedback_copied">Code de style copié</string>
+    <string name="eos_qs_feedback_applied">Style appliqué</string>
+    <string name="eos_qs_feedback_invalid">Code de style invalide</string>
+    <string name="eos_qs_feedback_saved">Style enregistré</string>
+    <string name="eos_qs_feedback_save_limit">Jusqu\'à 24 styles peuvent être enregistrés</string>
+    <string name="eos_qs_saved_looks_title">Styles enregistrés</string>
+    <string name="eos_qs_columns_label">Colonnes</string>
+    <string name="eos_qs_tile_height_label">Hauteur des tuiles</string>
+    <string name="eos_qs_volume_slider_switch">Curseur de volume dans les QS</string>
+    <string name="eos_qs_tile_span_label">Taille de la tuile sélectionnée</string>
+    <string name="eos_qs_tile_span_hint">Sélectionnez une tuile ci-dessus pour définir 1x1, 2x1 ou 2x2</string>
+    <string name="eos_qs_active_corner_label">Rayon des coins actifs</string>
+    <string name="eos_qs_inactive_corner_label">Rayon des coins inactifs</string>
+    <string name="eos_qs_fill_style_label">Style de remplissage</string>
+    <string name="eos_qs_fill_solid">Plein</string>
+    <string name="eos_qs_fill_tonal">Tonal</string>
+    <string name="eos_qs_fill_outline">Contour</string>
+    <string name="eos_qs_fill_glass">Verre</string>
+    <string name="eos_qs_icon_shape_label">Forme d\'icône</string>
+    <string name="eos_qs_shape_circle">Cercle</string>
+    <string name="eos_qs_shape_squircle">Carrecle</string>
+    <string name="eos_qs_shape_cookie4">Cookie 4</string>
+    <string name="eos_qs_shape_cookie7">Cookie 7</string>
+    <string name="eos_qs_shape_cloudy">Nuageux</string>
+    <string name="eos_qs_shape_arch">Arche</string>
+    <string name="eos_qs_label_mode_label">Libellés</string>
+    <string name="eos_qs_label_inside">À l\'intérieur</string>
+    <string name="eos_qs_label_below">En dessous</string>
+    <string name="eos_qs_label_hidden">Cachée</string>
+    <string name="eos_qs_brightness_position_label">Position du curseur de luminosité</string>
+    <string name="eos_qs_position_top">Haut</string>
+    <string name="eos_qs_position_bottom">Bas</string>
+    <string name="eos_qs_volume_slider_desc">Volume multimédia</string>
+    <string name="eos_qs_volume_muted_desc">Muet</string>
+    <string name="eos_qs_sheet_title">Studio de style QS</string>
+    <string name="eos_qs_feedback_reset">Réinitialisé aux valeurs par défaut</string>
+    <string name="eos_qs_delete_look_desc">Supprimer %1$s</string>
+    <string name="eos_qs_dp_value">%1$d dp</string>
+    <string name="eos_qs_percent_value">%1$d%%</string>
+    <string name="eos_qs_span_1x1">1x1</string>
+    <string name="eos_qs_span_2x1">2x1</string>
+    <string name="eos_qs_span_2x2">2x2</string>
+    <string name="eos_qs_glass_fallback_note">Le flou de fenêtre est désactivé ou remplacé par Économiseur de batterie / Noir pur ; affichage du repli Material translucide.</string>
+</resources>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     SPDX-FileCopyrightText: ExpressiveOS
+     SPDX-FileCopyrightText: Evolution X / LineageOS / crDroid Crowdin contributors
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+    <string name="usb_mode_picker_settings_desc">Настройки USB</string>
+    <string name="usb_mode_picker_close_desc">Закрыть</string>
+    <string name="qs_page_indicator_content_description">Страница быстрых настроек <xliff:g id="page" example="1">%1$d</xliff:g> из <xliff:g id="total" example="2">%2$d</xliff:g></string>
+</resources>
