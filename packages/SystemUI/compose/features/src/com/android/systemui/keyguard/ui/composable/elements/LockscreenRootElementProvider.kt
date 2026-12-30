@@ -17,8 +17,11 @@
 package com.android.systemui.keyguard.ui.composable.elements
 
 import android.content.Context
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -37,7 +40,9 @@ import com.android.compose.animation.scene.ElementContentScope
 import com.android.compose.modifiers.thenIf
 import com.android.systemui.axdynamicbar.ui.AxDynamicBarKeyguardExpansion
 import com.android.systemui.dagger.SysUISingleton
+import com.android.systemui.keyguard.ui.composable.LockscreenFloatingMediaCoverOverlay
 import com.android.systemui.keyguard.ui.composable.LockscreenTouchHandling
+import com.android.systemui.media.MediaViewController
 import com.android.systemui.keyguard.ui.composable.modifier.burnInAware
 import com.android.systemui.keyguard.ui.composable.trackBurnInParameters
 import com.android.systemui.keyguard.ui.viewmodel.AodBurnInViewModel
@@ -183,13 +188,31 @@ constructor(
                         ?.toInt() ?: -1
                 val ambientMarginPx = with(LocalDensity.current) { 8.dp.roundToPx() }
                 val ambientIconGapPx = with(LocalDensity.current) { 24.dp.roundToPx() }
-                with(scopeFactory.create(contentScope, innerContext)) {
-                    LockscreenSceneLayout(
-                        contentBottomPx = contentBottom,
-                        expandedAmbient = expandedAmbient,
-                        ambientMarginPx = ambientMarginPx,
-                        pinAboveIcon = smallClockBottom > 0f,
-                        ambientIconGapPx = ambientIconGapPx,
+                val mediaViewController = MediaViewController.getOrNull()
+                val floatingCoverExpanded =
+                    mediaViewController?.floatingCoverExpanded?.collectAsState()?.value ?: false
+                val floatingCoverArtwork =
+                    mediaViewController?.floatingCoverArtwork?.collectAsState()?.value
+                val showFloatingCover =
+                    floatingCoverExpanded &&
+                        floatingCoverArtwork != null &&
+                        !viewModel.isOnAod &&
+                        !contentScope.isIdleWithBouncer()
+
+                Box(modifier = Modifier.fillMaxSize()) {
+                    with(scopeFactory.create(contentScope, innerContext)) {
+                        LockscreenSceneLayout(
+                            contentBottomPx = contentBottom,
+                            expandedAmbient = expandedAmbient,
+                            ambientMarginPx = ambientMarginPx,
+                            pinAboveIcon = smallClockBottom > 0f,
+                            ambientIconGapPx = ambientIconGapPx,
+                        )
+                    }
+                    LockscreenFloatingMediaCoverOverlay(
+                        visible = showFloatingCover,
+                        artwork = floatingCoverArtwork,
+                        onDismiss = { mediaViewController?.collapseFloatingCover() },
                     )
                 }
             }

@@ -45,6 +45,9 @@ import com.android.systemui.media.MediaScrimState.STATE_SCRIM_VISIBLE
 import com.android.systemui.util.ScrimUtils
 
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.*
 import javax.inject.Inject
 
@@ -71,6 +74,7 @@ class MediaViewController @Inject constructor(
     @Volatile private var aodEnabled = false
     @Volatile private var artworkDrawable: Drawable? = null
     @Volatile private var isMediaPlaying = false
+    @Volatile private var lastPlaybackState = PlaybackState.STATE_NONE
     @Volatile private var bouncerShowing = false
     @Volatile private var keyguardGoingAway = false
     @Volatile private var keyguardFadingAway = false
@@ -85,8 +89,18 @@ class MediaViewController @Inject constructor(
     @Volatile private var mediaBlurLevel = 90
     @Volatile private var pixelSize = 20
     @Volatile private var aodDimLevel = 35
+    @Volatile private var mediaArtStyle = STYLE_FULLSCREEN
 
     @Volatile private var expandedMusicOpen = false
+
+    private val _floatingCoverEnabled = MutableStateFlow(false)
+    val floatingCoverEnabled: StateFlow<Boolean> = _floatingCoverEnabled.asStateFlow()
+
+    private val _floatingCoverExpanded = MutableStateFlow(false)
+    val floatingCoverExpanded: StateFlow<Boolean> = _floatingCoverExpanded.asStateFlow()
+
+    private val _floatingCoverArtwork = MutableStateFlow<Bitmap?>(null)
+    val floatingCoverArtwork: StateFlow<Bitmap?> = _floatingCoverArtwork.asStateFlow()
 
     private val EXPANDED_MUSIC_BLUR_LEVEL = 120
     private val EXPANDED_MUSIC_FADE_LEVEL = 50
@@ -131,7 +145,8 @@ class MediaViewController @Inject constructor(
             Settings.System.LS_MEDIA_ART_BLUR_LEVEL,
             Settings.System.LS_MEDIA_ART_PIXEL_SIZE,
             Settings.System.LS_MEDIA_ART_AOD_DIM_LEVEL,
-            Settings.System.LS_MEDIA_ART_STATUS_BAR_ABOVE
+            Settings.System.LS_MEDIA_ART_STATUS_BAR_ABOVE,
+            Settings.System.LS_MEDIA_ART_STYLE
         )
         for (key in uris) {
             context.contentResolver.registerContentObserver(
@@ -206,7 +221,21 @@ class MediaViewController @Inject constructor(
             onStatusBarAboveArtChanged?.invoke(above)
         }
 
-        if (!featureEnabled && !expandedMusicOpen) {
+        mediaArtStyle = Settings.System.getIntForUser(
+            context.contentResolver,
+            Settings.System.LS_MEDIA_ART_STYLE,
+            STYLE_FULLSCREEN,
+            UserHandle.USER_CURRENT
+        )
+        val floatingEnabled = featureEnabled && mediaArtStyle == STYLE_FLOATING_CARD
+        _floatingCoverEnabled.value = floatingEnabled
+        if (!floatingEnabled && _floatingCoverExpanded.value) {
+            collapseFloatingCover()
+        }
+
+        if ((!featureEnabled && !expandedMusicOpen) ||
+            (mediaArtStyle == STYLE_FLOATING_CARD && !expandedMusicOpen)
+        ) {
             cleanupResources(false)
         }
 
@@ -308,7 +337,8 @@ class MediaViewController @Inject constructor(
 
     private fun shouldShowMediaArt(): Boolean {
         if (!featureEnabled && !expandedMusicOpen) return false
-        
+        if (mediaArtStyle == STYLE_FLOATING_CARD && !expandedMusicOpen) return false
+
         val dozing = isDozing()
         val pulsing = isPulsing()
 
@@ -320,7 +350,7 @@ class MediaViewController @Inject constructor(
         val isCollapsed = ScrimUtils.get().isPanelFullyCollapsed()
         if (isGlanceableHubShowing) return false
         if (!isPortrait || !isKeyguard || !isCollapsed) return false
-        if (!isMediaPlaying) return false
+        if (!isMediaPlaying && !_floatingCoverExpanded.value) return false
         // The bouncer is intentionally not checked here: while it is being swiped in, the art
         // follows the swipe through bouncerExpansion instead of being torn down.
         if (keyguardDismissing) return false
@@ -617,6 +647,10 @@ class MediaViewController @Inject constructor(
         if (artworkDrawable === drawable) return
         coroutineScope.launch {
             artworkDrawable = drawable
+            _floatingCoverArtwork.value = drawable?.let { extractFloatingArtworkBitmap(it) }
+            if (drawable == null && _floatingCoverExpanded.value) {
+                collapseFloatingCover()
+            }
             if (scrimState == STATE_SCRIM_VISIBLE) {
                 updateMediaArt()
             }
@@ -625,16 +659,32 @@ class MediaViewController @Inject constructor(
     }
 
     override fun onPlaybackStateChanged(state: Int) {
+        val wasActive = lastPlaybackState == PlaybackState.STATE_PLAYING ||
+            lastPlaybackState == PlaybackState.STATE_PAUSED ||
+            lastPlaybackState == PlaybackState.STATE_BUFFERING
+        lastPlaybackState = state
         isMediaPlaying = state == PlaybackState.STATE_PLAYING
+        val keepPausedFloatingArt =
+            _floatingCoverEnabled.value && state == PlaybackState.STATE_PAUSED
         coroutineScope.launch {
-            if (!isMediaPlaying) artworkDrawable = null
+            if (!isMediaPlaying && !keepPausedFloatingArt) {
+                if (wasActive || !_floatingCoverExpanded.value) {
+                    artworkDrawable = null
+                    _floatingCoverArtwork.value = null
+                    if (_floatingCoverExpanded.value) {
+                        collapseFloatingCover()
+                    }
+                }
+            }
             updateMediaState()
         }
     }
 
     override fun onPrimaryBouncerShowingChanged(showing: Boolean) {
         bouncerShowing = showing
-        if (!showing) {
+        if (showing && _floatingCoverExpanded.value) {
+            collapseFloatingCover()
+        } else if (!showing) {
             // Swipe cancelled or bouncer dismissed: bring the art straight back without
             // reprocessing it, the resources were kept alive while the bouncer was swiping in.
             bouncerExpansion = 1f
@@ -652,6 +702,7 @@ class MediaViewController @Inject constructor(
     override fun onKeyguardGoingAwayChanged(goingAway: Boolean) {
         keyguardGoingAway = goingAway
         if (goingAway) {
+            collapseFloatingCover()
             showDelayJob?.cancel()
             hideDelayJob?.cancel()
             cleanupResources(true)
@@ -661,6 +712,7 @@ class MediaViewController @Inject constructor(
     override fun onKeyguardFadingAwayChanged(fadingAway: Boolean) {
         keyguardFadingAway = fadingAway
         if (fadingAway) {
+            collapseFloatingCover()
             showDelayJob?.cancel()
             hideDelayJob?.cancel()
             cleanupResources(true)
@@ -668,6 +720,9 @@ class MediaViewController @Inject constructor(
     }
 
     override fun onDozingChanged(dozing: Boolean) {
+        if (dozing && _floatingCoverExpanded.value) {
+            collapseFloatingCover()
+        }
         coroutineScope.launch {
             if (scrimState == STATE_SCRIM_VISIBLE) {
                 updateAodAlpha()
@@ -714,6 +769,7 @@ class MediaViewController @Inject constructor(
         if (showing) {
             dismissingKeyguard = false
         } else {
+            collapseFloatingCover()
             showDelayJob?.cancel()
             hideDelayJob?.cancel()
             cleanupResources(false)
@@ -726,6 +782,7 @@ class MediaViewController @Inject constructor(
     fun onGlanceableHubShowingChanged(showing: Boolean) {
         isGlanceableHubShowing = showing
         if (isGlanceableHubShowing) {
+            collapseFloatingCover()
             cleanupResources(true)
         }
         coroutineScope.launch {
@@ -734,6 +791,7 @@ class MediaViewController @Inject constructor(
     }
 
     override fun onScreenTurnedOff() {
+        collapseFloatingCover()
         showDelayJob?.cancel()
         hideDelayJob?.cancel()
         dismissingKeyguard = false
@@ -780,6 +838,46 @@ class MediaViewController @Inject constructor(
 
     fun isExpandedMusicOpen() = expandedMusicOpen
 
+    fun toggleFloatingCover(fallbackBitmap: Bitmap? = null) {
+        if (!_floatingCoverEnabled.value) {
+            collapseFloatingCover()
+            return
+        }
+        if (_floatingCoverExpanded.value) {
+            collapseFloatingCover()
+            return
+        }
+        val artwork = _floatingCoverArtwork.value
+            ?: fallbackBitmap?.takeUnless { it.isRecycled }
+            ?: artworkDrawable?.let { extractFloatingArtworkBitmap(it) }
+            ?: return
+        if (artwork.isRecycled) return
+        _floatingCoverArtwork.value = artwork
+        if (artworkDrawable == null) {
+            artworkDrawable = BitmapDrawable(context.resources, artwork)
+        }
+        _floatingCoverExpanded.value = true
+        setExpandedMusicOpen(true)
+    }
+
+    fun collapseFloatingCover() {
+        val wasExpanded = _floatingCoverExpanded.value
+        _floatingCoverExpanded.value = false
+        if (wasExpanded || expandedMusicOpen) {
+            setExpandedMusicOpen(false)
+        }
+    }
+
+    private fun extractFloatingArtworkBitmap(drawable: Drawable): Bitmap? {
+        return try {
+            val raw = drawableToBitmap(drawable)
+            if (raw.isRecycled) null else raw
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed extracting floating cover bitmap", t)
+            null
+        }
+    }
+
     fun setSubjectAlpha(alpha: Float) {
         mediaScrim.post {
             mediaScrim.alpha = alpha.coerceIn(0f, 1f)
@@ -815,6 +913,8 @@ class MediaViewController @Inject constructor(
         artworkDrawable = null
         isAlbumArtVisible = false
         expandedMusicOpen = false
+        _floatingCoverExpanded.value = false
+        _floatingCoverArtwork.value = null
         retryRunnable?.let { mediaScrim.removeCallbacks(it) }
         retryRunnable = null
         coalesceJob?.cancel()
@@ -823,6 +923,8 @@ class MediaViewController @Inject constructor(
 
     companion object {
         private const val TAG = "MediaViewController"
+        const val STYLE_FULLSCREEN = 0
+        const val STYLE_FLOATING_CARD = 1
 
         @Volatile
         private var INSTANCE: MediaViewController? = null

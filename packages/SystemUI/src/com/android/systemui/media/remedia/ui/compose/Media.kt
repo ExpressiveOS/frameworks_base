@@ -29,6 +29,7 @@ import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -91,6 +92,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
@@ -120,6 +122,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
@@ -191,6 +194,7 @@ import com.android.systemui.common.ui.compose.singleton
 import com.android.systemui.compose.modifiers.sysuiResTag
 import com.android.systemui.headline.shared.StatusBarHeadline
 import com.android.systemui.lifecycle.rememberViewModel
+import com.android.systemui.media.MediaViewController
 import com.android.systemui.media.remedia.shared.model.AppIconType
 import com.android.systemui.media.remedia.shared.model.MediaCardActionButtonLayout
 import com.android.systemui.media.remedia.shared.model.MediaColorScheme
@@ -217,6 +221,7 @@ import kotlinx.coroutines.launch
 
 private val LocalCardRippleEffect = staticCompositionLocalOf<(Offset) -> Unit> { {} }
 private val LocalCardCoordinates = staticCompositionLocalOf<() -> LayoutCoordinates?> { { null } }
+private val LocalMediaLocation = staticCompositionLocalOf { Media.Location.QS }
 
 private val DISABLED_ALPHA = 0.38f
 
@@ -302,18 +307,34 @@ fun Media(
             .collect { canShow -> viewModel.updateCanShowMediaSettings(canShow) }
     }
 
-    CardCarousel(
-        viewModel = viewModel,
-        presentationStyle = presentationStyle,
-        behavior = behavior,
-        onDismissed = onDismissed,
-        modifier = modifier,
-        mediaSquishiness = mediaSquishiness,
-        expansion = expansion,
-        carouselExpansion = carouselExpansion,
-        contentScope = contentScope,
-        cornerShape = cornerShape,
-    )
+    val isFloatingCoverExpanded =
+        if (location == Media.Location.LOCKSCREEN) {
+            MediaViewController.getOrNull()?.floatingCoverExpanded?.collectAsState()?.value
+                ?: false
+        } else {
+            false
+        }
+    val carouselAlpha by
+        animateFloatAsState(
+            targetValue = if (isFloatingCoverExpanded) 0f else 1f,
+            animationSpec = tween(durationMillis = 180),
+            label = "lockscreenMediaCarouselAlpha",
+        )
+
+    CompositionLocalProvider(LocalMediaLocation provides location) {
+        CardCarousel(
+            viewModel = viewModel,
+            presentationStyle = presentationStyle,
+            behavior = behavior,
+            onDismissed = onDismissed,
+            modifier = modifier.alpha(carouselAlpha),
+            mediaSquishiness = mediaSquishiness,
+            expansion = expansion,
+            carouselExpansion = carouselExpansion,
+            contentScope = contentScope,
+            cornerShape = cornerShape,
+        )
+    }
 }
 
 /**
@@ -1037,6 +1058,38 @@ private fun ContentScope.CardForegroundContent(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp).heightIn(min = 48.dp),
             ) {
+                if (LocalMediaLocation.current == Media.Location.LOCKSCREEN) {
+                    val mediaViewController = MediaViewController.getOrNull()
+                    val isFloatingCoverEnabled =
+                        mediaViewController?.floatingCoverEnabled?.collectAsState()?.value ?: false
+                    val thumbBitmap =
+                        remember(viewModel.background) {
+                            (viewModel.background as? Icon.Loaded)?.asImageBitmap()
+                        }
+                    if (isFloatingCoverEnabled && thumbBitmap != null) {
+                        val thumbShape = remember { RoundedCornerShape(10.dp) }
+                        Image(
+                            bitmap = thumbBitmap,
+                            contentDescription = "Expand album artwork",
+                            contentScale = ContentScale.Crop,
+                            modifier =
+                                Modifier.padding(end = 12.dp)
+                                    .size(48.dp)
+                                    .clip(thumbShape)
+                                    .border(
+                                        width = 1.dp,
+                                        color = Color.White.copy(alpha = 0.22f),
+                                        shape = thumbShape,
+                                    )
+                                    .clickable(role = Role.Button) {
+                                        mediaViewController?.toggleFloatingCover(
+                                            thumbBitmap.asAndroidBitmap()
+                                        )
+                                    },
+                        )
+                    }
+                }
+
                 Metadata(
                     title = viewModel.title,
                     subtitle = viewModel.subtitle,
