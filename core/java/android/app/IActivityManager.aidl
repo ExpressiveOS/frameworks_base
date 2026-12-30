@@ -1145,4 +1145,8 @@ interface IActivityManager {
     boolean isThreeFingersSwipeActive();
     void setThreeFingersSwipeActive(boolean active);
     void setThreeGestureStateActive(boolean active);
+
+    boolean isSandboxPackageDetached(String packageName, int userId);
+    void setSandboxPackageDetached(String packageName, boolean detached, int userId);
+    List<String> getSandboxDetachedPackages(int userId);
 }

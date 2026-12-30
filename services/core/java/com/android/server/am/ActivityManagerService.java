@@ -22725,6 +22725,24 @@ public class ActivityManagerService extends IActivityManager.Stub
     }
 
     @Override
+    public boolean isSandboxPackageDetached(String packageName, int userId) {
+        enforceAxSandboxCaller("isSandboxPackageDetached");
+        return AxSandboxService.getInstance().isPackageDetached(packageName, userId);
+    }
+
+    @Override
+    public void setSandboxPackageDetached(String packageName, boolean detached, int userId) {
+        enforceAxSandboxCaller("setSandboxPackageDetached");
+        AxSandboxService.getInstance().setPackageDetached(packageName, detached, userId);
+    }
+
+    @Override
+    public List<String> getSandboxDetachedPackages(int userId) {
+        enforceAxSandboxCaller("getSandboxDetachedPackages");
+        return AxSandboxService.getInstance().getDetachedPackages(userId);
+    }
+
+    @Override
     public void setSandboxRestrictedGids(String packageName, int[] gids, int userId) {
         enforceAxSandboxCaller("setSandboxRestrictedGids");
         AxSandboxService.getInstance().setRestrictedGids(packageName, gids, userId);
