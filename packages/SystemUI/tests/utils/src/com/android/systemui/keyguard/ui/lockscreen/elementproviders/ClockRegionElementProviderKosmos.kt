@@ -22,6 +22,7 @@ import com.android.systemui.keyguard.ui.composable.elements.ClockRegionElementPr
 import com.android.systemui.keyguard.ui.viewmodel.keyguardClockViewModelWithImpl
 import com.android.systemui.keyguard.ui.viewmodel.keyguardSmartspaceViewModel
 import com.android.systemui.kosmos.Kosmos
+import com.android.systemui.statusbar.notification.domain.interactor.activeNotificationsInteractor
 import dagger.Lazy
 
 val Kosmos.clockRegionElementProvider by Kosmos.Fixture {
@@ -30,5 +31,6 @@ val Kosmos.clockRegionElementProvider by Kosmos.Fixture {
         keyguardClockViewModel = keyguardClockViewModelWithImpl,
         keyguardSmartspaceViewModel = keyguardSmartspaceViewModel,
         deviceEntryInteractor = Lazy { deviceEntryInteractor },
+        activeNotificationsInteractor = activeNotificationsInteractor,
     )
 }

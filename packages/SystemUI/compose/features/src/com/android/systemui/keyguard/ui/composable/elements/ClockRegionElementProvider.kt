@@ -26,31 +26,55 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.dimensionResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.compose.animation.scene.ElementContentScope
@@ -59,8 +83,11 @@ import com.android.systemui.clocks.ClockStyle
 import com.android.systemui.customization.clocks.R as clocksR
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.deviceentry.domain.interactor.DeviceEntryInteractor
+import com.android.systemui.keyguard.ui.composable.FloatingMediaIcons
+import com.android.systemui.keyguard.ui.composable.floatingGlassBackgroundColor
 import com.android.systemui.keyguard.ui.viewmodel.KeyguardClockViewModel
 import com.android.systemui.keyguard.ui.viewmodel.KeyguardSmartspaceViewModel
+import com.android.systemui.media.MediaViewController
 import com.android.systemui.plugins.keyguard.VRectF
 import com.android.systemui.plugins.keyguard.ui.composable.elements.BaseLockscreenElement.ElementSource
 import com.android.systemui.plugins.keyguard.ui.composable.elements.LockscreenElement
@@ -72,10 +99,12 @@ import com.android.systemui.plugins.keyguard.ui.composable.elements.LockscreenSc
 import com.android.systemui.plugins.keyguard.ui.composable.elements.LockscreenScope.Companion.LockscreenElement
 import com.android.systemui.res.R
 import com.android.systemui.shade.ShadeDisplayAware
+import com.android.systemui.statusbar.notification.domain.interactor.ActiveNotificationsInteractor
 import com.android.systemui.weather.WeatherImageView
 import com.android.systemui.weather.WeatherTextView
 import dagger.Lazy
 import javax.inject.Inject
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 @SysUISingleton
@@ -87,6 +116,7 @@ constructor(
     private val keyguardClockViewModel: KeyguardClockViewModel,
     private val keyguardSmartspaceViewModel: KeyguardSmartspaceViewModel,
     private val deviceEntryInteractor: Lazy<DeviceEntryInteractor>,
+    private val activeNotificationsInteractor: ActiveNotificationsInteractor,
 ) : LockscreenElementProvider {
     override val elements: List<LockscreenElement> by lazy {
         listOf(SmallClockRegionElement(), LargeClockRegionElement())
@@ -111,6 +141,48 @@ constructor(
             val smartspaceXPadding = dimensionResource(R.dimen.smartspace_padding_horizontal)
             val clockTopPadding = dimensionResource(R.dimen.keyguard_clock_top_margin)
 
+            val mediaViewController = MediaViewController.getOrNull()
+            val floatingExpanded =
+                mediaViewController?.floatingCoverExpanded?.collectAsState()?.value ?: false
+            val floatingPlayerState =
+                mediaViewController?.floatingPlayerState?.collectAsState()?.value
+            val notifCount by
+                activeNotificationsInteractor.allNotificationsCount.collectAsStateWithLifecycle(
+                    initialValue = activeNotificationsInteractor.allNotificationsCountValue
+                )
+
+            // Layout B + M2 Playful Elastic spring for Editorial Split header choreography.
+            val splitProgress by
+                animateFloatAsState(
+                    targetValue = if (floatingExpanded) 1f else 0f,
+                    animationSpec = spring(dampingRatio = 0.66f, stiffness = 520f),
+                    label = "editorialSplitProgress",
+                )
+            // Critically damped Effects/layout springs so opacity and padding can never overshoot negative.
+            val pillAlpha by
+                animateFloatAsState(
+                    targetValue = if (floatingExpanded) 1f else 0f,
+                    animationSpec = spring(dampingRatio = 1.0f, stiffness = 1600f),
+                    label = "editorialGlassPillAlpha",
+                )
+            val pillPadH by
+                animateDpAsState(
+                    targetValue = if (floatingExpanded) 14.dp else 0.dp,
+                    animationSpec = spring(dampingRatio = 1.0f, stiffness = 500f),
+                    label = "editorialGlassPillPadH",
+                )
+            val pillPadV by
+                animateDpAsState(
+                    targetValue = if (floatingExpanded) 8.dp else 0.dp,
+                    animationSpec = spring(dampingRatio = 1.0f, stiffness = 500f),
+                    label = "editorialGlassPillPadV",
+                )
+            val pillShape = remember { RoundedCornerShape(20.dp) }
+            val glassTint =
+                remember(floatingPlayerState?.accentColor) {
+                    floatingGlassBackgroundColor(floatingPlayerState?.accentColor)
+                }
+
             Column(modifier = Modifier.fillMaxWidth()) {
                 ExpressiveAodStyleRow(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = smartspaceXPadding)
@@ -119,42 +191,114 @@ constructor(
                 if (customClockStyle != 0) {
                     ExpressiveCustomClockView(
                         customClockStyle = customClockStyle,
-                        modifier = Modifier.fillMaxWidth().padding(top = clockTopPadding),
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .padding(top = clockTopPadding)
+                                .graphicsLayer {
+                                    val p = splitProgress
+                                    scaleX = 1f - 0.04f * p
+                                    scaleY = 1f - 0.04f * p
+                                    translationY = -4.dp.toPx() * p
+                                },
                     )
-                    LockscreenElement(
-                        Smartspace.DWA.SmallClock.Row,
-                        Modifier.padding(horizontal = smartspaceXPadding),
-                    )
-                } else {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(top = clockTopPadding),
+                        horizontalArrangement =
+                            if (floatingExpanded) Arrangement.End else Arrangement.Start,
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .padding(horizontal = smartspaceXPadding),
                     ) {
-                        with(LocalDensity.current) {
-                            LockscreenElement(
-                                Clock.Small,
-                                Modifier.padding(horizontal = clockXPadding)
-                                    .widthIn(min = clockBounds.width.toDp())
-                                    .heightIn(
-                                        min = clockBounds.height.toDp(),
-                                        max = dimensionResource(clocksR.dimen.small_clock_height),
-                                    ),
-                            )
-                        }
-
-                        if (!shouldDateWeatherBeBelowSmallClock) {
-                            LockscreenElement(
-                                Smartspace.DWA.SmallClock.Column,
-                                Modifier.padding(horizontal = smartspaceXPadding),
-                            )
+                        EditorialGlassPillContainer(
+                            pillAlpha = pillAlpha,
+                            pillPadH = pillPadH,
+                            pillPadV = pillPadV,
+                            pillShape = pillShape,
+                            glassTint = glassTint,
+                            floatingExpanded = floatingExpanded,
+                            notifCount = notifCount,
+                        ) {
+                            LockscreenElement(Smartspace.DWA.SmallClock.Row)
                         }
                     }
+                } else {
+                    EditorialSplitHeaderLayout(
+                        splitProgress = splitProgress,
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .padding(top = clockTopPadding)
+                                .padding(end = if (floatingExpanded) 4.dp else 0.dp),
+                        clock = {
+                            with(LocalDensity.current) {
+                                LockscreenElement(
+                                    Clock.Small,
+                                    Modifier.padding(horizontal = clockXPadding)
+                                        .widthIn(min = clockBounds.width.toDp())
+                                        .heightIn(
+                                            min = clockBounds.height.toDp(),
+                                            max =
+                                                dimensionResource(clocksR.dimen.small_clock_height),
+                                        )
+                                        .graphicsLayer {
+                                            val p = splitProgress
+                                            scaleX = 1f - 0.04f * p
+                                            scaleY = 1f - 0.04f * p
+                                            translationY = -4.dp.toPx() * p
+                                        },
+                                )
+                            }
+                        },
+                        pill = {
+                            if (!shouldDateWeatherBeBelowSmallClock) {
+                                EditorialGlassPillContainer(
+                                    pillAlpha = pillAlpha,
+                                    pillPadH = pillPadH,
+                                    pillPadV = pillPadV,
+                                    pillShape = pillShape,
+                                    glassTint = glassTint,
+                                    floatingExpanded = floatingExpanded,
+                                    notifCount = notifCount,
+                                    modifier =
+                                        Modifier.padding(
+                                            horizontal =
+                                                if (floatingExpanded) 0.dp else smartspaceXPadding
+                                        ),
+                                ) {
+                                    LockscreenElement(Smartspace.DWA.SmallClock.Column)
+                                }
+                            } else if (floatingExpanded && notifCount > 0) {
+                                EditorialGlassPillContainer(
+                                    pillAlpha = pillAlpha,
+                                    pillPadH = pillPadH,
+                                    pillPadV = pillPadV,
+                                    pillShape = pillShape,
+                                    glassTint = glassTint,
+                                    floatingExpanded = true,
+                                    notifCount = notifCount,
+                                ) {}
+                            }
+                        },
+                    )
 
                     if (shouldDateWeatherBeBelowSmallClock) {
-                        LockscreenElement(
-                            Smartspace.DWA.SmallClock.Row,
-                            Modifier.padding(horizontal = smartspaceXPadding),
-                        )
+                        Row(
+                            horizontalArrangement =
+                                if (floatingExpanded) Arrangement.End else Arrangement.Start,
+                            modifier =
+                                Modifier.fillMaxWidth()
+                                    .padding(horizontal = smartspaceXPadding),
+                        ) {
+                            EditorialGlassPillContainer(
+                                pillAlpha = pillAlpha,
+                                pillPadH = pillPadH,
+                                pillPadV = pillPadV,
+                                pillShape = pillShape,
+                                glassTint = glassTint,
+                                floatingExpanded = floatingExpanded,
+                                notifCount = 0,
+                            ) {
+                                LockscreenElement(Smartspace.DWA.SmallClock.Row)
+                            }
+                        }
                     }
                 }
                 if (keyguardSmartspaceViewModel.isSmartspaceEnabled) {
@@ -163,9 +307,12 @@ constructor(
                     LockscreenElement(Smartspace.SliceView)
                 }
 
-                ExpressiveLockscreenExtras(
-                    horizontalPaddingModifier = Modifier.padding(horizontal = smartspaceXPadding)
-                )
+                if (!floatingExpanded) {
+                    ExpressiveLockscreenExtras(
+                        horizontalPaddingModifier =
+                            Modifier.padding(horizontal = smartspaceXPadding)
+                    )
+                }
             }
         }
     }
@@ -288,6 +435,112 @@ constructor(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorialSplitHeaderLayout(
+    splitProgress: Float,
+    clock: @Composable () -> Unit,
+    pill: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Layout(
+        content = {
+            clock()
+            pill()
+        },
+        modifier = modifier,
+    ) { measurables, constraints ->
+        val clockMeasurable = measurables[0]
+        val pillMeasurable = measurables.getOrNull(1)
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val clockPlaceable = clockMeasurable.measure(loose)
+        val pillMaxWidth = (constraints.maxWidth - clockPlaceable.width).coerceAtLeast(0)
+        val pillPlaceable =
+            pillMeasurable?.measure(loose.copy(maxWidth = pillMaxWidth))
+        val rowHeight = max(clockPlaceable.height, pillPlaceable?.height ?: 0)
+        val restingPillX = clockPlaceable.width
+        val splitPillX =
+            (constraints.maxWidth - (pillPlaceable?.width ?: 0)).coerceAtLeast(restingPillX)
+        // Smoothly interpolate the Date/Weather glass pill from its resting left-adjacent position
+        // to the top-right edge along the M2 elastic spring while clamping inside viewport bounds.
+        val rawPillX =
+            (restingPillX + (splitPillX - restingPillX) * splitProgress).roundToInt()
+        val maxPillX = (constraints.maxWidth - (pillPlaceable?.width ?: 0)).coerceAtLeast(0)
+        val pillX = rawPillX.coerceIn(restingPillX.coerceAtMost(maxPillX), maxPillX)
+
+        layout(constraints.maxWidth, rowHeight) {
+            clockPlaceable.placeRelative(0, (rowHeight - clockPlaceable.height) / 2)
+            pillPlaceable?.placeRelative(pillX, (rowHeight - pillPlaceable.height) / 2)
+        }
+    }
+}
+
+@Composable
+private fun EditorialGlassPillContainer(
+    pillAlpha: Float,
+    pillPadH: androidx.compose.ui.unit.Dp,
+    pillPadV: androidx.compose.ui.unit.Dp,
+    pillShape: RoundedCornerShape,
+    glassTint: Color,
+    floatingExpanded: Boolean,
+    notifCount: Int,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val safeAlpha = pillAlpha.coerceIn(0f, 1f)
+    Column(
+        horizontalAlignment = if (floatingExpanded) Alignment.End else Alignment.Start,
+        modifier =
+            modifier
+                .clip(pillShape)
+                .background(glassTint.copy(alpha = glassTint.alpha * safeAlpha))
+                .border(
+                    width = 1.dp,
+                    color = Color.White.copy(alpha = 0.16f * safeAlpha),
+                    shape = pillShape,
+                )
+                .padding(
+                    horizontal = pillPadH.coerceAtLeast(0.dp),
+                    vertical = pillPadV.coerceAtLeast(0.dp),
+                ),
+    ) {
+        content()
+        AnimatedVisibility(
+            visible = floatingExpanded && notifCount > 0,
+            enter =
+                fadeIn(animationSpec = spring(dampingRatio = 1.0f, stiffness = 1600f)) +
+                    expandVertically(
+                        animationSpec = spring(dampingRatio = 1.0f, stiffness = 500f)
+                    ),
+            exit =
+                fadeOut(animationSpec = spring(dampingRatio = 1.0f, stiffness = 1600f)) +
+                    shrinkVertically(
+                        animationSpec = spring(dampingRatio = 1.0f, stiffness = 520f)
+                    ),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(top = 4.dp),
+            ) {
+                Icon(
+                    imageVector = FloatingMediaIcons.NotificationBadge,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.82f),
+                    modifier = Modifier.size(12.dp),
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text =
+                        if (notifCount == 1) "1 notification" else "$notifCount notifications",
+                    color = Color.White.copy(alpha = 0.86f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
             }
         }
     }

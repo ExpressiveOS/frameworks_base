@@ -18,13 +18,9 @@ package com.android.systemui.keyguard.ui.composable
 
 import android.graphics.Bitmap
 import android.os.SystemClock
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -63,8 +59,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
@@ -80,7 +78,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.android.systemui.media.MediaViewController
 import java.util.Locale
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Floating 1:1 album artwork and translucent glass media player controls displayed in the safe
@@ -105,6 +105,105 @@ fun LockscreenFloatingMediaCoverOverlay(
 ) {
     val safeBitmap =
         remember(artwork) { artwork?.takeUnless { it.isRecycled }?.asImageBitmap() }
+    val shouldShow = visible && safeBitmap != null
+    var lastBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    var lastPlayerState by remember { mutableStateOf<MediaViewController.FloatingPlayerState?>(null) }
+    if (safeBitmap != null) {
+        lastBitmap = safeBitmap
+    }
+    if (playerState != null) {
+        lastPlayerState = playerState
+    }
+
+    // Motion M2 — Playful Elastic Cascade (Material 3 Expressive Fast Spatial springs):
+    // Expand: Header 0ms -> Cover +55ms (ζ=0.60, k=460) -> Controls Card +115ms (ζ=0.62, k=420)
+    //         -> Transport Row +155ms (ζ=0.64, k=480). Opacity uses critically damped Effects.
+    // Collapse: Reverse stagger (Controls 0ms -> Cover +35ms) before unmounting cleanly.
+    val coverSpatial = remember { Animatable(if (shouldShow) 1f else 0f) }
+    val coverAlpha = remember { Animatable(if (shouldShow) 1f else 0f) }
+    val cardSpatial = remember { Animatable(if (shouldShow) 1f else 0f) }
+    val cardAlpha = remember { Animatable(if (shouldShow) 1f else 0f) }
+    val controlsSpatial = remember { Animatable(if (shouldShow) 1f else 0f) }
+    var isMounted by remember { mutableStateOf(shouldShow) }
+
+    LaunchedEffect(shouldShow) {
+        if (shouldShow) {
+            isMounted = true
+            coroutineScope {
+                launch {
+                    delay(55L)
+                    launch {
+                        coverSpatial.animateTo(
+                            1f,
+                            animationSpec = spring(dampingRatio = 0.60f, stiffness = 460f),
+                        )
+                    }
+                    launch {
+                        coverAlpha.animateTo(
+                            1f,
+                            animationSpec = spring(dampingRatio = 1.0f, stiffness = 1600f),
+                        )
+                    }
+                }
+                launch {
+                    delay(115L)
+                    launch {
+                        cardSpatial.animateTo(
+                            1f,
+                            animationSpec = spring(dampingRatio = 0.62f, stiffness = 420f),
+                        )
+                    }
+                    launch {
+                        cardAlpha.animateTo(
+                            1f,
+                            animationSpec = spring(dampingRatio = 1.0f, stiffness = 1600f),
+                        )
+                    }
+                }
+                launch {
+                    delay(155L)
+                    controlsSpatial.animateTo(
+                        1f,
+                        animationSpec = spring(dampingRatio = 0.64f, stiffness = 480f),
+                    )
+                }
+            }
+        } else if (isMounted) {
+            coroutineScope {
+                launch {
+                    controlsSpatial.animateTo(0f, animationSpec = tween(durationMillis = 110))
+                }
+                launch {
+                    cardSpatial.animateTo(
+                        0f,
+                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 560f),
+                    )
+                }
+                launch {
+                    cardAlpha.animateTo(0f, animationSpec = tween(durationMillis = 130))
+                }
+                launch {
+                    delay(35L)
+                    launch {
+                        coverSpatial.animateTo(
+                            0f,
+                            animationSpec = spring(dampingRatio = 0.85f, stiffness = 520f),
+                        )
+                    }
+                    launch {
+                        coverAlpha.animateTo(0f, animationSpec = tween(durationMillis = 150))
+                    }
+                }
+            }
+            isMounted = false
+            lastBitmap = null
+        }
+    }
+
+    val renderBitmap = safeBitmap ?: lastBitmap
+    val renderPlayerState = playerState ?: lastPlayerState
+    if (!isMounted || renderBitmap == null) return
+
     val coverShape = remember { RoundedCornerShape(24.dp) }
     val cardShape = remember { RoundedCornerShape(26.dp) }
     val density = LocalDensity.current
@@ -119,103 +218,104 @@ fun LockscreenFloatingMediaCoverOverlay(
             if (bottomInsetPx > 0) (measuredDp + 12.dp).coerceAtLeast(112.dp) else 120.dp
         }
 
-    AnimatedVisibility(
-        visible = visible && safeBitmap != null,
-        enter =
-            fadeIn(animationSpec = tween(durationMillis = 220)) +
-                scaleIn(
-                    initialScale = 0.90f,
-                    animationSpec = spring(dampingRatio = 0.80f, stiffness = 360f),
+    BoxWithConstraints(
+        modifier =
+            modifier
+                .fillMaxSize()
+                .padding(
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = topPadding,
+                    bottom = bottomPadding,
                 ),
-        exit =
-            fadeOut(animationSpec = tween(durationMillis = 180)) +
-                scaleOut(
-                    targetScale = 0.92f,
-                    animationSpec = tween(durationMillis = 180),
-                ),
-        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center,
     ) {
-        BoxWithConstraints(
-            modifier =
-                Modifier.fillMaxSize()
-                    .padding(
-                        start = 20.dp,
-                        end = 20.dp,
-                        top = topPadding,
-                        bottom = bottomPadding,
-                    ),
-            contentAlignment = Alignment.Center,
+        val hasControls = renderPlayerState != null
+        val controlsReserve =
+            if (hasControls) {
+                if (renderPlayerState?.canShowSeekbar == true) 168.dp else 124.dp
+            } else {
+                0.dp
+            }
+        val coverSize =
+            (maxHeight - controlsReserve - 16.dp)
+                .coerceAtMost(maxWidth - 24.dp)
+                .coerceIn(168.dp, 260.dp)
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            val hasControls = playerState != null
-            val controlsReserve =
-                if (hasControls) {
-                    if (playerState?.canShowSeekbar == true) 168.dp else 124.dp
-                } else {
-                    0.dp
-                }
-            val coverSize =
-                (maxHeight - controlsReserve - 16.dp)
-                    .coerceAtMost(maxWidth - 24.dp)
-                    .coerceIn(168.dp, 260.dp)
-
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                safeBitmap?.let { imageBitmap ->
-                    val coverInteraction = remember { MutableInteractionSource() }
-                    Box(
-                        modifier =
-                            Modifier.size(coverSize)
-                                .shadow(elevation = 24.dp, shape = coverShape, clip = false)
-                                .clip(coverShape)
-                                .border(
-                                    width = 1.dp,
-                                    color = Color.White.copy(alpha = 0.22f),
-                                    shape = coverShape,
-                                )
-                                .clickable(
-                                    interactionSource = coverInteraction,
-                                    indication = null,
-                                    role = Role.Button,
-                                    onClick = onDismiss,
-                                )
-                                .semantics {
-                                    contentDescription =
-                                        "Expanded album cover. Tap to collapse."
-                                }
-                    ) {
-                        Image(
-                            bitmap = imageBitmap,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            filterQuality = FilterQuality.High,
-                            modifier = Modifier.fillMaxSize(),
+            val coverInteraction = remember { MutableInteractionSource() }
+            Box(
+                modifier =
+                    Modifier.size(coverSize)
+                        .graphicsLayer {
+                            val p = coverSpatial.value
+                            val s = 0.82f + 0.18f * p
+                            scaleX = s
+                            scaleY = s
+                            translationY = (1f - p) * 36.dp.toPx()
+                            alpha = coverAlpha.value.coerceIn(0f, 1f)
+                        }
+                        .shadow(elevation = 24.dp, shape = coverShape, clip = false)
+                        .clip(coverShape)
+                        .border(
+                            width = 1.dp,
+                            color = Color.White.copy(alpha = 0.22f),
+                            shape = coverShape,
                         )
-                    }
-                }
+                        .clickable(
+                            interactionSource = coverInteraction,
+                            indication = null,
+                            role = Role.Button,
+                            onClick = onDismiss,
+                        )
+                        .semantics {
+                            contentDescription = "Expanded album cover. Tap to collapse."
+                        }
+            ) {
+                Image(
+                    bitmap = renderBitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    filterQuality = FilterQuality.High,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
 
-                if (playerState != null) {
-                    Spacer(modifier = Modifier.height(14.dp))
-                    FloatingMediaControlsCard(
-                        state = playerState,
-                        shape = cardShape,
-                        onPlayPause = onPlayPause,
-                        onSkipPrevious = onSkipPrevious,
-                        onSkipNext = onSkipNext,
-                        onSeek = onSeek,
-                    )
-                }
+            if (renderPlayerState != null) {
+                Spacer(modifier = Modifier.height(14.dp))
+                FloatingMediaControlsCard(
+                    state = renderPlayerState,
+                    shape = cardShape,
+                    cardSpatialProgress = cardSpatial.value,
+                    cardAlphaProgress = cardAlpha.value,
+                    controlsSpatialProgress = controlsSpatial.value,
+                    onPlayPause = onPlayPause,
+                    onSkipPrevious = onSkipPrevious,
+                    onSkipNext = onSkipNext,
+                    onSeek = onSeek,
+                )
             }
         }
     }
+}
+
+internal fun floatingGlassBackgroundColor(accentColor: Int?): Color {
+    val base = Color(0xFF14141A)
+    val tinted = accentColor?.let { lerp(base, Color(it), 0.14f) } ?: base
+    return tinted.copy(alpha = 0.62f)
 }
 
 @Composable
 private fun FloatingMediaControlsCard(
     state: MediaViewController.FloatingPlayerState,
     shape: RoundedCornerShape,
+    cardSpatialProgress: Float,
+    cardAlphaProgress: Float,
+    controlsSpatialProgress: Float,
     onPlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
@@ -226,12 +326,7 @@ private fun FloatingMediaControlsCard(
             state.accentColor?.let { lerp(Color(it), Color.White, 0.35f) } ?: Color.White
         }
     val cardBackground =
-        remember(state.accentColor) {
-            val base = Color(0xFF14141A)
-            val tinted =
-                state.accentColor?.let { lerp(base, Color(it), 0.14f) } ?: base
-            tinted.copy(alpha = 0.62f)
-        }
+        remember(state.accentColor) { floatingGlassBackgroundColor(state.accentColor) }
     val consumeTap = remember { MutableInteractionSource() }
 
     Column(
@@ -239,6 +334,13 @@ private fun FloatingMediaControlsCard(
         modifier =
             Modifier.widthIn(max = 340.dp)
                 .fillMaxWidth()
+                .graphicsLayer {
+                    val s = 0.92f + 0.08f * cardSpatialProgress
+                    scaleX = s
+                    scaleY = s
+                    translationY = (1f - cardSpatialProgress) * 48.dp.toPx()
+                    alpha = cardAlphaProgress.coerceIn(0f, 1f)
+                }
                 .shadow(elevation = 16.dp, shape = shape, clip = false)
                 .clip(shape)
                 .background(cardBackground)
@@ -368,6 +470,13 @@ private fun FloatingMediaControlsCard(
         Row(
             horizontalArrangement = Arrangement.spacedBy(24.dp),
             verticalAlignment = Alignment.CenterVertically,
+            modifier =
+                Modifier.graphicsLayer {
+                    val s = 0.86f + 0.14f * controlsSpatialProgress
+                    scaleX = s
+                    scaleY = s
+                    translationY = (1f - controlsSpatialProgress) * 12.dp.toPx()
+                },
         ) {
             TransportCircleButton(
                 icon = FloatingMediaIcons.SkipPrevious,
@@ -539,6 +648,42 @@ internal object FloatingMediaIcons {
                     horizontalLineTo(18f)
                     verticalLineTo(18f)
                     horizontalLineTo(16f)
+                    close()
+                }
+            }
+            .build()
+    }
+
+    val NotificationBadge: ImageVector by lazy {
+        ImageVector.Builder(
+                name = "FloatingMediaNotificationBadge",
+                defaultWidth = 24.dp,
+                defaultHeight = 24.dp,
+                viewportWidth = 24f,
+                viewportHeight = 24f,
+            )
+            .apply {
+                path(fill = SolidColor(Color.White)) {
+                    // Clean Material bell silhouette
+                    moveTo(12f, 22f)
+                    curveTo(13.1f, 22f, 14f, 21.1f, 14f, 20f)
+                    horizontalLineTo(10f)
+                    curveTo(10f, 21.1f, 10.9f, 22f, 12f, 22f)
+                    close()
+                    moveTo(18f, 16f)
+                    verticalLineTo(11f)
+                    curveTo(18f, 7.93f, 16.37f, 5.36f, 13.5f, 4.68f)
+                    verticalLineTo(4f)
+                    curveTo(13.5f, 3.17f, 12.83f, 2.5f, 12f, 2.5f)
+                    curveTo(11.17f, 2.5f, 10.5f, 3.17f, 10.5f, 4f)
+                    verticalLineTo(4.68f)
+                    curveTo(7.64f, 5.36f, 6f, 7.92f, 6f, 11f)
+                    verticalLineTo(16f)
+                    lineTo(4f, 18f)
+                    verticalLineTo(19f)
+                    horizontalLineTo(20f)
+                    verticalLineTo(18f)
+                    lineTo(18f, 16f)
                     close()
                 }
             }

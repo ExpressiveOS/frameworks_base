@@ -18,6 +18,8 @@ package com.android.systemui.keyguard.ui.composable.elements
 
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +37,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -117,11 +120,22 @@ constructor(
             aodAlignment: Alignment,
             modifier: Modifier = Modifier,
         ) {
+            val floatingExpanded = viewModel.isFloatingMediaCoverExpanded
+            val aodNotifAlpha by
+                animateFloatAsState(
+                    targetValue = if (floatingExpanded) 0f else 1f,
+                    animationSpec = spring(dampingRatio = 1.0f, stiffness = 1600f),
+                    label = "floatingCoverAodNotifAlpha",
+                )
             Box(modifier = Modifier.shadeContentWidth().then(modifier)) {
-                AODNotifications(Modifier.align(aodAlignment))
+                if (aodNotifAlpha > 0.01f) {
+                    AODNotifications(
+                        Modifier.align(aodAlignment).graphicsLayer { alpha = aodNotifAlpha }
+                    )
+                }
                 // Make the Notification section overlap with the AOD icons, to avoid jumps while
                 // animating them in.
-                AnimatedVisibility(viewModel.isNotificationStackActive) {
+                AnimatedVisibility(viewModel.isNotificationStackActive && !floatingExpanded) {
                     LockscreenElement(
                         Notifications.Stack,
                         modifier = Modifier.burnInAware(isClock = false),
