@@ -114,7 +114,7 @@ constructor(
     private val clockSizeSetting: ClockSizeSetting by
         clockInteractor.selectedClockSize.hydratedStateOf()
 
-    private val isFloatingMediaCoverExpanded: Boolean by
+    val isFloatingMediaCoverExpanded: Boolean by
         (MediaViewController.getOrNull()?.floatingCoverExpanded ?: flowOf(false))
             .hydratedStateOf(initialValue = false)
 

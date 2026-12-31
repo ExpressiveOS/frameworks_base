@@ -23,6 +23,7 @@ import android.os.UserHandle
 import android.provider.Settings
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.android.systemui.SysuiTestCase
+import com.android.systemui.media.MediaSessionManager
 import com.android.systemui.media.MediaViewController
 import com.android.systemui.statusbar.StatusBarState
 import com.android.systemui.util.ScrimUtils
@@ -58,6 +59,8 @@ class MediaViewControllerFloatingCoverTest : SysuiTestCase() {
         ScrimUtils.get().setBarState(StatusBarState.KEYGUARD)
         ScrimUtils.get().setKeyguardShowing(true)
         ScrimUtils.get().setExpandedFraction(0f)
+        MediaSessionManager.get().onPlaybackStateChanged(PlaybackState.STATE_NONE)
+        MediaSessionManager.get().onAlbumArtChanged(null)
         controller = MediaViewController(context)
         ShadowLooper.runUiThreadTasks()
     }
@@ -119,7 +122,7 @@ class MediaViewControllerFloatingCoverTest : SysuiTestCase() {
         controller.onAlbumArtChanged(BitmapDrawable(context.resources, artwork))
         ShadowLooper.runUiThreadTasks()
 
-        controller.toggleFloatingCover()
+        controller.expandFloatingCover()
         ShadowLooper.runUiThreadTasks()
         assertThat(controller.floatingCoverExpanded.value).isTrue()
 
@@ -127,7 +130,7 @@ class MediaViewControllerFloatingCoverTest : SysuiTestCase() {
         ShadowLooper.runUiThreadTasks()
         assertThat(controller.floatingCoverExpanded.value).isFalse()
 
-        controller.toggleFloatingCover()
+        controller.expandFloatingCover()
         ShadowLooper.runUiThreadTasks()
         assertThat(controller.floatingCoverExpanded.value).isTrue()
 
@@ -135,7 +138,7 @@ class MediaViewControllerFloatingCoverTest : SysuiTestCase() {
         ShadowLooper.runUiThreadTasks()
         assertThat(controller.floatingCoverExpanded.value).isFalse()
 
-        controller.toggleFloatingCover()
+        controller.expandFloatingCover()
         ShadowLooper.runUiThreadTasks()
         controller.onKeyguardGoingAwayChanged(true)
         ShadowLooper.runUiThreadTasks()
