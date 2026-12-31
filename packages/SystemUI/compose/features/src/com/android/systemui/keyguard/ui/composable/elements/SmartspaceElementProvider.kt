@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +63,7 @@ import com.android.systemui.keyguard.domain.interactor.KeyguardInteractor
 import com.android.systemui.keyguard.ui.binder.KeyguardSliceViewBinder
 import com.android.systemui.keyguard.ui.viewmodel.AodBurnInViewModel
 import com.android.systemui.keyguard.ui.viewmodel.KeyguardSmartspaceViewModel
+import com.android.systemui.media.MediaViewController
 import com.android.systemui.plugins.ActivityStarter
 import com.android.systemui.plugins.BcSmartspaceDataPlugin.SmartspaceTargetListener
 import com.android.systemui.plugins.keyguard.ui.composable.elements.BaseLockscreenElement.ElementSource
@@ -242,9 +244,12 @@ constructor(
 
             val isDozing by keyguardSmartspaceViewModel.isDozing.collectAsStateWithLifecycle()
             val hasMediaTarget = smartspaceController.mediaTarget != null && isDozing
+            val isFloatingCoverExpanded =
+                MediaViewController.getOrNull()?.floatingCoverExpanded?.collectAsState()?.value
+                    ?: false
 
             AnimatedVisibility(
-                visible = hasTargets || hasMediaTarget,
+                visible = (hasTargets || hasMediaTarget) && !isFloatingCoverExpanded,
                 enter = fadeIn() + expandVertically(expandFrom = Alignment.Top),
                 exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Top),
             ) {

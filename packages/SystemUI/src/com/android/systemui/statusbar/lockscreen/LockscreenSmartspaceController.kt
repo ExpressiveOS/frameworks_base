@@ -55,6 +55,7 @@ import com.android.systemui.dump.util.asIndenting
 import com.android.systemui.dump.util.printCollection
 import com.android.systemui.flags.FeatureFlags
 import com.android.systemui.flags.Flags
+import com.android.systemui.media.MediaViewController
 import com.android.systemui.plugins.ActivityStarter
 import com.android.systemui.plugins.BcSmartspaceConfigPlugin
 import com.android.systemui.plugins.BcSmartspaceDataPlugin
@@ -584,6 +585,16 @@ constructor(
     /** Pushes a given SmartspaceTargetEvent to the SmartspaceSession. */
     private fun notifySmartspaceEvent(targetEvent: SmartspaceTargetEvent) {
         Log.d(TAG, "notifySmartspaceEvent: $targetEvent")
+        if (
+            targetEvent.eventType == SmartspaceTargetEvent.EVENT_TARGET_INTERACTION &&
+                targetEvent.smartspaceTarget?.smartspaceTargetId == "deviceMedia"
+        ) {
+            val mediaViewController = MediaViewController.getOrNull()
+            if (mediaViewController?.floatingCoverEnabled?.value == true) {
+                mediaViewController.toggleFloatingCover()
+                return
+            }
+        }
         session?.notifySmartspaceEvent(targetEvent)
     }
 

@@ -28,6 +28,7 @@ import com.android.systemui.keyguard.shared.model.ClockSizeSetting
 import com.android.systemui.keyguard.shared.model.KeyguardState
 import com.android.systemui.keyguard.ui.composable.elements.UnfoldTranslations
 import com.android.systemui.lifecycle.HydratedActivatable
+import com.android.systemui.media.MediaViewController
 import com.android.systemui.shade.domain.interactor.ShadeModeInteractor
 import com.android.systemui.shade.shared.model.ShadeMode
 import com.android.systemui.statusbar.notification.domain.interactor.ActiveNotificationsInteractor
@@ -36,6 +37,7 @@ import com.android.systemui.unfold.domain.interactor.UnfoldTransitionInteractor
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 class LockscreenUpperRegionViewModel
@@ -112,6 +114,10 @@ constructor(
     private val clockSizeSetting: ClockSizeSetting by
         clockInteractor.selectedClockSize.hydratedStateOf()
 
+    private val isFloatingMediaCoverExpanded: Boolean by
+        (MediaViewController.getOrNull()?.floatingCoverExpanded ?: flowOf(false))
+            .hydratedStateOf(initialValue = false)
+
     val clockSize: Decision<ClockSize>
         get() {
             return forcedClockSize?.let { Decision(it, "forcedClockSize") }
@@ -121,7 +127,7 @@ constructor(
                         when {
                             narrowLayout && isNotificationStackActive ->
                                 Decision(ClockSize.SMALL, "isNotificationStackActive")
-                            keyguardMediaViewModel.isMediaVisible ->
+                            keyguardMediaViewModel.isMediaVisible || isFloatingMediaCoverExpanded ->
                                 Decision(ClockSize.SMALL, "isMediaVisible")
                             else -> Decision(ClockSize.LARGE, "Default Case")
                         }

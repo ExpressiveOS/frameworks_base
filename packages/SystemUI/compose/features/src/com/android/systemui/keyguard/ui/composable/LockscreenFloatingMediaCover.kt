@@ -29,107 +29,402 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.android.systemui.media.MediaViewController
+import com.android.systemui.res.R
+import java.util.Locale
 
 /**
- * Floating 1:1 album artwork card displayed over the lockscreen when the user taps the
- * lockscreen media cover in floating-cover mode. Tapping the card or the surrounding scrim
- * collapses it smoothly back to the compact lockscreen state.
+ * Floating 1:1 album artwork and translucent glass media player controls displayed in the safe
+ * zone between the lockscreen clock and the UDFPS / lock icon when floating cover mode is active.
+ *
+ * Keeps UDFPS and bottom shortcuts unobstructed and interactive. Tapping the album artwork card
+ * collapses back to the normal lockscreen wallpaper.
  */
 @Composable
 fun LockscreenFloatingMediaCoverOverlay(
     visible: Boolean,
     artwork: Bitmap?,
+    playerState: MediaViewController.FloatingPlayerState?,
+    topInsetPx: Int,
+    bottomInsetPx: Int,
     onDismiss: () -> Unit,
+    onPlayPause: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onSkipNext: () -> Unit,
+    onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val safeBitmap = remember(artwork) {
-        artwork?.takeUnless { it.isRecycled }?.asImageBitmap()
-    }
-    val shape = remember { RoundedCornerShape(24.dp) }
+    val safeBitmap =
+        remember(artwork) { artwork?.takeUnless { it.isRecycled }?.asImageBitmap() }
+    val coverShape = remember { RoundedCornerShape(24.dp) }
+    val cardShape = remember { RoundedCornerShape(26.dp) }
+    val density = LocalDensity.current
+    val topPadding =
+        remember(topInsetPx, density) {
+            val measuredDp = with(density) { topInsetPx.toDp() }
+            if (topInsetPx > 0) (measuredDp + 8.dp).coerceAtLeast(136.dp) else 156.dp
+        }
+    val bottomPadding =
+        remember(bottomInsetPx, density) {
+            val measuredDp = with(density) { bottomInsetPx.toDp() }
+            if (bottomInsetPx > 0) (measuredDp + 12.dp).coerceAtLeast(112.dp) else 120.dp
+        }
 
     AnimatedVisibility(
         visible = visible && safeBitmap != null,
         enter =
             fadeIn(animationSpec = tween(durationMillis = 220)) +
                 scaleIn(
-                    initialScale = 0.86f,
-                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f),
+                    initialScale = 0.90f,
+                    animationSpec = spring(dampingRatio = 0.80f, stiffness = 360f),
                 ),
         exit =
             fadeOut(animationSpec = tween(durationMillis = 180)) +
                 scaleOut(
-                    targetScale = 0.88f,
+                    targetScale = 0.92f,
                     animationSpec = tween(durationMillis = 180),
                 ),
         modifier = modifier.fillMaxSize(),
     ) {
-        val dismissInteraction = remember { MutableInteractionSource() }
-        Box(
+        BoxWithConstraints(
             modifier =
                 Modifier.fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.28f))
-                    .clickable(
-                        interactionSource = dismissInteraction,
-                        indication = null,
-                        onClick = onDismiss,
-                    )
-                    .padding(start = 32.dp, end = 32.dp, top = 72.dp, bottom = 48.dp),
+                    .padding(
+                        start = 20.dp,
+                        end = 20.dp,
+                        top = topPadding,
+                        bottom = bottomPadding,
+                    ),
             contentAlignment = Alignment.Center,
         ) {
-            safeBitmap?.let { imageBitmap ->
-                val cardInteraction = remember { MutableInteractionSource() }
-                Box(
-                    modifier =
-                        Modifier.widthIn(max = 300.dp)
-                            .fillMaxWidth()
-                            .aspectRatio(1f)
-                            .shadow(elevation = 24.dp, shape = shape, clip = false)
-                            .clip(shape)
-                            .border(
-                                width = 1.dp,
-                                color = Color.White.copy(alpha = 0.18f),
-                                shape = shape,
-                            )
-                            .clickable(
-                                interactionSource = cardInteraction,
-                                indication = null,
-                                role = Role.Button,
-                                onClick = onDismiss,
-                            )
-                            .semantics {
-                                contentDescription = "Expanded album cover. Tap to collapse."
-                            }
-                ) {
-                    Image(
-                        bitmap = imageBitmap,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        filterQuality = FilterQuality.High,
-                        modifier = Modifier.fillMaxSize(),
+            val hasControls = playerState != null
+            val controlsReserve =
+                if (hasControls) {
+                    if (playerState?.canShowSeekbar == true) 168.dp else 124.dp
+                } else {
+                    0.dp
+                }
+            val coverSize =
+                (maxHeight - controlsReserve - 16.dp)
+                    .coerceAtMost(maxWidth - 24.dp)
+                    .coerceIn(168.dp, 260.dp)
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                safeBitmap?.let { imageBitmap ->
+                    val coverInteraction = remember { MutableInteractionSource() }
+                    Box(
+                        modifier =
+                            Modifier.size(coverSize)
+                                .shadow(elevation = 24.dp, shape = coverShape, clip = false)
+                                .clip(coverShape)
+                                .border(
+                                    width = 1.dp,
+                                    color = Color.White.copy(alpha = 0.22f),
+                                    shape = coverShape,
+                                )
+                                .clickable(
+                                    interactionSource = coverInteraction,
+                                    indication = null,
+                                    role = Role.Button,
+                                    onClick = onDismiss,
+                                )
+                                .semantics {
+                                    contentDescription =
+                                        "Expanded album cover. Tap to collapse."
+                                }
+                    ) {
+                        Image(
+                            bitmap = imageBitmap,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            filterQuality = FilterQuality.High,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+
+                if (playerState != null) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    FloatingMediaControlsCard(
+                        state = playerState,
+                        shape = cardShape,
+                        onPlayPause = onPlayPause,
+                        onSkipPrevious = onSkipPrevious,
+                        onSkipNext = onSkipNext,
+                        onSeek = onSeek,
                     )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun FloatingMediaControlsCard(
+    state: MediaViewController.FloatingPlayerState,
+    shape: RoundedCornerShape,
+    onPlayPause: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onSkipNext: () -> Unit,
+    onSeek: (Long) -> Unit,
+) {
+    val accent =
+        remember(state.accentColor) {
+            state.accentColor?.let { lerp(Color(it), Color.White, 0.35f) } ?: Color.White
+        }
+    val cardBackground =
+        remember(state.accentColor) {
+            val base = Color(0xFF14141A)
+            val tinted =
+                state.accentColor?.let { lerp(base, Color(it), 0.14f) } ?: base
+            tinted.copy(alpha = 0.62f)
+        }
+    val consumeTap = remember { MutableInteractionSource() }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier =
+            Modifier.widthIn(max = 340.dp)
+                .fillMaxWidth()
+                .shadow(elevation = 16.dp, shape = shape, clip = false)
+                .clip(shape)
+                .background(cardBackground)
+                .border(
+                    width = 1.dp,
+                    color = Color.White.copy(alpha = 0.16f),
+                    shape = shape,
+                )
+                .clickable(
+                    interactionSource = consumeTap,
+                    indication = null,
+                    onClick = {},
+                )
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+    ) {
+        if (!state.deviceName.isNullOrBlank()) {
+            Text(
+                text = state.deviceName,
+                color = Color.White.copy(alpha = 0.64f),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+        }
+
+        if (state.title.isNotBlank()) {
+            Text(
+                text = state.title,
+                color = Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        if (state.artist.isNotBlank()) {
+            Text(
+                text = state.artist,
+                color = Color.White.copy(alpha = 0.74f),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(top = 1.dp),
+            )
+        }
+
+        if (state.canShowSeekbar && state.durationMs > 0L) {
+            var isDragging by remember { mutableStateOf(false) }
+            var dragFraction by remember { mutableFloatStateOf(0f) }
+            val currentFraction =
+                (state.positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
+            val displayFraction = if (isDragging) dragFraction else currentFraction
+            val displayPosMs =
+                if (isDragging) (dragFraction * state.durationMs).toLong() else state.positionMs
+
+            Slider(
+                value = displayFraction,
+                onValueChange = { fraction ->
+                    if (state.canSeek) {
+                        isDragging = true
+                        dragFraction = fraction.coerceIn(0f, 1f)
+                    }
+                },
+                onValueChangeFinished = {
+                    if (isDragging && state.canSeek) {
+                        onSeek((dragFraction * state.durationMs).toLong())
+                    }
+                    isDragging = false
+                },
+                enabled = state.canSeek,
+                colors =
+                    SliderDefaults.colors(
+                        thumbColor = Color.White,
+                        activeTrackColor = accent,
+                        inactiveTrackColor = Color.White.copy(alpha = 0.24f),
+                        disabledThumbColor = Color.White.copy(alpha = 0.75f),
+                        disabledActiveTrackColor = accent.copy(alpha = 0.80f),
+                        disabledInactiveTrackColor = Color.White.copy(alpha = 0.20f),
+                    ),
+                modifier = Modifier.fillMaxWidth().height(28.dp).padding(top = 4.dp),
+            )
+
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+            ) {
+                Text(
+                    text = formatMediaTime(displayPosMs),
+                    color = Color.White.copy(alpha = 0.68f),
+                    fontSize = 11.sp,
+                )
+                Text(
+                    text = formatMediaTime(state.durationMs),
+                    color = Color.White.copy(alpha = 0.68f),
+                    fontSize = 11.sp,
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(24.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TransportCircleButton(
+                iconRes = R.drawable.ic_media_prev,
+                contentDescription = "Previous track",
+                sizeDp = 44,
+                iconSizeDp = 22,
+                backgroundColor = Color.White.copy(alpha = 0.12f),
+                enabled = state.canSkipPrevious,
+                onClick = onSkipPrevious,
+            )
+
+            TransportCircleButton(
+                iconRes = if (state.isPlaying) R.drawable.ic_media_pause else R.drawable.ic_media_play,
+                contentDescription = if (state.isPlaying) "Pause" else "Play",
+                sizeDp = 54,
+                iconSizeDp = 28,
+                backgroundColor = Color.White.copy(alpha = 0.22f),
+                borderColor = Color.White.copy(alpha = 0.22f),
+                enabled = true,
+                onClick = onPlayPause,
+            )
+
+            TransportCircleButton(
+                iconRes = R.drawable.ic_media_next,
+                contentDescription = "Next track",
+                sizeDp = 44,
+                iconSizeDp = 22,
+                backgroundColor = Color.White.copy(alpha = 0.12f),
+                enabled = state.canSkipNext,
+                onClick = onSkipNext,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TransportCircleButton(
+    iconRes: Int,
+    contentDescription: String,
+    sizeDp: Int,
+    iconSizeDp: Int,
+    backgroundColor: Color,
+    borderColor: Color? = null,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val modifier =
+        Modifier.size(sizeDp.dp)
+            .alpha(if (enabled) 1f else 0.38f)
+            .clip(CircleShape)
+            .background(backgroundColor)
+            .let { base ->
+                if (borderColor != null) {
+                    base.border(width = 1.dp, color = borderColor, shape = CircleShape)
+                } else {
+                    base
+                }
+            }
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { this.contentDescription = contentDescription }
+
+    Box(contentAlignment = Alignment.Center, modifier = modifier) {
+        Icon(
+            painter = painterResource(id = iconRes),
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(iconSizeDp.dp),
+        )
+    }
+}
+
+private fun formatMediaTime(millis: Long): String {
+    val totalSeconds = (millis.coerceAtLeast(0L) / 1000L)
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) {
+        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format(Locale.US, "%d:%02d", minutes, seconds)
     }
 }

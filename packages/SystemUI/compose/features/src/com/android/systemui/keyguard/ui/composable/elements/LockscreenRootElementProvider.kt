@@ -23,6 +23,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.HorizontalAlignmentLine
@@ -193,11 +196,23 @@ constructor(
                     mediaViewController?.floatingCoverExpanded?.collectAsState()?.value ?: false
                 val floatingCoverArtwork =
                     mediaViewController?.floatingCoverArtwork?.collectAsState()?.value
+                val floatingPlayerState =
+                    mediaViewController?.floatingPlayerState?.collectAsState()?.value
                 val showFloatingCover =
                     floatingCoverExpanded &&
                         floatingCoverArtwork != null &&
                         !viewModel.isOnAod &&
                         !contentScope.isIdleWithBouncer()
+
+                val clockBottomPx =
+                    listOf(
+                            smallClockBottom,
+                            smallDateWeatherBottom,
+                        )
+                        .filter { it > 0f }
+                        .maxOrNull()
+                        ?.toInt() ?: 0
+                var floatingBottomInsetPx by remember { mutableIntStateOf(0) }
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     with(scopeFactory.create(contentScope, innerContext)) {
@@ -207,12 +222,28 @@ constructor(
                             ambientMarginPx = ambientMarginPx,
                             pinAboveIcon = smallClockBottom > 0f,
                             ambientIconGapPx = ambientIconGapPx,
+                            onFloatingBottomInsetChanged = { inset ->
+                                if (floatingBottomInsetPx != inset) {
+                                    floatingBottomInsetPx = inset
+                                }
+                            },
                         )
                     }
                     LockscreenFloatingMediaCoverOverlay(
                         visible = showFloatingCover,
                         artwork = floatingCoverArtwork,
-                        onDismiss = { mediaViewController?.collapseFloatingCover() },
+                        playerState = floatingPlayerState,
+                        topInsetPx = clockBottomPx,
+                        bottomInsetPx = floatingBottomInsetPx,
+                        onDismiss = {
+                            mediaViewController?.collapseFloatingCover(byUser = true)
+                        },
+                        onPlayPause = { mediaViewController?.playPauseFloatingMedia() },
+                        onSkipPrevious = { mediaViewController?.skipPreviousFloatingMedia() },
+                        onSkipNext = { mediaViewController?.skipNextFloatingMedia() },
+                        onSeek = { positionMs ->
+                            mediaViewController?.seekFloatingMediaTo(positionMs)
+                        },
                     )
                 }
             }
@@ -299,6 +330,7 @@ private fun LockscreenScope<ContentScope>.LockscreenSceneLayout(
     ambientMarginPx: Int,
     pinAboveIcon: Boolean,
     ambientIconGapPx: Int,
+    onFloatingBottomInsetChanged: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val isBlurredWallpaperOnShadeSupported = booleanResource(R.bool.config_supportBlurredWallpaper)
@@ -374,6 +406,13 @@ private fun LockscreenScope<ContentScope>.LockscreenSceneLayout(
             )
 
         val shortcutsTop = constraints.maxHeight - lowerRegionPlaceable.measuredHeight
+        val safeBottomY =
+            if (lockIconBounds.top > constraints.maxHeight / 2) {
+                min(lockIconBounds.top, shortcutsTop)
+            } else {
+                shortcutsTop
+            }
+        onFloatingBottomInsetChanged((constraints.maxHeight - safeBottomY).coerceAtLeast(0))
         val ambientIndicationPlaceable =
             if (expandedAmbient) {
                 val height =
