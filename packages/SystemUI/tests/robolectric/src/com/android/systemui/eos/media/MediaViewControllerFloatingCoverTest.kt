@@ -24,6 +24,8 @@ import android.provider.Settings
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.android.systemui.SysuiTestCase
 import com.android.systemui.media.MediaViewController
+import com.android.systemui.statusbar.StatusBarState
+import com.android.systemui.util.ScrimUtils
 import com.google.common.truth.Truth.assertThat
 import org.junit.After
 import org.junit.Before
@@ -50,7 +52,14 @@ class MediaViewControllerFloatingCoverTest : SysuiTestCase() {
             MediaViewController.STYLE_FLOATING_CARD,
             UserHandle.USER_CURRENT,
         )
+        ScrimUtils.get().onDozingChanged(false)
+        ScrimUtils.get().setPulsing(false)
+        ScrimUtils.get().setQsVisible(false)
+        ScrimUtils.get().setBarState(StatusBarState.KEYGUARD)
+        ScrimUtils.get().setKeyguardShowing(true)
+        ScrimUtils.get().setExpandedFraction(0f)
         controller = MediaViewController(context)
+        ShadowLooper.runUiThreadTasks()
     }
 
     @After
@@ -76,6 +85,32 @@ class MediaViewControllerFloatingCoverTest : SysuiTestCase() {
 
         assertThat(controller.floatingCoverExpanded.value).isFalse()
         assertThat(controller.isExpandedMusicOpen()).isFalse()
+    }
+
+    @Test
+    fun floatingStyle_autoExpandsWhenPlayingOnLockscreenAndRespectsUserCollapse() {
+        val artwork = Bitmap.createBitmap(640, 640, Bitmap.Config.ARGB_8888)
+        controller.onAlbumArtChanged(BitmapDrawable(context.resources, artwork))
+        controller.onPlaybackStateChanged(PlaybackState.STATE_PLAYING)
+        ShadowLooper.runUiThreadTasks()
+
+        assertThat(controller.floatingCoverExpanded.value).isTrue()
+        assertThat(controller.isExpandedMusicOpen()).isTrue()
+
+        // User taps cover to collapse: stays collapsed until screen off or manual re-expand.
+        controller.collapseFloatingCover(byUser = true)
+        ShadowLooper.runUiThreadTasks()
+        assertThat(controller.floatingCoverExpanded.value).isFalse()
+
+        controller.onPlaybackStateChanged(PlaybackState.STATE_PLAYING)
+        ShadowLooper.runUiThreadTasks()
+        assertThat(controller.floatingCoverExpanded.value).isFalse()
+
+        // Screen off -> wake resets user collapse and auto-shows again.
+        controller.onScreenTurnedOff()
+        controller.onStartedWakingUp()
+        ShadowLooper.runUiThreadTasks()
+        assertThat(controller.floatingCoverExpanded.value).isTrue()
     }
 
     @Test
@@ -126,6 +161,58 @@ class MediaViewControllerFloatingCoverTest : SysuiTestCase() {
         ShadowLooper.runUiThreadTasks()
         assertThat(controller.floatingCoverExpanded.value).isFalse()
         assertThat(controller.floatingCoverArtwork.value).isNull()
+    }
+
+    @Test
+    fun floatingPlayerTransportControls_delegateToActiveMediaController() {
+        val actions = mutableListOf<String>()
+        val transport =
+            object : MediaViewController.FloatingMediaTransport {
+                override fun play() {
+                    actions += "play"
+                }
+                override fun pause() {
+                    actions += "pause"
+                }
+                override fun skipToPrevious() {
+                    actions += "prev"
+                }
+                override fun skipToNext() {
+                    actions += "next"
+                }
+                override fun seekTo(positionMs: Long) {
+                    actions += "seek:$positionMs"
+                }
+            }
+
+        controller.updateFloatingPlayerStateInternal(
+            MediaViewController.FloatingPlayerState(
+                title = "On The Ground",
+                artist = "ROSÉ",
+                isPlaying = true,
+                durationMs = 168_000L,
+                positionMs = 10_000L,
+                canShowSeekbar = true,
+                canSeek = true,
+            ),
+            transport,
+        )
+
+        controller.playPauseFloatingMedia()
+        controller.skipPreviousFloatingMedia()
+        controller.skipNextFloatingMedia()
+        controller.seekFloatingMediaTo(45_000L)
+
+        assertThat(actions).containsExactly("pause", "prev", "next", "seek:45000").inOrder()
+        assertThat(controller.floatingPlayerState.value?.positionMs).isEqualTo(45_000L)
+
+        // When paused, playPauseFloatingMedia dispatches play().
+        controller.updateFloatingPlayerStateInternal(
+            controller.floatingPlayerState.value!!.copy(isPlaying = false),
+            transport,
+        )
+        controller.playPauseFloatingMedia()
+        assertThat(actions.last()).isEqualTo("play")
     }
 
     @Test

@@ -53,6 +53,7 @@ import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.dagger.qualifiers.Background
 import com.android.systemui.deviceentry.domain.interactor.DeviceUnlockedInteractor
 import com.android.systemui.media.MediaSessionManager
+import com.android.systemui.media.MediaViewController
 import com.android.systemui.media.controls.data.model.MediaSortKeyModel
 import com.android.systemui.media.controls.shared.model.MediaData
 import com.android.systemui.media.controls.util.MediaControllerFactory
@@ -436,6 +437,43 @@ constructor(
         } else if (activeModel == null) {
             publishedMediaColor = null
         }
+
+        publishFloatingPlayerStateLocked()
+    }
+
+    @GuardedBy("mediaMutex")
+    private fun publishFloatingPlayerStateLocked() {
+        val mediaViewController = MediaViewController.getOrNull() ?: return
+        val activeModel = sortedMedia.values.firstOrNull { it.isActive }
+        if (activeModel == null) {
+            mediaViewController.updateFloatingPlayerState(null, null)
+            return
+        }
+        val mediaController = activeControllerModels[activeModel.instanceId]?.controller
+        val actions = mediaController?.playbackState?.actions ?: 0L
+        val canSkipPrevious =
+            activeModel.playbackStateActions?.prevOrCustom != null ||
+                (actions and PlaybackState.ACTION_SKIP_TO_PREVIOUS) != 0L
+        val canSkipNext =
+            activeModel.playbackStateActions?.nextOrCustom != null ||
+                (actions and PlaybackState.ACTION_SKIP_TO_NEXT) != 0L
+        mediaViewController.updateFloatingPlayerState(
+            MediaViewController.FloatingPlayerState(
+                title = activeModel.title,
+                artist = activeModel.subtitle.orEmpty(),
+                deviceName =
+                    activeModel.outputDevice?.name?.toString()?.takeIf { it.isNotBlank() },
+                isPlaying = activeModel.state == MediaSessionState.Playing,
+                durationMs = activeModel.durationMs,
+                positionMs = activeModel.positionMs,
+                canShowSeekbar = activeModel.canShowSeekbar && activeModel.durationMs > 0L,
+                canSeek = activeModel.canBeScrubbed && activeModel.durationMs > 0L,
+                canSkipPrevious = canSkipPrevious,
+                canSkipNext = canSkipNext,
+                accentColor = activeModel.colorScheme?.primary?.toArgb(),
+            ),
+            mediaController,
+        )
     }
 
     private fun Drawable.copyForLockscreen(context: Context): Drawable? {
@@ -936,6 +974,7 @@ constructor(
                     ?.let { updateSortedMedia(it, oldModel, newModel) }
             }
             currentMedia[index] = newModel
+            publishFloatingPlayerStateLocked()
         }
     }
 

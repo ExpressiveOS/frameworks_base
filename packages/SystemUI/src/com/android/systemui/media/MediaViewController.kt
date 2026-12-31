@@ -26,6 +26,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.LayerDrawable
+import android.media.session.MediaController
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
@@ -73,6 +74,7 @@ class MediaViewController @Inject constructor(
     var onStatusBarAboveArtChanged: ((Boolean) -> Unit)? = null
     @Volatile private var aodEnabled = false
     @Volatile private var artworkDrawable: Drawable? = null
+    @Volatile private var hasSessionArtwork = false
     @Volatile private var isMediaPlaying = false
     @Volatile private var lastPlaybackState = PlaybackState.STATE_NONE
     @Volatile private var bouncerShowing = false
@@ -92,6 +94,30 @@ class MediaViewController @Inject constructor(
     @Volatile private var mediaArtStyle = STYLE_FULLSCREEN
 
     @Volatile private var expandedMusicOpen = false
+    @Volatile private var floatingCoverUserCollapsed = false
+    @Volatile private var activeMediaTransport: FloatingMediaTransport? = null
+
+    internal interface FloatingMediaTransport {
+        fun play()
+        fun pause()
+        fun skipToPrevious()
+        fun skipToNext()
+        fun seekTo(positionMs: Long)
+    }
+
+    data class FloatingPlayerState(
+        val title: String = "",
+        val artist: String = "",
+        val deviceName: String? = null,
+        val isPlaying: Boolean = false,
+        val durationMs: Long = 0L,
+        val positionMs: Long = 0L,
+        val canShowSeekbar: Boolean = false,
+        val canSeek: Boolean = false,
+        val canSkipPrevious: Boolean = true,
+        val canSkipNext: Boolean = true,
+        val accentColor: Int? = null,
+    )
 
     private val _floatingCoverEnabled = MutableStateFlow(false)
     val floatingCoverEnabled: StateFlow<Boolean> = _floatingCoverEnabled.asStateFlow()
@@ -101,6 +127,9 @@ class MediaViewController @Inject constructor(
 
     private val _floatingCoverArtwork = MutableStateFlow<Bitmap?>(null)
     val floatingCoverArtwork: StateFlow<Bitmap?> = _floatingCoverArtwork.asStateFlow()
+
+    private val _floatingPlayerState = MutableStateFlow<FloatingPlayerState?>(null)
+    val floatingPlayerState: StateFlow<FloatingPlayerState?> = _floatingPlayerState.asStateFlow()
 
     private val EXPANDED_MUSIC_BLUR_LEVEL = 120
     private val EXPANDED_MUSIC_FADE_LEVEL = 50
@@ -230,7 +259,10 @@ class MediaViewController @Inject constructor(
         val floatingEnabled = featureEnabled && mediaArtStyle == STYLE_FLOATING_CARD
         _floatingCoverEnabled.value = floatingEnabled
         if (!floatingEnabled && _floatingCoverExpanded.value) {
-            collapseFloatingCover()
+            collapseFloatingCover(byUser = false)
+        } else if (floatingEnabled) {
+            floatingCoverUserCollapsed = false
+            maybeAutoExpandFloatingCover()
         }
 
         if ((!featureEnabled && !expandedMusicOpen) ||
@@ -646,10 +678,18 @@ class MediaViewController @Inject constructor(
     override fun onAlbumArtChanged(drawable: Drawable?) {
         if (artworkDrawable === drawable) return
         coroutineScope.launch {
+            val hadSessionArtwork = hasSessionArtwork
+            hasSessionArtwork = drawable != null
+            if (drawable == null && !hadSessionArtwork && _floatingCoverExpanded.value) {
+                updateMediaState()
+                return@launch
+            }
             artworkDrawable = drawable
             _floatingCoverArtwork.value = drawable?.let { extractFloatingArtworkBitmap(it) }
             if (drawable == null && _floatingCoverExpanded.value) {
-                collapseFloatingCover()
+                collapseFloatingCover(byUser = false)
+            } else if (drawable != null) {
+                maybeAutoExpandFloatingCover()
             }
             if (scrimState == STATE_SCRIM_VISIBLE) {
                 updateMediaArt()
@@ -664,17 +704,27 @@ class MediaViewController @Inject constructor(
             lastPlaybackState == PlaybackState.STATE_BUFFERING
         lastPlaybackState = state
         isMediaPlaying = state == PlaybackState.STATE_PLAYING
+        if (wasActive || state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_PAUSED) {
+            _floatingPlayerState.value?.let { current ->
+                if (current.isPlaying != isMediaPlaying) {
+                    _floatingPlayerState.value = current.copy(isPlaying = isMediaPlaying)
+                }
+            }
+        }
         val keepPausedFloatingArt =
             _floatingCoverEnabled.value && state == PlaybackState.STATE_PAUSED
         coroutineScope.launch {
             if (!isMediaPlaying && !keepPausedFloatingArt) {
                 if (wasActive || !_floatingCoverExpanded.value) {
+                    floatingCoverUserCollapsed = false
                     artworkDrawable = null
                     _floatingCoverArtwork.value = null
                     if (_floatingCoverExpanded.value) {
-                        collapseFloatingCover()
+                        collapseFloatingCover(byUser = false)
                     }
                 }
+            } else if (isMediaPlaying) {
+                maybeAutoExpandFloatingCover()
             }
             updateMediaState()
         }
@@ -683,13 +733,16 @@ class MediaViewController @Inject constructor(
     override fun onPrimaryBouncerShowingChanged(showing: Boolean) {
         bouncerShowing = showing
         if (showing && _floatingCoverExpanded.value) {
-            collapseFloatingCover()
+            collapseFloatingCover(byUser = false)
         } else if (!showing) {
             // Swipe cancelled or bouncer dismissed: bring the art straight back without
             // reprocessing it, the resources were kept alive while the bouncer was swiping in.
             bouncerExpansion = 1f
             applyBouncerAlpha()
-            coroutineScope.launch { updateMediaState() }
+            coroutineScope.launch {
+                maybeAutoExpandFloatingCover()
+                updateMediaState()
+            }
         }
     }
 
@@ -702,7 +755,8 @@ class MediaViewController @Inject constructor(
     override fun onKeyguardGoingAwayChanged(goingAway: Boolean) {
         keyguardGoingAway = goingAway
         if (goingAway) {
-            collapseFloatingCover()
+            floatingCoverUserCollapsed = false
+            collapseFloatingCover(byUser = false)
             showDelayJob?.cancel()
             hideDelayJob?.cancel()
             cleanupResources(true)
@@ -712,7 +766,8 @@ class MediaViewController @Inject constructor(
     override fun onKeyguardFadingAwayChanged(fadingAway: Boolean) {
         keyguardFadingAway = fadingAway
         if (fadingAway) {
-            collapseFloatingCover()
+            floatingCoverUserCollapsed = false
+            collapseFloatingCover(byUser = false)
             showDelayJob?.cancel()
             hideDelayJob?.cancel()
             cleanupResources(true)
@@ -721,9 +776,12 @@ class MediaViewController @Inject constructor(
 
     override fun onDozingChanged(dozing: Boolean) {
         if (dozing && _floatingCoverExpanded.value) {
-            collapseFloatingCover()
+            collapseFloatingCover(byUser = false)
         }
         coroutineScope.launch {
+            if (!dozing) {
+                maybeAutoExpandFloatingCover()
+            }
             if (scrimState == STATE_SCRIM_VISIBLE) {
                 updateAodAlpha()
             }
@@ -749,18 +807,29 @@ class MediaViewController @Inject constructor(
 
     override fun onExpandedFractionChanged(expandedFraction: Float) {
         coroutineScope.launch {
+            if (!ScrimUtils.get().isPanelFullyCollapsed() && _floatingCoverExpanded.value) {
+                collapseFloatingCover(byUser = false)
+            } else if (ScrimUtils.get().isPanelFullyCollapsed()) {
+                maybeAutoExpandFloatingCover()
+            }
             updateMediaState()
         }
     }
 
     override fun onBarStateChanged(state: Int) {
         coroutineScope.launch {
+            maybeAutoExpandFloatingCover()
             updateMediaState()
         }
     }
 
     override fun onQsVisibilityChanged(visible: Boolean) {
         coroutineScope.launch {
+            if (visible && _floatingCoverExpanded.value) {
+                collapseFloatingCover(byUser = false)
+            } else if (!visible) {
+                maybeAutoExpandFloatingCover()
+            }
             updateMediaState()
         }
     }
@@ -769,12 +838,16 @@ class MediaViewController @Inject constructor(
         if (showing) {
             dismissingKeyguard = false
         } else {
-            collapseFloatingCover()
+            floatingCoverUserCollapsed = false
+            collapseFloatingCover(byUser = false)
             showDelayJob?.cancel()
             hideDelayJob?.cancel()
             cleanupResources(false)
         }
         coroutineScope.launch {
+            if (showing) {
+                maybeAutoExpandFloatingCover()
+            }
             updateMediaState()
         }
     }
@@ -782,16 +855,20 @@ class MediaViewController @Inject constructor(
     fun onGlanceableHubShowingChanged(showing: Boolean) {
         isGlanceableHubShowing = showing
         if (isGlanceableHubShowing) {
-            collapseFloatingCover()
+            collapseFloatingCover(byUser = false)
             cleanupResources(true)
         }
         coroutineScope.launch {
+            if (!showing) {
+                maybeAutoExpandFloatingCover()
+            }
             updateMediaState()
         }
     }
 
     override fun onScreenTurnedOff() {
-        collapseFloatingCover()
+        floatingCoverUserCollapsed = false
+        collapseFloatingCover(byUser = false)
         showDelayJob?.cancel()
         hideDelayJob?.cancel()
         dismissingKeyguard = false
@@ -801,6 +878,7 @@ class MediaViewController @Inject constructor(
     override fun onStartedWakingUp() {
         dismissingKeyguard = false
         coroutineScope.launch {
+            maybeAutoExpandFloatingCover()
             updateMediaState()
         }
     }
@@ -838,20 +916,141 @@ class MediaViewController @Inject constructor(
 
     fun isExpandedMusicOpen() = expandedMusicOpen
 
+    fun updateFloatingPlayerState(
+        state: FloatingPlayerState?,
+        controller: MediaController?,
+    ) {
+        val transport =
+            controller?.let { mediaController ->
+                object : FloatingMediaTransport {
+                    override fun play() = mediaController.transportControls.play()
+                    override fun pause() = mediaController.transportControls.pause()
+                    override fun skipToPrevious() =
+                        mediaController.transportControls.skipToPrevious()
+                    override fun skipToNext() = mediaController.transportControls.skipToNext()
+                    override fun seekTo(positionMs: Long) =
+                        mediaController.transportControls.seekTo(positionMs)
+                }
+            }
+        updateFloatingPlayerStateInternal(state, transport)
+    }
+
+    @VisibleForTesting
+    internal fun updateFloatingPlayerStateInternal(
+        state: FloatingPlayerState?,
+        transport: FloatingMediaTransport?,
+    ) {
+        activeMediaTransport = transport
+        _floatingPlayerState.value = state
+        if (state == null && _floatingCoverExpanded.value) {
+            floatingCoverUserCollapsed = false
+            collapseFloatingCover(byUser = false)
+        } else if (state?.isPlaying == true) {
+            coroutineScope.launch {
+                maybeAutoExpandFloatingCover()
+            }
+        }
+    }
+
+    fun playPauseFloatingMedia() {
+        val transport = activeMediaTransport ?: return
+        val currentlyPlaying =
+            _floatingPlayerState.value?.isPlaying ?: isMediaPlaying
+        try {
+            if (currentlyPlaying) {
+                transport.pause()
+            } else {
+                transport.play()
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to toggle play/pause from floating cover", t)
+        }
+    }
+
+    fun skipPreviousFloatingMedia() {
+        val transport = activeMediaTransport ?: return
+        try {
+            transport.skipToPrevious()
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to skip previous from floating cover", t)
+        }
+    }
+
+    fun skipNextFloatingMedia() {
+        val transport = activeMediaTransport ?: return
+        try {
+            transport.skipToNext()
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to skip next from floating cover", t)
+        }
+    }
+
+    fun seekFloatingMediaTo(positionMs: Long) {
+        val transport = activeMediaTransport ?: return
+        val current = _floatingPlayerState.value
+        val clamped =
+            if (current != null && current.durationMs > 0L) {
+                positionMs.coerceIn(0L, current.durationMs)
+            } else {
+                positionMs.coerceAtLeast(0L)
+            }
+        try {
+            transport.seekTo(clamped)
+            if (current != null) {
+                _floatingPlayerState.value = current.copy(positionMs = clamped)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to seek from floating cover", t)
+        }
+    }
+
+    private fun canAutoExpandFloatingCover(): Boolean {
+        if (!_floatingCoverEnabled.value) return false
+        if (floatingCoverUserCollapsed) return false
+        if (!isMediaPlaying) return false
+        if (isDozing() || isPulsing()) return false
+        if (bouncerShowing || keyguardDismissing || isGlanceableHubShowing) return false
+        val isPortrait =
+            context.resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
+        if (!isPortrait) return false
+        if (!ScrimUtils.get().isKeyguardShowing() || !ScrimUtils.get().isPanelFullyCollapsed()) {
+            return false
+        }
+        return true
+    }
+
+    private fun maybeAutoExpandFloatingCover() {
+        if (_floatingCoverExpanded.value) return
+        if (!canAutoExpandFloatingCover()) return
+        val artwork = _floatingCoverArtwork.value
+            ?: artworkDrawable?.let { extractFloatingArtworkBitmap(it) }
+            ?: return
+        if (artwork.isRecycled) return
+        _floatingCoverArtwork.value = artwork
+        _floatingCoverExpanded.value = true
+        setExpandedMusicOpen(true)
+    }
+
     fun toggleFloatingCover(fallbackBitmap: Bitmap? = null) {
         if (!_floatingCoverEnabled.value) {
-            collapseFloatingCover()
+            collapseFloatingCover(byUser = false)
             return
         }
         if (_floatingCoverExpanded.value) {
-            collapseFloatingCover()
+            collapseFloatingCover(byUser = true)
             return
         }
+        expandFloatingCover(fallbackBitmap)
+    }
+
+    fun expandFloatingCover(fallbackBitmap: Bitmap? = null) {
+        if (!_floatingCoverEnabled.value) return
         val artwork = _floatingCoverArtwork.value
             ?: fallbackBitmap?.takeUnless { it.isRecycled }
             ?: artworkDrawable?.let { extractFloatingArtworkBitmap(it) }
             ?: return
         if (artwork.isRecycled) return
+        floatingCoverUserCollapsed = false
         _floatingCoverArtwork.value = artwork
         if (artworkDrawable == null) {
             artworkDrawable = BitmapDrawable(context.resources, artwork)
@@ -860,7 +1059,10 @@ class MediaViewController @Inject constructor(
         setExpandedMusicOpen(true)
     }
 
-    fun collapseFloatingCover() {
+    fun collapseFloatingCover(byUser: Boolean = false) {
+        if (byUser) {
+            floatingCoverUserCollapsed = true
+        }
         val wasExpanded = _floatingCoverExpanded.value
         _floatingCoverExpanded.value = false
         if (wasExpanded || expandedMusicOpen) {
@@ -911,10 +1113,14 @@ class MediaViewController @Inject constructor(
         mediaScrim.setRenderEffect(null)
         mediaScrim.colorFilter = null
         artworkDrawable = null
+        hasSessionArtwork = false
         isAlbumArtVisible = false
         expandedMusicOpen = false
+        floatingCoverUserCollapsed = false
+        activeMediaTransport = null
         _floatingCoverExpanded.value = false
         _floatingCoverArtwork.value = null
+        _floatingPlayerState.value = null
         retryRunnable?.let { mediaScrim.removeCallbacks(it) }
         retryRunnable = null
         coalesceJob?.cancel()
