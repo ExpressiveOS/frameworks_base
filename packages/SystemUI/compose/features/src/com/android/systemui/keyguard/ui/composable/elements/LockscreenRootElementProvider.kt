@@ -412,7 +412,9 @@ private fun LockscreenScope<ContentScope>.LockscreenSceneLayout(
             } else {
                 shortcutsTop
             }
-        onFloatingBottomInsetChanged((constraints.maxHeight - safeBottomY).coerceAtLeast(0))
+        if (!isLookingAhead) {
+            onFloatingBottomInsetChanged((constraints.maxHeight - safeBottomY).coerceAtLeast(0))
+        }
         val ambientIndicationPlaceable =
             if (expandedAmbient) {
                 val height =
