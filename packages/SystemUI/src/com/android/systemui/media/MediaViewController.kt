@@ -437,6 +437,7 @@ class MediaViewController @Inject constructor(
     private fun updateAodAlpha() {
         if (scrimState != STATE_SCRIM_VISIBLE) return
         
+        dismissingKeyguard = false
         val targetAlpha = getTargetAlpha()
         
         cancelScrimAnim()
@@ -651,6 +652,7 @@ class MediaViewController @Inject constructor(
     fun cleanupResources(animate: Boolean) {
         showDelayJob?.cancel()
         hideDelayJob?.cancel()
+        coalesceJob?.cancel()
 
         retryRunnable?.let { mediaScrim.removeCallbacks(it) }
         retryRunnable = null
@@ -1091,11 +1093,36 @@ class MediaViewController @Inject constructor(
         expandedMusicOpen = open
         coroutineScope.launch {
             refreshListening()
-            if (scrimState == STATE_SCRIM_VISIBLE) {
-                updateMediaArt()
-                setupMediaFilter()
+            if (open) {
+                dismissingKeyguard = false
+                if (scrimState == STATE_SCRIM_VISIBLE) {
+                    updateMediaArt()
+                    setupMediaFilter()
+                    updateMediaState()
+                } else if (shouldShowMediaArt()) {
+                    // Explicit expand transition: start blurring the backdrop immediately
+                    // instead of waiting for MEDIA_SHOW_DELAY_MS playback debounce.
+                    showDelayJob?.cancel()
+                    hideDelayJob?.cancel()
+                    showMediaArt()
+                } else {
+                    updateMediaState()
+                }
+            } else if (!shouldShowMediaArt()) {
+                // Keep the blurred RenderEffect intact while fading the scrim out so
+                // collapsing the floating cover never flashes unblurred square artwork.
+                if (scrimState == STATE_SCRIM_VISIBLE) {
+                    cleanupResources(true)
+                } else {
+                    updateMediaState()
+                }
+            } else {
+                if (scrimState == STATE_SCRIM_VISIBLE) {
+                    updateMediaArt()
+                    setupMediaFilter()
+                }
+                updateMediaState()
             }
-            updateMediaState()
         }
     }
 

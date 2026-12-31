@@ -177,7 +177,6 @@ constructor(
                     animationSpec = spring(dampingRatio = 1.0f, stiffness = 500f),
                     label = "editorialGlassPillPadV",
                 )
-            val pillShape = remember { RoundedCornerShape(20.dp) }
             val glassTint =
                 remember(floatingPlayerState?.accentColor) {
                     floatingGlassBackgroundColor(floatingPlayerState?.accentColor)
@@ -212,7 +211,6 @@ constructor(
                             pillAlpha = pillAlpha,
                             pillPadH = pillPadH,
                             pillPadV = pillPadV,
-                            pillShape = pillShape,
                             glassTint = glassTint,
                             floatingExpanded = floatingExpanded,
                             notifCount = notifCount,
@@ -253,7 +251,6 @@ constructor(
                                     pillAlpha = pillAlpha,
                                     pillPadH = pillPadH,
                                     pillPadV = pillPadV,
-                                    pillShape = pillShape,
                                     glassTint = glassTint,
                                     floatingExpanded = floatingExpanded,
                                     notifCount = notifCount,
@@ -270,7 +267,6 @@ constructor(
                                     pillAlpha = pillAlpha,
                                     pillPadH = pillPadH,
                                     pillPadV = pillPadV,
-                                    pillShape = pillShape,
                                     glassTint = glassTint,
                                     floatingExpanded = true,
                                     notifCount = notifCount,
@@ -291,7 +287,6 @@ constructor(
                                 pillAlpha = pillAlpha,
                                 pillPadH = pillPadH,
                                 pillPadV = pillPadV,
-                                pillShape = pillShape,
                                 glassTint = glassTint,
                                 floatingExpanded = floatingExpanded,
                                 notifCount = 0,
@@ -484,7 +479,6 @@ private fun EditorialGlassPillContainer(
     pillAlpha: Float,
     pillPadH: androidx.compose.ui.unit.Dp,
     pillPadV: androidx.compose.ui.unit.Dp,
-    pillShape: RoundedCornerShape,
     glassTint: Color,
     floatingExpanded: Boolean,
     notifCount: Int,
@@ -492,21 +486,29 @@ private fun EditorialGlassPillContainer(
     content: @Composable () -> Unit,
 ) {
     val safeAlpha = pillAlpha.coerceIn(0f, 1f)
-    Column(
-        horizontalAlignment = if (floatingExpanded) Alignment.End else Alignment.Start,
-        modifier =
+    // Scale corner radius with pillAlpha and skip clipping completely when collapsed so the
+    // left edge of date/weather glyphs (e.g. "Thu, Dec 31") is never clipped at 0dp padding.
+    val animatedShape = RoundedCornerShape((20f * safeAlpha).dp)
+    val pillModifier =
+        if (safeAlpha > 0.01f) {
             modifier
-                .clip(pillShape)
+                .clip(animatedShape)
                 .background(glassTint.copy(alpha = glassTint.alpha * safeAlpha))
                 .border(
                     width = 1.dp,
                     color = Color.White.copy(alpha = 0.16f * safeAlpha),
-                    shape = pillShape,
+                    shape = animatedShape,
                 )
-                .padding(
-                    horizontal = pillPadH.coerceAtLeast(0.dp),
-                    vertical = pillPadV.coerceAtLeast(0.dp),
-                ),
+        } else {
+            modifier
+        }
+    Column(
+        horizontalAlignment = if (floatingExpanded) Alignment.End else Alignment.Start,
+        modifier =
+            pillModifier.padding(
+                horizontal = pillPadH.coerceAtLeast(0.dp),
+                vertical = pillPadV.coerceAtLeast(0.dp),
+            ),
     ) {
         content()
         AnimatedVisibility(
