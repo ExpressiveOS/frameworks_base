@@ -19,7 +19,6 @@ package com.android.systemui.keyguard.ui.composable.elements
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -124,7 +123,12 @@ constructor(
             val aodNotifAlpha by
                 animateFloatAsState(
                     targetValue = if (floatingExpanded) 0f else 1f,
-                    animationSpec = spring(dampingRatio = 1.0f, stiffness = 1600f),
+                    animationSpec =
+                        if (floatingExpanded) {
+                            tween(durationMillis = 85)
+                        } else {
+                            tween(durationMillis = 140, delayMillis = 115)
+                        },
                     label = "floatingCoverAodNotifAlpha",
                 )
             Box(modifier = Modifier.shadeContentWidth().then(modifier)) {
@@ -134,8 +138,10 @@ constructor(
                     )
                 }
                 // Make the Notification section overlap with the AOD icons, to avoid jumps while
-                // animating them in.
-                AnimatedVisibility(viewModel.isNotificationStackActive && !floatingExpanded) {
+                // animating them in. Keep visibility bound solely to isNotificationStackActive so
+                // floating cover choreography fades sharedNotificationContainer in place without
+                // shrinkVertically() clipping or shifting notification rows.
+                AnimatedVisibility(viewModel.isNotificationStackActive) {
                     LockscreenElement(
                         Notifications.Stack,
                         modifier = Modifier.burnInAware(isClock = false),

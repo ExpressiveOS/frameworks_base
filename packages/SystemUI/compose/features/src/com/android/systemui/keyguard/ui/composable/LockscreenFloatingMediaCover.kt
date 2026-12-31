@@ -117,8 +117,11 @@ fun LockscreenFloatingMediaCoverOverlay(
 
     // Motion M2 — Playful Elastic Cascade (Material 3 Expressive Fast Spatial springs):
     // Expand: Header 0ms -> Cover +55ms (ζ=0.60, k=460) -> Controls Card +115ms (ζ=0.62, k=420)
-    //         -> Transport Row +155ms (ζ=0.64, k=480). Opacity uses critically damped Effects.
-    // Collapse: Reverse stagger (Controls 0ms -> Cover +35ms) before unmounting cleanly.
+    // Expand: Underlying Smartspace/Media/Notifications fade out 0..85ms ->
+    //         Cover +85ms (ζ=0.60, k=460) -> Controls Card +140ms (ζ=0.62, k=420)
+    //         -> Transport Row +175ms (ζ=0.64, k=480). Opacity uses critically damped Effects.
+    // Collapse: Reverse stagger (Controls 0..85ms -> Cover 20..110ms) clears completely before
+    //           underlying lockscreen cards fade back in at +115ms.
     val coverSpatial = remember { Animatable(if (shouldShow) 1f else 0f) }
     val coverAlpha = remember { Animatable(if (shouldShow) 1f else 0f) }
     val cardSpatial = remember { Animatable(if (shouldShow) 1f else 0f) }
@@ -131,7 +134,7 @@ fun LockscreenFloatingMediaCoverOverlay(
             isMounted = true
             coroutineScope {
                 launch {
-                    delay(55L)
+                    delay(85L)
                     launch {
                         coverSpatial.animateTo(
                             1f,
@@ -146,7 +149,7 @@ fun LockscreenFloatingMediaCoverOverlay(
                     }
                 }
                 launch {
-                    delay(115L)
+                    delay(140L)
                     launch {
                         cardSpatial.animateTo(
                             1f,
@@ -161,7 +164,7 @@ fun LockscreenFloatingMediaCoverOverlay(
                     }
                 }
                 launch {
-                    delay(155L)
+                    delay(175L)
                     controlsSpatial.animateTo(
                         1f,
                         animationSpec = spring(dampingRatio = 0.64f, stiffness = 480f),
@@ -171,27 +174,27 @@ fun LockscreenFloatingMediaCoverOverlay(
         } else if (isMounted) {
             coroutineScope {
                 launch {
-                    controlsSpatial.animateTo(0f, animationSpec = tween(durationMillis = 110))
+                    controlsSpatial.animateTo(0f, animationSpec = tween(durationMillis = 75))
                 }
                 launch {
                     cardSpatial.animateTo(
                         0f,
-                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 560f),
+                        animationSpec = spring(dampingRatio = 0.90f, stiffness = 700f),
                     )
                 }
                 launch {
-                    cardAlpha.animateTo(0f, animationSpec = tween(durationMillis = 130))
+                    cardAlpha.animateTo(0f, animationSpec = tween(durationMillis = 85))
                 }
                 launch {
-                    delay(35L)
+                    delay(20L)
                     launch {
                         coverSpatial.animateTo(
                             0f,
-                            animationSpec = spring(dampingRatio = 0.85f, stiffness = 520f),
+                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 680f),
                         )
                     }
                     launch {
-                        coverAlpha.animateTo(0f, animationSpec = tween(durationMillis = 150))
+                        coverAlpha.animateTo(0f, animationSpec = tween(durationMillis = 90))
                     }
                 }
             }
@@ -210,7 +213,7 @@ fun LockscreenFloatingMediaCoverOverlay(
     val topPadding =
         remember(topInsetPx, density) {
             val measuredDp = with(density) { topInsetPx.toDp() }
-            if (topInsetPx > 0) (measuredDp + 8.dp).coerceAtLeast(136.dp) else 156.dp
+            if (topInsetPx > 0) (measuredDp + 44.dp).coerceAtLeast(172.dp) else 176.dp
         }
     val bottomPadding =
         remember(bottomInsetPx, density) {

@@ -230,8 +230,9 @@ object SceneWindowRootViewBinder {
                                 if (expanded) {
                                     sharedNotificationContainer
                                         .animate()
+                                        .setStartDelay(0L)
                                         .alpha(0f)
-                                        .setDuration(180L)
+                                        .setDuration(85L)
                                         .withEndAction {
                                             if (mediaViewController.floatingCoverExpanded.value) {
                                                 sharedNotificationContainer.visibility =
@@ -239,12 +240,21 @@ object SceneWindowRootViewBinder {
                                             }
                                         }
                                         .start()
-                                } else {
-                                    sharedNotificationContainer.visibility = View.VISIBLE
+                                } else if (
+                                    sharedNotificationContainer.visibility != View.VISIBLE ||
+                                        sharedNotificationContainer.alpha < 1f
+                                ) {
                                     sharedNotificationContainer
                                         .animate()
+                                        .setStartDelay(115L)
+                                        .withStartAction {
+                                            if (!mediaViewController.floatingCoverExpanded.value) {
+                                                sharedNotificationContainer.visibility =
+                                                    View.VISIBLE
+                                            }
+                                        }
                                         .alpha(1f)
-                                        .setDuration(180L)
+                                        .setDuration(140L)
                                         .start()
                                 }
                             }

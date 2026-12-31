@@ -24,6 +24,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -40,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -247,9 +250,23 @@ constructor(
             val isFloatingCoverExpanded =
                 MediaViewController.getOrNull()?.floatingCoverExpanded?.collectAsState()?.value
                     ?: false
+            val smartspaceFloatingAlpha by
+                animateFloatAsState(
+                    targetValue = if (isFloatingCoverExpanded) 0f else 1f,
+                    animationSpec =
+                        if (isFloatingCoverExpanded) {
+                            tween(durationMillis = 85)
+                        } else {
+                            tween(durationMillis = 140, delayMillis = 115)
+                        },
+                    label = "smartspaceFloatingCoverAlpha",
+                )
 
+            // Keep outer AnimatedVisibility strictly bound to Smartspace target presence so
+            // floating cover transitions fade smoothly in place without shrinkVertically()
+            // clipping the card or pulling MediaCarousel / Notifications upward.
             AnimatedVisibility(
-                visible = (hasTargets || hasMediaTarget) && !isFloatingCoverExpanded,
+                visible = hasTargets || hasMediaTarget,
                 enter = fadeIn() + expandVertically(expandFrom = Alignment.Top),
                 exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Top),
             ) {
@@ -257,6 +274,10 @@ constructor(
                     factory = { _ ->
                         keyguardUnlockAnimationController.lockscreenSmartspace = view
                         view
+                    },
+                    update = { smartspaceView ->
+                        smartspaceView.visibility =
+                            if (smartspaceFloatingAlpha <= 0.01f) View.INVISIBLE else View.VISIBLE
                     },
                     onRelease = { view ->
                         if (keyguardUnlockAnimationController.lockscreenSmartspace == view) {
@@ -269,6 +290,7 @@ constructor(
                                 bottom =
                                     dimensionResource(R.dimen.keyguard_status_view_bottom_margin)
                             )
+                            .graphicsLayer { alpha = smartspaceFloatingAlpha }
                             .burnInAware(isClock = false)
                             .nonAuthUI(),
                 )

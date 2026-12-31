@@ -317,7 +317,12 @@ fun Media(
     val carouselAlpha by
         animateFloatAsState(
             targetValue = if (isFloatingCoverExpanded) 0f else 1f,
-            animationSpec = tween(durationMillis = 180),
+            animationSpec =
+                if (isFloatingCoverExpanded) {
+                    tween(durationMillis = 85)
+                } else {
+                    tween(durationMillis = 140, delayMillis = 115)
+                },
             label = "lockscreenMediaCarouselAlpha",
         )
 
