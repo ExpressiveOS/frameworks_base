@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -213,7 +214,7 @@ fun LockscreenFloatingMediaCoverOverlay(
     val topPadding =
         remember(topInsetPx, density) {
             val measuredDp = with(density) { topInsetPx.toDp() }
-            if (topInsetPx > 0) (measuredDp + 44.dp).coerceAtLeast(172.dp) else 176.dp
+            if (topInsetPx > 0) (measuredDp + 24.dp).coerceAtLeast(156.dp) else 160.dp
         }
     val bottomPadding =
         remember(bottomInsetPx, density) {
@@ -221,7 +222,7 @@ fun LockscreenFloatingMediaCoverOverlay(
             if (bottomInsetPx > 0) (measuredDp + 12.dp).coerceAtLeast(112.dp) else 120.dp
         }
 
-    BoxWithConstraints(
+    Box(
         modifier =
             modifier
                 .fillMaxSize()
@@ -233,59 +234,61 @@ fun LockscreenFloatingMediaCoverOverlay(
                 ),
         contentAlignment = Alignment.Center,
     ) {
-        val hasControls = renderPlayerState != null
-        val controlsReserve =
-            if (hasControls) {
-                if (renderPlayerState?.canShowSeekbar == true) 168.dp else 124.dp
-            } else {
-                0.dp
-            }
-        val coverSize =
-            (maxHeight - controlsReserve - 16.dp)
-                .coerceAtMost(maxWidth - 24.dp)
-                .coerceIn(168.dp, 260.dp)
-
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            val coverInteraction = remember { MutableInteractionSource() }
-            Box(
-                modifier =
-                    Modifier.size(coverSize)
-                        .graphicsLayer {
-                            val p = coverSpatial.value
-                            val s = 0.82f + 0.18f * p
-                            scaleX = s
-                            scaleY = s
-                            translationY = (1f - p) * 36.dp.toPx()
-                            alpha = coverAlpha.value.coerceIn(0f, 1f)
-                        }
-                        .shadow(elevation = 24.dp, shape = coverShape, clip = false)
-                        .clip(coverShape)
-                        .border(
-                            width = 1.dp,
-                            color = Color.White.copy(alpha = 0.22f),
-                            shape = coverShape,
-                        )
-                        .clickable(
-                            interactionSource = coverInteraction,
-                            indication = null,
-                            role = Role.Button,
-                            onClick = onDismiss,
-                        )
-                        .semantics {
-                            contentDescription = "Expanded album cover. Tap to collapse."
-                        }
+            // Measure the unweighted controls card first so transport circles always retain
+            // their full height regardless of display density, font scale, or metadata lines;
+            // size the 1:1 album cover from the exact leftover vertical space.
+            BoxWithConstraints(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.weight(1f, fill = false).fillMaxWidth(),
             ) {
-                Image(
-                    bitmap = renderBitmap,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    filterQuality = FilterQuality.High,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                val coverSize =
+                    minOf(maxHeight, (maxWidth - 24.dp).coerceAtLeast(0.dp))
+                        .coerceIn(0.dp, 260.dp)
+                if (coverSize >= 64.dp) {
+                    val coverInteraction = remember { MutableInteractionSource() }
+                    Box(
+                        modifier =
+                            Modifier.size(coverSize)
+                                .graphicsLayer {
+                                    val p = coverSpatial.value
+                                    val s = 0.82f + 0.18f * p
+                                    scaleX = s
+                                    scaleY = s
+                                    translationY = (1f - p) * 36.dp.toPx()
+                                    alpha = coverAlpha.value.coerceIn(0f, 1f)
+                                }
+                                .shadow(elevation = 24.dp, shape = coverShape, clip = false)
+                                .clip(coverShape)
+                                .border(
+                                    width = 1.dp,
+                                    color = Color.White.copy(alpha = 0.22f),
+                                    shape = coverShape,
+                                )
+                                .clickable(
+                                    interactionSource = coverInteraction,
+                                    indication = null,
+                                    role = Role.Button,
+                                    onClick = onDismiss,
+                                )
+                                .semantics {
+                                    contentDescription =
+                                        "Expanded album cover. Tap to collapse."
+                                }
+                    ) {
+                        Image(
+                            bitmap = renderBitmap,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            filterQuality = FilterQuality.High,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
             }
 
             if (renderPlayerState != null) {
@@ -359,9 +362,15 @@ private fun FloatingMediaControlsCard(
                 )
                 .padding(horizontal = 18.dp, vertical = 14.dp),
     ) {
-        if (!state.deviceName.isNullOrBlank()) {
+        val deviceName =
+            state.deviceName?.takeIf { name ->
+                name.isNotBlank() &&
+                    !name.equals(state.artist, ignoreCase = true) &&
+                    !name.equals(state.title, ignoreCase = true)
+            }
+        if (deviceName != null) {
             Text(
-                text = state.deviceName,
+                text = deviceName,
                 color = Color.White.copy(alpha = 0.64f),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
@@ -527,7 +536,7 @@ private fun TransportCircleButton(
     onClick: () -> Unit,
 ) {
     val modifier =
-        Modifier.size(sizeDp.dp)
+        Modifier.requiredSize(sizeDp.dp)
             .alpha(if (enabled) 1f else 0.38f)
             .clip(CircleShape)
             .background(backgroundColor)
@@ -546,7 +555,7 @@ private fun TransportCircleButton(
             imageVector = icon,
             contentDescription = null,
             tint = Color.White,
-            modifier = Modifier.size(iconSizeDp.dp),
+            modifier = Modifier.requiredSize(iconSizeDp.dp),
         )
     }
 }
