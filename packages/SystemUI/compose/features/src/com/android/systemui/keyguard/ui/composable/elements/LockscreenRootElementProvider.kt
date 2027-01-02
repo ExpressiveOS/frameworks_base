@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -107,6 +108,7 @@ constructor(
                     keyguardClockViewModel,
                 )
             LockscreenTouchHandling(viewModel.touchHandlingFactory) { onSettingsMenuPlaced ->
+                var sliceViewBottom by remember { mutableFloatStateOf(-1f) }
                 val innerContext =
                     context.copy(
                         burnInAware = Modifier.burnInAware(viewModel.burnIn, isClock = false),
@@ -126,6 +128,7 @@ constructor(
                                 Smartspace.DWA.SmallClock.Row,
                                 Smartspace.DWA.SmallClock.Column ->
                                     ambientBounds.smallDateWeatherBottom.value = rect.bottom
+                                Smartspace.SliceView -> sliceViewBottom = rect.bottom
                                 Smartspace.Cards -> {
                                     if (viewModel.isOnAod) {
                                         burnInTracker.onSmartspaceTopChanged(rect.top)
@@ -153,6 +156,7 @@ constructor(
                                 Smartspace.DWA.SmallClock.Row,
                                 Smartspace.DWA.SmallClock.Column ->
                                     ambientBounds.smallDateWeatherBottom.value = -1f
+                                Smartspace.SliceView -> sliceViewBottom = -1f
                                 Smartspace.Cards -> ambientBounds.smartspaceBottom.value = -1f
                                 MediaCarousel -> ambientBounds.mediaBottom.value = -1f
                                 else -> {}
@@ -182,6 +186,7 @@ constructor(
                             largeDateWeatherBottom,
                             smallClockBottom,
                             smallDateWeatherBottom,
+                            sliceViewBottom,
                             smartspaceBottom,
                             mediaBottom,
                             notificationBottom,
@@ -208,6 +213,7 @@ constructor(
                     listOf(
                             smallClockBottom,
                             smallDateWeatherBottom,
+                            sliceViewBottom,
                         )
                         .filter { it > 0f }
                         .maxOrNull()
