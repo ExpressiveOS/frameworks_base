@@ -214,7 +214,7 @@ fun LockscreenFloatingMediaCoverOverlay(
     val topPadding =
         remember(topInsetPx, density) {
             val measuredDp = with(density) { topInsetPx.toDp() }
-            if (topInsetPx > 0) (measuredDp + 24.dp).coerceAtLeast(156.dp) else 160.dp
+            if (topInsetPx > 0) (measuredDp + 28.dp).coerceAtLeast(164.dp) else 164.dp
         }
     val bottomPadding =
         remember(bottomInsetPx, density) {
@@ -347,7 +347,10 @@ private fun FloatingMediaControlsCard(
                     translationY = (1f - cardSpatialProgress) * 48.dp.toPx()
                     alpha = cardAlphaProgress.coerceIn(0f, 1f)
                 }
-                .shadow(elevation = 16.dp, shape = shape, clip = false)
+                // Omit Modifier.shadow() on this translucent glass card: Android RenderThread
+                // renders elevation spot shadows underneath semi-transparent fills, creating a
+                // visible darker inner rectangle behind the text. Rely on the specular rim border
+                // to match EditorialGlassPillContainer cleanly.
                 .clip(shape)
                 .background(cardBackground)
                 .border(

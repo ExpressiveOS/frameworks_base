@@ -181,6 +181,7 @@ constructor(
                 remember(floatingPlayerState?.accentColor) {
                     floatingGlassBackgroundColor(floatingPlayerState?.accentColor)
                 }
+            val hasSmartspaceDwa = keyguardSmartspaceViewModel.isSmartspaceEnabled
 
             Column(modifier = Modifier.fillMaxWidth()) {
                 ExpressiveAodStyleRow(
@@ -200,22 +201,27 @@ constructor(
                                     translationY = -4.dp.toPx() * p
                                 },
                     )
-                    Row(
-                        horizontalArrangement =
-                            if (floatingExpanded) Arrangement.End else Arrangement.Start,
-                        modifier =
-                            Modifier.fillMaxWidth()
-                                .padding(horizontal = smartspaceXPadding),
-                    ) {
-                        EditorialGlassPillContainer(
-                            pillAlpha = pillAlpha,
-                            pillPadH = pillPadH,
-                            pillPadV = pillPadV,
-                            glassTint = glassTint,
-                            floatingExpanded = floatingExpanded,
-                            notifCount = notifCount,
+                    if (hasSmartspaceDwa || (floatingExpanded && notifCount > 0)) {
+                        Row(
+                            horizontalArrangement =
+                                if (floatingExpanded) Arrangement.End else Arrangement.Start,
+                            modifier =
+                                Modifier.fillMaxWidth()
+                                    .padding(horizontal = smartspaceXPadding),
                         ) {
-                            LockscreenElement(Smartspace.DWA.SmallClock.Row)
+                            EditorialGlassPillContainer(
+                                pillAlpha = pillAlpha,
+                                pillPadH = pillPadH,
+                                pillPadV = pillPadV,
+                                glassTint = glassTint,
+                                floatingExpanded = floatingExpanded,
+                                notifCount = notifCount,
+                                hasPrimaryContent = hasSmartspaceDwa,
+                            ) {
+                                if (hasSmartspaceDwa) {
+                                    LockscreenElement(Smartspace.DWA.SmallClock.Row)
+                                }
+                            }
                         }
                     }
                 } else {
@@ -246,7 +252,7 @@ constructor(
                             }
                         },
                         pill = {
-                            if (!shouldDateWeatherBeBelowSmallClock) {
+                            if (!shouldDateWeatherBeBelowSmallClock && hasSmartspaceDwa) {
                                 EditorialGlassPillContainer(
                                     pillAlpha = pillAlpha,
                                     pillPadH = pillPadH,
@@ -254,6 +260,7 @@ constructor(
                                     glassTint = glassTint,
                                     floatingExpanded = floatingExpanded,
                                     notifCount = notifCount,
+                                    hasPrimaryContent = true,
                                     modifier =
                                         Modifier.padding(
                                             horizontal =
@@ -270,12 +277,13 @@ constructor(
                                     glassTint = glassTint,
                                     floatingExpanded = true,
                                     notifCount = notifCount,
+                                    hasPrimaryContent = false,
                                 ) {}
                             }
                         },
                     )
 
-                    if (shouldDateWeatherBeBelowSmallClock) {
+                    if (shouldDateWeatherBeBelowSmallClock && hasSmartspaceDwa) {
                         Row(
                             horizontalArrangement =
                                 if (floatingExpanded) Arrangement.End else Arrangement.Start,
@@ -290,6 +298,7 @@ constructor(
                                 glassTint = glassTint,
                                 floatingExpanded = floatingExpanded,
                                 notifCount = 0,
+                                hasPrimaryContent = true,
                             ) {
                                 LockscreenElement(Smartspace.DWA.SmallClock.Row)
                             }
@@ -482,6 +491,7 @@ private fun EditorialGlassPillContainer(
     glassTint: Color,
     floatingExpanded: Boolean,
     notifCount: Int,
+    hasPrimaryContent: Boolean = true,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -526,7 +536,7 @@ private fun EditorialGlassPillContainer(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(top = 4.dp),
+                modifier = Modifier.padding(top = if (hasPrimaryContent) 4.dp else 0.dp),
             ) {
                 Icon(
                     imageVector = FloatingMediaIcons.NotificationBadge,
